@@ -137,10 +137,24 @@ good folder name. Each side therefore offers two (title, author) pairs:
 Test 2 passes if it holds for any of the four combinations. Everything needed is already in the row
 or in `pending`; no migration.
 
-**"Unknown Author" counts as empty.** It is the scanner's fallback for a folder name with no
-`" - "` and no author tag (`_extract_metadata`). Compared as a name, two unrelated untagged books
-would share an author and match on duration alone, which is exactly the false-match class 3.2
-exists to stop.
+**Values the app made up are not evidence.** Checked 2026-11-18, the stand-ins that can reach a
+compared field:
+
+- `"Unknown Author"`: `_extract_metadata`'s author when there is no author tag and the folder name
+  has no `" - "`. Also `Book`'s dataclass default.
+- `"Unknown"`: `Book`'s default title when the row's title is empty.
+- An empty string or NULL, on either field.
+
+All of these count as empty, and **an empty value never matches**, on either test. This matters
+for titles as much as authors: `SequenceMatcher("", "").ratio()` is 1.0, so two empty titles would
+otherwise pass the 0.8 test. Compared as names, two unrelated untagged books would share an author
+and match on duration alone, which is exactly the false-match class 3.2 exists to stop. The matcher
+reads the raw `books` columns, not `Book` objects, so the dataclass defaults can't leak in.
+
+Not a stand-in: a title taken from the folder name when the title tag is missing. That is real
+evidence, and it is the folder-name pair anyway; the scanner just lands on the same value for
+both pairs. The narrator is never compared, and `""` is its only fallback. Display-only labels
+("Unknown title" in Excluded Books, "Unknown book" on the placeholder) are never stored.
 
 **Brackets.** The project's naming convention treats bracket content as part of a folder's identity
 (`[Simon Vance]` vs another narrator). Stripping brackets here does not conflict with that: two
@@ -192,10 +206,17 @@ writes two side tables itself, during Phase 2, keyed by the new folder's path: `
 cover yet). So by the time the matcher runs, a relinked folder already has these rows under
 `new_path`, and the gone row still has its own under `old_path`. The relink reconciles them:
 
-- `book_files`: the new-path rows are the right ones; the old-path rows are deleted.
-- slot 0: the old row's locked cover is kept (it may be the active one, and user covers sort after
-  it). The extraction-created new-path slot 0 is deleted, and the old one is repointed to the new
-  thumbnail (4.4). Without this the book ends up with two locked covers.
+- `book_files`: the new-path rows are the right ones; the old-path rows are deleted. **Nothing
+  references a `book_files` row**, checked 2026-11-18: the table has no id column (its key is
+  `(book_path, file_path)`), its only reader is `get_book_files(book_path)` (called by
+  `player.py`'s playlist resolver, by book path), and no per-file state exists elsewhere —
+  positions are one global offset per book (`pos_`), chapters for multi-file books are rebuilt from
+  these rows at load. So deleting the old rows orphans nothing and needs no reference move.
+- slot 0: the old row's locked cover is kept (it holds the active flag, and user covers sort after
+  it). The extraction-created new-path slot 0 is deleted. **The kept row's `file_path` is
+  rewritten**, not just its `book_path`: to the new thumbnail when one was generated, otherwise by
+  prefix swap when it points inside the old folder (4.4). Without the delete the book ends up with
+  two locked covers; without the rewrite the kept one points at a file that has moved.
 - A held-back folder (cancelled scan, below) leaves these side rows under a path with no `books`
   row. Harmless: the next scan's extraction rewrites them.
 
