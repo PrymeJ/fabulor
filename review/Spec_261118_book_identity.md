@@ -56,6 +56,19 @@ Only **gone rows** against **new folders**, within one scan.
   locations this scan walked. A book can therefore move between locations even when Rescan was run
   on the destination alone.
 
+**A location that does not exist leaves its books alone, always.** This is the case that matters
+most on Pryme's machine: his locations (`/mnt/DriveD/Audiobooks`, `/mnt/DriveD/Audiobooks - Raw`)
+are folders *inside* the mount, so when the drive isn't mounted they don't exist at all, and the
+empty-folder rules below never come into play. Two existing guarantees cover it, and both must
+survive this work:
+
+- the scanner skips a location whose root doesn't exist, so it never enters `walked_locations` and
+  none of its books are flagged missing (today's behaviour, `scanner.py` Phase 1, pinned by
+  `test_offline_location_does_not_flag_its_books`);
+- its books' parent directory doesn't exist, so under the reachability test they are never gone
+  rows either. They can't be relinked, and so can't be taken over by a matching copy of the same
+  book in another location. New with this work; needs its own test.
+
 **Reachable** is the unplugged-drive guard. A parent directory is reachable if it exists and:
 
 - it is not empty, **or**
@@ -335,6 +348,9 @@ duration shifted by more than 2 s.
    - one folder copied to two places (no relink, both new);
    - a trashed book moved (relinks, stays excluded);
    - a move between locations, and a Rescan of the destination alone;
+   - **a location that doesn't exist** (Pryme's setup: a folder inside an unmounted drive), while a
+     matching copy of one of its books (same duration, same title) is a new folder in another
+     location: nothing flagged, nothing relinked, the copy is inserted as a new book;
    - an unplugged udisks location and an unplugged fixed mount point (empty dir, both values
      different): nothing flagged, nothing relinked, logged;
    - every book moved out of location A into B, then Rescan (A empty, same filesystem): all relink;
@@ -350,6 +366,8 @@ duration shifted by more than 2 s.
 2. QSettings re-key by id (section 5), with the backup, the migration test and the
    moved-`last_book` startup test.
 3. Missing detection on every scan with the empty-location guard; CLAUDE.md rule updated.
+   `tests/test_scanner_missing.py::test_non_force_scan_does_not_flag_deleted_folder` asserts the
+   old force-only rule and is inverted in the same commit, on purpose (section 6).
 4. Matcher + relink transaction + relink log + candidate recording, in the scanner / `db.py`.
 5. `books_relinked` handling and the loaded-book string swap.
 6. Live verification: move a real book folder (multi-file and M4B) with history and a tag; rename
