@@ -249,6 +249,18 @@ def test_two_unknown_author_books_do_not_match_on_author(lib):
     assert lib.row(loc / "Entirely Other")["id"] != bid
 
 
+def test_empty_titles_do_not_match(lib):
+    """SequenceMatcher("", "").ratio() is 1.0: an empty title must never count."""
+    loc = lib.location("books")
+    old = lib.folder(loc, "Alpha Writer - x", "", "Alpha Writer", 45000.0)
+    lib.scan()
+    bid = lib.add_history(old)
+    shutil.rmtree(old)
+    lib.folder(loc, "Beta Writer - y", "", "Beta Writer", 45000.0)
+    lib.scan()
+    assert lib.row(loc / "Beta Writer - y")["id"] != bid
+
+
 @pending
 def test_locked_title_relinks_via_folder_name(lib):
     loc = lib.location("books")
