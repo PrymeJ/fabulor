@@ -515,3 +515,41 @@ def test_fs_identity_fits_sqlite(tmp_path, lib):
     assert -(1 << 63) <= fsid < (1 << 63)
     lib.db.set_location_identity(loc, dev, fsid)
     assert lib.db.get_location_identity(loc) == (dev, fsid)
+
+
+def test_large_unsigned_fsid_matches_after_storage(lib, monkeypatch):
+    """os.statvfs returns f_fsid unsigned; a btrfs value with the top bit set must convert the
+    same way when recorded and when compared later, or a btrfs location emptied on purpose would
+    always read as unplugged. The st_dev also changes here, so only f_fsid can match."""
+    import os as os_mod
+    from fabulor.library import scanner as sc
+    raw_fsid = 0xA6A0C7AE7FD4616F  # Pryme's /home subvolume, top bit set
+    real_statvfs, real_stat = os_mod.statvfs, os_mod.stat
+    dev = {"value": 45}
+
+    class _VFS:
+        f_fsid = raw_fsid
+
+    class _Stat:
+        def __init__(self, st):
+            self._st = st
+
+        def __getattr__(self, name):
+            return dev["value"] if name == "st_dev" else getattr(self._st, name)
+
+    a, b = lib.location("a"), lib.location("b")
+    in_a = lambda p: str(p).startswith(str(a))
+    monkeypatch.setattr(sc.os, "statvfs", lambda p: _VFS() if in_a(p) else real_statvfs(p))
+    monkeypatch.setattr(sc.os, "stat", lambda p, *k, **kw: _Stat(real_stat(p, *k, **kw)) if in_a(p) else real_stat(p, *k, **kw))
+
+    old = lib.folder(a, "Author - Book", "Book", "Author", 30000.0)
+    lib.scan()
+    stored = lib.db.get_location_identity(a)
+    assert stored[1] == raw_fsid - (1 << 64)  # recorded as the signed equivalent
+
+    lib.move(old, b)
+    dev["value"] = 46  # btrfs handed out a new anonymous st_dev after a remount
+    lib.scan(force=True, locations=[str(a)])
+    # Reachable: the emptied location was walked, so its moved-away book is flagged missing
+    # (with relinking, step 4, it relinks instead — see the emptied-on-purpose test).
+    assert lib.row(old)["is_missing"] == 1
