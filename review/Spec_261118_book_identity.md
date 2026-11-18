@@ -135,7 +135,12 @@ good folder name. Each side therefore offers two (title, author) pairs:
 - new folder: its extracted values, and its own folder-name parse.
 
 Test 2 passes if it holds for any of the four combinations. Everything needed is already in the row
-or in `pending`; no migration.
+or in `pending`; no migration. **It is a yes/no test, never a score that adds up**: the four
+combinations are OR-ed, not summed. So a fact that shows up in two pairs (an untagged folder's title
+*is* its folder name) can't count twice, and two untagged folders with similar names never outrank
+two tagged books with matching titles. Nothing ranks matches; uniqueness (3.3) decides between
+them. Keep it that way if the rule is ever tuned: a weighted score would bring the double-count
+back.
 
 **Values the app made up are not evidence.** Checked 2026-11-18, the stand-ins that can reach a
 compared field:
@@ -244,7 +249,16 @@ For a matched (gone row `old`, new folder at `new_path`):
 4. Covers:
    - The scanner thumbnail is regenerated under the new path's hash and the locked slot-0 row is
      repointed to it; the thumbnail filed under the old path's hash is deleted.
-   - Any `book_covers.file_path` under `old_path` is prefix-swapped. User covers never need this
+   - Any `book_covers.file_path` under `old_path` is prefix-swapped. **"Under" means
+     `Path(p).is_relative_to(old_path)`, never a bare `startswith`**: `/Audiobooks/Dune` would
+     otherwise match `/Audiobooks/Dune Messiah/cover.jpg`, and the swap would produce a path that
+     doesn't exist. The same applies to every prefix swap in 4.1 (the player's paths, Book
+     Detail's) and to any SQL the relink adds: compare with `path = ? OR substr(path, 1, ?) = ?`
+     against `old_path + '/'`, not `LIKE`. The existing `LIKE (path + '/%')` queries in `db.py`
+     get the separator right, but in `LIKE` the `_` matches any single character, so
+     `/a/Book_1/%` also matches `/a/BookX1/...`. That's an older, separate gap, rare in practice
+     (it needs two sibling folders that differ only where one has an underscore), and out of
+     scope here; it's logged in TODO.md. User covers never need this
      (`save_cover_image` copies them into the covers data dir), but slot 0 can point at the
      original image inside the book folder when thumbnail generation failed (`scanner.py`, the
      `cover_path` fallback).

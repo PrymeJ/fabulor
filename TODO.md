@@ -657,6 +657,13 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
   handling, rather than warranting its own dedicated pass.
 
 ### Cover/metadata scan gaps (batch logged 2026-09-17, need reproduction)
+- [2026-11-18] SMALL, not urgent: `db.py`'s path-prefix queries (`restore_books_under_path`,
+  `remove_scan_location`, `get_visible_book_paths_under`, and the one at ~line 590) match with
+  `path LIKE (prefix + '/%')`. The separator is right, but `_` in `LIKE` matches any single
+  character, so a location or folder name containing `_` also matches siblings that differ only at
+  that position (`/a/Book_1/%` matches `/a/BookX1/...`). Rare in practice. Fix: `substr(path, 1,
+  len) = prefix` or `LIKE ... ESCAPE`. Found while writing the book-identity spec, whose own new SQL
+  avoids `LIKE` (spec 4.4).
 - [2026-09-17, SEQUENCED behind the ID refactor 2026-09-18] POSSIBLE BUG, needs repro: changing a
   book's cover image file outside the app is not reflected in the library after a rescan — only
   after a full app restart. Suggests the cover cache (`_cover_cache`/`_sized_cover_cache`, see
