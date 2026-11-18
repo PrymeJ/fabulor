@@ -271,6 +271,49 @@ class LibraryDB:
                     "ALTER TABLE books ADD COLUMN is_missing INTEGER NOT NULL DEFAULT 0"
                 )
 
+            # Book identity across folder moves (review/Spec_261118_book_identity.md).
+            # content_sig: fingerprint of the folder's files (name, size, mtime_ns),
+            # for change-aware scanning; never used for identity.
+            if "content_sig" not in col_names:
+                conn.execute("ALTER TABLE books ADD COLUMN content_sig TEXT")
+
+            # st_dev / fs_id: which filesystem a location was on at its last walk
+            # that found folders. An EMPTY location counts as reachable only if
+            # either value still matches (spec 3.1); fs_id 0 means "no information".
+            sl_cols = {row[1] for row in conn.execute("PRAGMA table_info(scan_locations)").fetchall()}
+            if "st_dev" not in sl_cols:
+                conn.execute("ALTER TABLE scan_locations ADD COLUMN st_dev INTEGER")
+            if "fs_id" not in sl_cols:
+                conn.execute("ALTER TABLE scan_locations ADD COLUMN fs_id INTEGER")
+
+            # One row per relink (a gone row's path moved to a new folder). A wrong
+            # relink can't be undone by a later scan, so this is the audit trail.
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS book_relinks (
+                    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                    book_id     INTEGER NOT NULL,
+                    old_path    TEXT    NOT NULL,
+                    new_path    TEXT    NOT NULL,
+                    relinked_at TEXT    NOT NULL
+                )
+            """)
+
+            # A new book that may be an earlier copy's successor (same title, but a
+            # duration mismatch or an ambiguous match). Recorded only; the merge UI
+            # is deferred. Foreign keys are OFF on normal connections (_get_conn
+            # doesn't enable them), so delete/merge paths remove these rows
+            # explicitly; the CASCADE clauses are documentation.
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS book_copy_candidates (
+                    new_book_id INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+                    old_book_id INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+                    reason      TEXT    NOT NULL,
+                    created_at  TEXT    NOT NULL,
+                    resolved    INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (new_book_id, old_book_id)
+                )
+            """)
+
             # Populate tags table from existing book_tags (idempotent, safe to run each startup)
             conn.execute("""
                 INSERT OR IGNORE INTO tags (name)

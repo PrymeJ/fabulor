@@ -137,6 +137,11 @@ good folder name. Each side therefore offers two (title, author) pairs:
 Test 2 passes if it holds for any of the four combinations. Everything needed is already in the row
 or in `pending`; no migration.
 
+**"Unknown Author" counts as empty.** It is the scanner's fallback for a folder name with no
+`" - "` and no author tag (`_extract_metadata`). Compared as a name, two unrelated untagged books
+would share an author and match on duration alone, which is exactly the false-match class 3.2
+exists to stop.
+
 **Brackets.** The project's naming convention treats bracket content as part of a folder's identity
 (`[Simon Vance]` vs another narrator). Stripping brackets here does not conflict with that: two
 such editions differ in duration, and uniqueness (3.3) separates them anyway. Stripping is what
@@ -180,6 +185,19 @@ duplicate ever reaches the Library.
 The write is **one transaction**: the relinks, the batch insert, the relink log rows and the
 candidate rows (section 7). Candidates are written after the insert inside it, since
 `new_book_id` only exists once the new row does. A crash cannot leave half a scan written.
+
+**Not everything waits for that write** (found writing the step 1 tests): `_extract_metadata`
+writes two side tables itself, during Phase 2, keyed by the new folder's path: `book_files`
+(`upsert_book_files`) and a locked slot-0 cover (`upsert_cover`, only when that path has no locked
+cover yet). So by the time the matcher runs, a relinked folder already has these rows under
+`new_path`, and the gone row still has its own under `old_path`. The relink reconciles them:
+
+- `book_files`: the new-path rows are the right ones; the old-path rows are deleted.
+- slot 0: the old row's locked cover is kept (it may be the active one, and user covers sort after
+  it). The extraction-created new-path slot 0 is deleted, and the old one is repointed to the new
+  thumbnail (4.4). Without this the book ends up with two locked covers.
+- A held-back folder (cancelled scan, below) leaves these side rows under a path with no `books`
+  row. Harmless: the next scan's extraction rewrites them.
 
 **A cancelled scan** flushes `pending` early. Uniqueness can't be judged on a partial set (the
 second copy may not be extracted yet), so a cancelled scan neither relinks nor inserts any folder
