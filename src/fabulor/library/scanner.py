@@ -13,6 +13,42 @@ from ..db import LibraryDB
 
 logger = logging.getLogger(__name__)
 
+
+def _fs_identity(path):
+    """(st_dev, f_fsid) of the filesystem holding ``path``; either may be None/0.
+
+    f_fsid identifies the filesystem itself (btrfs: UUID + subvolume, ext4: UUID), so it
+    survives reboots and plug order, but it is 0 on FUSE (Pryme's NTFS drive). st_dev is the
+    device number: stable for an internal disk, anonymous per mount on btrfs. Neither alone
+    is enough; see _same_filesystem and review/Spec_261118_book_identity.md section 3.1."""
+    try:
+        st_dev = os.stat(path).st_dev
+    except OSError:
+        return (None, None)
+    try:
+        fs_id = os.statvfs(path).f_fsid
+    except (OSError, AttributeError):
+        fs_id = 0
+    # f_fsid is an unsigned 64-bit value and uses the top bit on btrfs; SQLite integers
+    # are signed 64-bit, so store the same 64 bits as a signed number (equality is all
+    # that is ever asked of it).
+    if fs_id >= 1 << 63:
+        fs_id -= 1 << 64
+    return (st_dev, fs_id)
+
+
+def _same_filesystem(recorded, current):
+    """True if ``current`` is the filesystem ``recorded`` at the location's last walk that
+    found folders. Either value matching is enough. A zero f_fsid is "no information", never
+    a match (0 == 0 would make any two FUSE filesystems the same one). Nothing recorded means
+    False: an empty location that was never seen with books is left alone."""
+    rec_dev, rec_fsid = recorded
+    cur_dev, cur_fsid = current
+    if rec_fsid and cur_fsid and rec_fsid == cur_fsid:
+        return True
+    return rec_dev is not None and cur_dev is not None and rec_dev == cur_dev
+
+
 class ScannerWorker(QObject):
     progress = Signal(int, int)  # processed, total
     finished = Signal(int, bool) # total_processed, cancelled
@@ -34,17 +70,17 @@ class ScannerWorker(QObject):
         
         audio_exts = {'.m4b', '.mp3', '.flac', '.m4a'}
         book_dirs = []
-        # Function-scoped accumulators for the force-rescan missing-book detection
-        # below. MUST be initialized here, once, and only mutated (never reassigned)
-        # inside the Phase 1 loop — see the missing-detection block for why.
-        walked_locations = []   # locations whose root.exists() passed (were actually scanned)
+        # Function-scoped accumulators for the missing-book detection below. MUST be
+        # initialized here, once, and only mutated (never reassigned) inside the Phase 1
+        # loop — see the missing-detection block for why.
+        walked_locations = []   # locations that exist AND are reachable (actually scanned)
         skipped_dirs = set()    # folders skipped due to a transient I/O error, not absence
 
         # Phase 1: Discovery (Folder = Book)
         for loc in locations:
             root = Path(loc)
             if not root.exists(): continue
-            walked_locations.append(loc)
+            found_before = len(book_dirs) + len(skipped_dirs)
 
             try:
                 for entry in root.iterdir():
@@ -67,7 +103,26 @@ class ScannerWorker(QObject):
                             skipped_dirs.add(str(entry))
                             continue
             except PermissionError:
+                # The location itself can't be listed: unreachable, not empty. (It used to
+                # be counted as walked, so a force rescan flagged all its books missing.)
                 continue
+
+            # Empty-location guard (2026-11-18, review/Spec_261118_book_identity.md 3.1/6).
+            # A location that yields no book folders is either emptied on purpose or an
+            # unplugged fixed mount point showing the empty directory underneath. Tell them
+            # apart by the filesystem recorded at its last walk that found folders.
+            current = _fs_identity(loc)
+            if len(book_dirs) + len(skipped_dirs) > found_before:
+                db.set_location_identity(loc, *current)
+            else:
+                recorded = db.get_location_identity(loc)
+                if not _same_filesystem(recorded, current):
+                    if db.get_non_deleted_book_paths_under(loc):
+                        logger.warning(f"[LOCATION-UNREACHABLE] {loc} recorded={recorded} "
+                                       f"current={current}: empty, treated as unplugged; "
+                                       f"its books are left alone")
+                    continue
+            walked_locations.append(loc)
 
         total = len(book_dirs)
         processed = 0
@@ -75,9 +130,13 @@ class ScannerWorker(QObject):
         # Optimization: Get all known paths first to avoid re-extracting tags
         known_paths = db.get_all_book_paths()
 
-        # Missing-book detection (force rescan only): a book whose folder was
+        # Missing-book detection (every scan since 2026-11-18 — it was force-rescan
+        # only, which left a moved book listed twice until a Rescan; the commit that
+        # made it force-only, 98def39, gave no reason, and the reasons it did record
+        # belong to the two guards below, which stay — see
+        # review/Spec_261118_book_identity.md section 6). A book whose folder was
         # deleted from disk is never visited by Phase 1/2, so its row would sit
-        # untouched and stay visible forever. On a force rescan, flag any
+        # untouched and stay visible forever. Flag any
         # is_deleted=0 book under a SCANNED-and-REACHABLE location that wasn't
         # rediscovered, setting is_missing=1 — same semantics as app.py's
         # _mark_book_missing. Deliberately uses get_non_deleted_book_paths_under
@@ -87,16 +146,16 @@ class ScannerWorker(QObject):
         # never got re-flagged is_missing at all (found 2026-06-28: this was a
         # second path into the same ping-pong is_missing was added to kill —
         # see CLAUDE.md). Scoped to walked_locations only: an offline/unmounted
-        # location (root.exists() False) is never in that list, so its books
-        # are never falsely flagged. skipped_dirs is folded into the discovered
-        # set so a transient per-folder error never reads as "gone".
-        if self.force_refresh:
-            discovered = {str(d) for d in book_dirs} | skipped_dirs
-            missing = set()
-            for loc in walked_locations:
-                missing |= (db.get_non_deleted_book_paths_under(loc) - discovered)
-            if missing:
-                db.mark_books_missing(sorted(missing))
+        # location (root doesn't exist, or empty on a different filesystem than
+        # recorded) is never in that list, so its books are never falsely flagged.
+        # skipped_dirs is folded into the discovered set so a transient per-folder
+        # error never reads as "gone".
+        discovered = {str(d) for d in book_dirs} | skipped_dirs
+        missing = set()
+        for loc in walked_locations:
+            missing |= (db.get_non_deleted_book_paths_under(loc) - discovered)
+        if missing:
+            db.mark_books_missing(sorted(missing))
 
         # Phase 2: Metadata Extraction
         pending = []

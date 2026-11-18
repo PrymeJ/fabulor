@@ -332,6 +332,22 @@ class LibraryDB:
         except sqlite3.IntegrityError:
             return False
 
+    def get_location_identity(self, path):
+        """(st_dev, fs_id) recorded for a scan location at its last walk that found folders,
+        or (None, None) when nothing is recorded (or the path isn't a scan location)."""
+        with self._get_conn() as conn:
+            row = conn.execute(
+                "SELECT st_dev, fs_id FROM scan_locations WHERE path = ?", (str(path),)
+            ).fetchone()
+        return (row[0], row[1]) if row else (None, None)
+
+    def set_location_identity(self, path, st_dev, fs_id):
+        with self._get_conn() as conn:
+            conn.execute(
+                "UPDATE scan_locations SET st_dev = ?, fs_id = ? WHERE path = ?",
+                (st_dev, fs_id, str(path)),
+            )
+
     def restore_books_under_path(self, path):
         """Un-soft-deletes books under `path` whose location was previously
         removed (mirrors remove_scan_location's soft-delete). Books the user

@@ -453,6 +453,11 @@ duration shifted by more than 2 s.
 2. QSettings re-key by id (section 5), with the backup, the migration test and the
    moved-`last_book` startup test. **Done 2026-11-18.**
 3. Missing detection on every scan with the empty-location guard; CLAUDE.md rule updated.
+   **Done 2026-11-18.** Two things found building it: `f_fsid` uses the top bit on btrfs and
+   overflows SQLite's signed integers, so it is stored as the signed equivalent; and a
+   location whose root raises `PermissionError` used to count as walked (zero folders found →
+   every book flagged missing on a force rescan), now unreachable
+   (`test_unlistable_location_does_not_flag_its_books`, which fails on the old scanner).
    `tests/test_scanner_missing.py::test_non_force_scan_does_not_flag_deleted_folder` asserts the
    old force-only rule. In the same commit it is inverted and renamed to
    `test_normal_scan_flags_deleted_folder`, so the name matches what it asserts and the rule change

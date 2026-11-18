@@ -1,4 +1,8 @@
-"""Force-rescan missing-book detection contract for ``ScannerWorker.run_scan``.
+"""Missing-book detection contract for ``ScannerWorker.run_scan``.
+
+Since 2026-11-18 detection runs on EVERY scan, not only on a force rescan (spec:
+review/Spec_261118_book_identity.md section 6); the history below describes the
+original force-only version.
 
 Pins the behavior added 2026-06-26, revised 2026-06-27: a book whose folder is
 physically deleted from disk must be flagged ``is_missing=1`` (NOT ``is_excluded``,
@@ -12,7 +16,7 @@ got re-flagged the next time the user tried to load it. ``is_missing`` is a sepa
 flag specifically to avoid that — see CLAUDE.md and NOTES.md, 2026-06-27.
 
 Load-bearing guards these tests pin:
-  * runs ONLY on ``force_refresh=True`` (a non-force scan must never flag anything);
+  * (until 2026-11-18) ran only on ``force_refresh=True`` — now every scan;
   * scoped to walked (reachable) locations only — an offline/unmounted location
     (its root does not ``exists()``) must NOT have its books flagged missing;
   * a transient per-folder ``OSError`` during discovery must not read as "gone".
@@ -74,7 +78,12 @@ def test_force_rescan_flags_deleted_folder(env, tmp_path):
     assert db.get_book(gone) is not None
 
 
-def test_non_force_scan_does_not_flag_deleted_folder(env, tmp_path):
+def test_normal_scan_flags_deleted_folder(env, tmp_path):
+    """Inverted 2026-11-18 (was test_non_force_scan_does_not_flag_deleted_folder): missing
+    detection now runs on every scan, or a moved book stays listed twice until a Rescan.
+    The force-only rule's commit (98def39) gave no reason; the two guards it did explain —
+    reachable locations only, and transient errors aren't "gone" — are pinned below.
+    See review/Spec_261118_book_identity.md section 6."""
     db, loc, keep, gone = env
     os.remove(Path(gone) / "track.mp3")
     Path(gone).rmdir()
@@ -82,10 +91,9 @@ def test_non_force_scan_does_not_flag_deleted_folder(env, tmp_path):
     worker = ScannerWorker(str(db.db_path), force_refresh=False, locations=[loc])
     worker.run_scan()
 
-    # A routine (non-force) scan must never flag a missing book — only the
-    # explicit Rescan button (force) is allowed to mutate flags.
-    assert not db.is_book_missing(gone)
-    assert db.get_visible_book_count() == 2
+    assert db.is_book_missing(gone)
+    assert not db.is_book_missing(keep)
+    assert db.get_visible_book_count() == 1
 
 
 def test_offline_location_does_not_flag_its_books(env, tmp_path):
@@ -167,3 +175,16 @@ def test_teardown_predicate_false_for_visible_book(env):
     db, loc, keep, gone = env
     assert not _teardown_triggered(db, keep)
     assert not _teardown_triggered(db, gone)
+
+
+def test_unlistable_location_does_not_flag_its_books(env, tmp_path):
+    """A location whose root can't be listed is unreachable, not empty. It used to be counted
+    as walked, so a force rescan flagged every book under it missing."""
+    db, loc, keep, gone = env
+    os.chmod(loc, 0o000)
+    try:
+        ScannerWorker(str(db.db_path), force_refresh=True, locations=[loc]).run_scan()
+    finally:
+        os.chmod(loc, 0o755)
+    assert not db.is_book_missing(keep)
+    assert not db.is_book_missing(gone)

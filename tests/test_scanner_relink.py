@@ -27,8 +27,6 @@ from fabulor.library import scanner as scanner_mod
 from fabulor.library.scanner import ScannerWorker
 
 pending = pytest.mark.xfail(strict=True, reason="relink not built yet (spec section 10, step 4)")
-pending_guard = pytest.mark.xfail(
-    strict=True, reason="empty-location guard not built yet (spec section 10, step 3)")
 
 
 # --------------------------------------------------------------------------- helpers
@@ -396,7 +394,6 @@ def _emptied_location_scenario(lib, monkeypatch, recorded, current):
     return old, new, bid
 
 
-@pending_guard
 def test_unplugged_fixed_mount_leaves_books_alone(lib, monkeypatch):
     old, new, bid = _emptied_location_scenario(lib, monkeypatch, (2050, 0), (42, 0xA6A0))
     assert lib.row(old)["id"] == bid and lib.row(old)["is_missing"] == 0
@@ -409,13 +406,11 @@ def test_btrfs_renumbered_st_dev_with_matching_fsid_is_reachable(lib, monkeypatc
     _assert_relinked(lib, old, new, bid)
 
 
-@pending_guard
 def test_zero_fsid_on_both_sides_is_not_a_match(lib, monkeypatch):
     old, new, bid = _emptied_location_scenario(lib, monkeypatch, (2050, 0), (2066, 0))
     assert lib.row(old)["id"] == bid and lib.row(old)["is_missing"] == 0
 
 
-@pending_guard
 def test_empty_location_with_nothing_recorded_is_left_alone(lib):
     a, b = lib.location("a"), lib.location("b")
     old = a / "Author - Book"
@@ -499,3 +494,24 @@ def test_real_extraction_folder_move(tmp_path):
             stale = c.execute(f"SELECT COUNT(*) FROM {table} WHERE book_path = ?",
                               (str(old),)).fetchone()[0]
             assert stale == 0, table
+
+
+def test_same_filesystem_truth_table():
+    from fabulor.library.scanner import _same_filesystem
+    assert _same_filesystem((2050, 0), (2050, 0))            # NTFS/FUSE: st_dev carries it
+    assert not _same_filesystem((2050, 0), (2066, 0))        # 0 == 0 is not a match
+    assert _same_filesystem((45, -0x595F38AB802B9E91), (46, -0x595F38AB802B9E91))  # btrfs renumber
+    assert not _same_filesystem((2050, 0), (42, 0x123))      # unmounted: root fs shows through
+    assert not _same_filesystem((None, None), (2050, 0))     # nothing recorded
+    assert not _same_filesystem((2050, 0), (None, None))     # can't stat now
+
+
+def test_fs_identity_fits_sqlite(tmp_path, lib):
+    """f_fsid is unsigned 64-bit and uses the top bit on btrfs; it must round-trip
+    through SQLite's signed integers."""
+    from fabulor.library.scanner import _fs_identity
+    loc = lib.location("books")
+    dev, fsid = _fs_identity(loc)
+    assert -(1 << 63) <= fsid < (1 << 63)
+    lib.db.set_location_identity(loc, dev, fsid)
+    assert lib.db.get_location_identity(loc) == (dev, fsid)
