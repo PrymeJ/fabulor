@@ -51,20 +51,37 @@ Only **gone rows** against **new folders**, within one scan.
 
 - **New folder**: a folder discovered by this scan's walk whose path is not in `books`.
 - **Gone row**: a `books` row (any flag combination: visible, `is_missing`, `is_excluded`,
-  `is_deleted`) whose folder does not exist, **and whose parent directory exists and is not
-  empty**. This is one stat test per row, applied to every row in `books`, not only rows under the
+  `is_deleted`) whose folder does not exist, **and whose parent directory is reachable** (below).
+  This is one stat test per row, applied to every row in `books`, not only rows under the
   locations this scan walked. A book can therefore move between locations even when Rescan was run
   on the destination alone.
 
-The parent test is the unplugged-drive guard:
+**Reachable** is the unplugged-drive guard. A parent directory is reachable if it exists and:
+
+- it is not empty, **or**
+- it is empty and its `st_dev` equals the `st_dev` recorded for that directory at its last
+  non-empty walk.
+
+Why each case:
 
 - A udisks mount (`/run/media/...`) disappears when unplugged, so its books' parent is missing.
-- A fixed mount point (`/mnt/books` in fstab) survives as an **empty** directory, which the
-  non-empty test catches. Recording `st_dev` per location was considered; it needs a migration and
-  catches nothing extra for a one-level-deep layout.
-- The parent is usually a scan location, but not always: rows from a removed location
-  (`is_deleted`) qualify too, which is what lets their history follow them into a remaining
-  location (Pryme, 2026-11-18).
+- A fixed mount point (`/mnt/books` in fstab) survives unplugging as an empty directory on the root
+  filesystem. Its `st_dev` is then the root filesystem's, not the recorded drive's, so it is
+  unreachable and its books are left alone.
+- **A location emptied on purpose** keeps its `st_dev`, so it is reachable and its rows are gone.
+  The case this exists for (found in the second review): consolidating locations by moving all of
+  A's books into B and then Rescanning before removing A. An "empty means unplugged" rule would
+  insert every book as new in B and leave the history behind on A's rows, permanently, since the
+  new rows are then known and never matched.
+- **No recorded `st_dev` yet** (the first scan after the migration, or a location never seen
+  non-empty): treated as unreachable. That is the safe side.
+- A removable drive that comes back with a different device number (enumerated as another device)
+  also reads as unreachable while empty. Safe side again; a non-empty walk records the new value.
+
+`st_dev` is recorded in a new `scan_locations.st_dev INTEGER` column, written on every walk that
+discovers at least one folder. For rows from a removed location (`is_deleted`), the parent is no
+longer a scan location and has no recorded value, so only the non-empty test applies. They qualify,
+which is what lets their history follow them into a remaining location (Pryme, 2026-11-18).
 
 Folder names and titles do not select candidates. Three "Pachinko" folders that all exist are
 never compared at all.
@@ -81,11 +98,16 @@ Both must hold:
    - title similarity ≥ 0.8 (`difflib.SequenceMatcher` ratio), **or**
    - one title's token set ⊆ the other's, with at least 2 tokens.
 
-**Which values of the gone row are compared.** The gone row's stored title and author may be locked
-user edits that look nothing like the new folder's tags. Test 2 therefore passes if it holds
-against **either** the stored values **or** the values parsed from the row's `folder_name_raw` with
-the current naming pattern (the same split `reparse_library` does). Both are already in the row; no
-migration.
+**Which values are compared, on both sides.** The gone row's stored title and author may be locked
+user edits that look nothing like the new folder's tags, and a new folder may have junk tags but a
+good folder name. Each side therefore offers two (title, author) pairs:
+
+- gone row: its stored values, and the values parsed from its `folder_name_raw` with the current
+  naming pattern (the same split `reparse_library` does);
+- new folder: its extracted values, and its own folder-name parse.
+
+Test 2 passes if it holds for any of the four combinations. Everything needed is already in the row
+or in `pending`; no migration.
 
 **Brackets.** The project's naming convention treats bracket content as part of a folder's identity
 (`[Simon Vance]` vs another narrator). Stripping brackets here does not conflict with that: two
@@ -127,13 +149,19 @@ over. The matcher runs on `pending` immediately before that write. Matched folde
 relinks (section 4); the rest are inserted as today. Nothing is inserted and then folded, and no
 duplicate ever reaches the Library.
 
+The write is **one transaction**: the relinks, the batch insert, the relink log rows and the
+candidate rows (section 7). Candidates are written after the insert inside it, since
+`new_book_id` only exists once the new row does. A crash cannot leave half a scan written.
+
 **A cancelled scan** flushes `pending` early. Uniqueness can't be judged on a partial set (the
 second copy may not be extracted yet), so a cancelled scan neither relinks nor inserts any folder
 that matched a gone row: those folders are dropped from the flush and come back as new folders on
 the next scan. Inserting them would be worse than waiting, since a new folder that becomes a known
-row is never matched again.
+row is never matched again. Scans only run on Rescan or a location add, so a held-back book stays
+invisible until the next scan completes. Each held-back folder is logged
+(`[RELINK-HELD] <path> matched book_id=<id>, scan cancelled`) so "where's my book" has an answer.
 
-## 4. What a relink does (one transaction)
+## 4. What a relink does (inside the scan's transaction, 3.5)
 
 For a matched (gone row `old`, new folder at `new_path`):
 
@@ -166,9 +194,20 @@ DB commit and a key move loses a position. What remains:
 
 - Refresh the Library and the open panels (the same refresh a finished scan already does).
 - **If the relinked book is the loaded one, swap its path strings at once.** No reload, no unload,
-  no deferral (Pryme, 2026-11-18, after discussion with the reviewer). The strings: `current_file`
-  (`app.py`), and in `player.py` `_play_target`, each `_virtual_timeline[i]['file_path']`, and
-  `_held_play` while playback is still gated. Each is a prefix swap of `old_path` → `new_path`.
+  no deferral (Pryme, 2026-11-18, confirmed after the second review). Each is a prefix swap of
+  `old_path` → `new_path`:
+  - `app.py`: `current_file`; `_current_book`, re-read from the DB by id. The session recorder reads
+    the book through `get_book_fn` → `_current_book` and writes `book.path` both at close and into
+    the 30 s checkpoint, so a session spanning the relink would otherwise write the old path after
+    4.3 has rewritten the table.
+  - `player.py`: `_play_target`, each `_virtual_timeline[i]['file_path']`, and `_held_play` while
+    playback is still gated.
+  - The Library's playing path (`set_playing_path`), so the playing stripe stays on the book.
+- **If Book Detail is open on a relinked book** (any book, loaded or not), its `_book_path` is
+  swapped too; its cover and metadata writes go through that path.
+- Checked, not present: MPRIS (no such code in the app). A crash checkpoint written before the
+  swap can still carry the old path into recovery; harmless, since the recovered session is written
+  with `book_id` and the reads move to `book_id` in section 5.
   Playback continues on mpv's open handle (a same-filesystem move keeps it valid). Nothing reads
   these strings until the next file open (a VT file switch, an MP3 stop-and-load long seek, which
   reopens `_play_target`), and by then they are correct. No seek state is touched.
@@ -189,6 +228,8 @@ path change. New keys `pos_id_{id}`, `speed_id_{id}`, `last_book_id`.
 - One-time migration at startup, guarded by a `config_keys_by_id` flag: for each old key, look up the
   book by path; write the id key; drop the old key. A key whose path has no row is dropped (it
   belongs to no book).
+- Before migrating, the QSettings file is copied once to `Fabulor.conf.bak-pre-id-keys`. Dropping
+  keys can't be undone, and an older build checked out later won't find the id keys.
 - `config.py`'s getters and setters take a book id. Their 13 call sites change with them.
 - **Startup with a moved `last_book`** (the folder moved while the app was closed). No scan runs at
   launch, so the row still holds the old path and the restore finds no folder. Today's behaviour is
@@ -208,10 +249,13 @@ that introduced it (`98def39`, 2026-06-26) states it is load-bearing but gives n
 reasons it records belong to the other guard (reachable locations only, `skipped_dirs` folded into
 `discovered`), which stays.
 
-Approved by Pryme, 2026-11-18, on condition of the empty-location guard: **a walked location that
-yields zero discovered folders while the DB holds books under it is treated as unreachable** — it
-leaves `walked_locations`, so none of its books are flagged missing. The CLAUDE.md rule is updated in
-the same commit.
+Approved by Pryme, 2026-11-18, on condition of an empty-location guard. The guard is the
+reachability test in 3.1: **a walked location that yields zero discovered folders is unreachable
+unless its `st_dev` matches the recorded one** — an unreachable location leaves `walked_locations`,
+so none of its books are flagged missing. An emptied-on-purpose location (same `st_dev`) stays
+walked, and its books are flagged missing as usual (or relinked, if they moved). The plain "zero
+folders means unplugged" form first proposed was replaced after the second review, for the
+consolidation case in 3.1. The CLAUDE.md rule is updated in the same commit.
 
 Scope stays as today: `is_missing` is set only for rows under walked locations whose folder was not
 discovered. That is a set difference over paths already loaded, no extra I/O. The broader stat test
@@ -268,20 +312,24 @@ duration shifted by more than 2 s.
 
 ## 10. Implementation order
 
-1. Migrations: `content_sig`, `book_copy_candidates`, `book_relinks`. Tests in
+1. Migrations: `content_sig`, `scan_locations.st_dev`, `book_copy_candidates`, `book_relinks`. Tests in
    `tests/test_scanner_relink.py`: the folder-move repro, plus
    - an unrelated same-duration pair (no relink);
    - Golden Notebook (token subset, empty author);
    - one folder copied to two places (no relink, both new);
    - a trashed book moved (relinks, stays excluded);
    - a move between locations, and a Rescan of the destination alone;
-   - an unplugged udisks location and an unplugged fixed mount point (empty dir): nothing flagged,
-     nothing relinked;
+   - an unplugged udisks location and an unplugged fixed mount point (empty dir, different
+     `st_dev`): nothing flagged, nothing relinked;
+   - every book moved out of location A into B, then Rescan (A empty, same `st_dev`): all relink;
+   - an empty location with no recorded `st_dev`: left alone;
+   - a new folder with junk tags but a good folder name (relinks via its folder-name parse);
    - a gone row with a locked title unlike the new tags (relinks via `folder_name_raw`);
    - slot 0 pointing at an image inside the moved folder (swapped);
-   - a cancelled scan with a matched folder pending (neither relinked nor inserted).
-2. QSettings re-key by id (section 5), with the migration test and the moved-`last_book` startup
-   test.
+   - a cancelled scan with a matched folder pending (neither relinked nor inserted, logged);
+   - a session open across a relink (closes with the new path).
+2. QSettings re-key by id (section 5), with the backup, the migration test and the
+   moved-`last_book` startup test.
 3. Missing detection on every scan with the empty-location guard; CLAUDE.md rule updated.
 4. Matcher + relink transaction + relink log + candidate recording, in the scanner / `db.py`.
 5. `books_relinked` handling and the loaded-book string swap.
