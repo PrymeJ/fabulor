@@ -11,6 +11,7 @@ Every test is yes/no, OR-ed across the value pairs each side offers; nothing is 
 summed, so a fact that appears in two pairs (an untagged folder's title IS its folder name)
 cannot count twice.
 """
+import bisect
 import difflib
 import os
 import re
@@ -56,10 +57,7 @@ def folder_pair(folder_name):
     return (name, "")
 
 
-def titles_match(a, b):
-    """Yes/no: similarity ≥ 0.8, or one title's words are all in the other (≥ 2 words).
-    An empty title never matches (SequenceMatcher("", "") is 1.0)."""
-    na, nb = normalize(a), normalize(b)
+def _titles_match_norm(na, nb):
     if not na or not nb:
         return False
     if difflib.SequenceMatcher(None, na, nb).ratio() >= TITLE_SIMILARITY:
@@ -69,10 +67,19 @@ def titles_match(a, b):
     return len(small) >= 2 and small <= big
 
 
+def _authors_match_norm(na, nb):
+    return bool(na) and bool(nb) and set(na.split()) == set(nb.split())
+
+
+def titles_match(a, b):
+    """Yes/no: similarity ≥ 0.8, or one title's words are all in the other (≥ 2 words).
+    An empty title never matches (SequenceMatcher("", "") is 1.0)."""
+    return _titles_match_norm(normalize(a), normalize(b))
+
+
 def authors_match(a, b):
     """Yes/no: the same set of name words, non-empty."""
-    na, nb = normalize(a), normalize(b)
-    return bool(na) and bool(nb) and set(na.split()) == set(nb.split())
+    return _authors_match_norm(normalize(a), normalize(b))
 
 
 def durations_match(a, b):
@@ -83,32 +90,82 @@ def durations_match(a, b):
     return a > MIN_DURATION_S and b > MIN_DURATION_S and abs(a - b) <= DURATION_TOLERANCE_S
 
 
-def _new_pairs(meta):
-    return [(meta.get("title"), meta.get("author")),
-            folder_pair(meta.get("folder_name_raw") or os.path.basename(meta.get("path", "")))]
+def _pairs(record):
+    """The two (title, author) value pairs a record offers, normalized: its stored or
+    extracted values, and its folder name read the way the scanner reads it."""
+    folder = folder_pair(record.get("folder_name_raw") or os.path.basename(record.get("path", "")))
+    return [(normalize(record.get("title")), normalize(record.get("author"))),
+            (normalize(folder[0]), normalize(folder[1]))]
 
 
-def _gone_pairs(row):
-    return [(row.get("title"), row.get("author")),
-            folder_pair(row.get("folder_name_raw") or os.path.basename(row.get("path", "")))]
+def _duration(record):
+    try:
+        return float(record.get("duration") or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+_ARTICLES = {"the", "a", "an"}
+
+
+def _title_keys(pairs):
+    """Bucket keys for the earlier-copy search: the first four letters of the first word
+    that isn't an article, per title. A prefilter only; the real test runs after it."""
+    keys = set()
+    for title, _ in pairs:
+        words = [w for w in title.split() if w not in _ARTICLES] or title.split()
+        if words:
+            keys.add(words[0][:4])
+    return keys
+
+
+def _name_evidence(new_pairs, gone_pairs):
+    for nt, na in new_pairs:
+        for gt, ga in gone_pairs:
+            if _authors_match_norm(na, ga) or _titles_match_norm(nt, gt):
+                return True
+    return False
+
+
+def _title_evidence(new_pairs, gone_pairs):
+    return any(_titles_match_norm(nt, gt) for nt, _ in new_pairs for gt, _ in gone_pairs)
 
 
 def title_evidence(meta, row):
-    return any(titles_match(nt, gt) for nt, _ in _new_pairs(meta) for gt, _ in _gone_pairs(row))
+    return _title_evidence(_pairs(meta), _pairs(row))
 
 
 def name_evidence(meta, row):
     """Test 2 of the rule: same author or same title, for any of the four combinations of
     the new folder's (tags, folder name) and the gone row's (stored, folder name) values."""
-    for nt, na in _new_pairs(meta):
-        for gt, ga in _gone_pairs(row):
-            if authors_match(na, ga) or titles_match(nt, gt):
-                return True
-    return False
+    return _name_evidence(_pairs(meta), _pairs(row))
 
 
 def is_same_book(meta, row):
     return durations_match(meta.get("duration"), row.get("duration")) and name_evidence(meta, row)
+
+
+def _same_book_hits(new_folders, gone_rows):
+    """{new path: [gone ids]} for every pair that is the same book by the rule. Only pairs
+    inside the ±2 s duration window are compared, via a duration-sorted list: a scan where
+    thousands of folders moved at once (a renamed location) stays near-linear."""
+    gone_sorted = sorted((g for g in gone_rows if _duration(g) > MIN_DURATION_S), key=_duration)
+    durs = [_duration(g) for g in gone_sorted]
+    gone_pairs = {g["id"]: _pairs(g) for g in gone_sorted}
+    hits = {}
+    for meta in new_folders:
+        d = _duration(meta)
+        if d <= MIN_DURATION_S:
+            continue
+        lo = bisect.bisect_left(durs, d - DURATION_TOLERANCE_S)
+        hi = bisect.bisect_right(durs, d + DURATION_TOLERANCE_S)
+        if lo == hi:
+            continue
+        new_pairs = _pairs(meta)
+        for g in gone_sorted[lo:hi]:
+            if _name_evidence(new_pairs, gone_pairs[g["id"]]):
+                hits.setdefault(meta["path"], []).append(g["id"])
+    return hits
 
 
 def match(new_folders, gone_rows):
@@ -121,44 +178,57 @@ def match(new_folders, gone_rows):
       relinks    — [(meta, row)], each the only match of the other, both ways;
       candidates — [(meta, row, reason)] for pairs that share a TITLE but did not relink:
                    "duration_mismatch" (durations differ) or "ambiguous" (same book by the
-                   rule, but not unique). Author-only pairs are never recorded.
+                   rule, but not unique). Author-only pairs are never recorded. Found through
+                   a title-key index (first four letters of the first non-article word); a
+                   same-title pair whose titles start differently is not recorded, which only
+                   costs a suggestion in the deferred earlier-copies tab, never a relink.
     """
-    hits = {}       # new path -> [gone ids]
-    hits_back = {}  # gone id -> [new paths]
-    for meta in new_folders:
-        for row in gone_rows:
-            if is_same_book(meta, row):
-                hits.setdefault(meta["path"], []).append(row["id"])
-                hits_back.setdefault(row["id"], []).append(meta["path"])
+    hits = _same_book_hits(new_folders, gone_rows)
+    hits_back = {}
+    for path, ids in hits.items():
+        for gid in ids:
+            hits_back.setdefault(gid, []).append(path)
 
+    rows_by_id = {r["id"]: r for r in gone_rows}
     relinks = []
     relinked_paths = set()
-    rows_by_id = {r["id"]: r for r in gone_rows}
     for meta in new_folders:
         ids = hits.get(meta["path"], [])
         if len(ids) == 1 and len(hits_back[ids[0]]) == 1:
             relinks.append((meta, rows_by_id[ids[0]]))
             relinked_paths.add(meta["path"])
 
+    index = {}
+    gone_pairs = {}
+    for g in gone_rows:
+        gone_pairs[g["id"]] = _pairs(g)
+        for key in _title_keys(gone_pairs[g["id"]]):
+            index.setdefault(key, []).append(g)
+
     candidates = []
     for meta in new_folders:
         if meta["path"] in relinked_paths:
             continue
-        for row in gone_rows:
-            if not title_evidence(meta, row):
-                continue
-            if row["id"] in hits.get(meta["path"], []):
-                candidates.append((meta, row, "ambiguous"))
-            elif not durations_match(meta.get("duration"), row.get("duration")):
-                candidates.append((meta, row, "duration_mismatch"))
+        new_pairs = _pairs(meta)
+        seen = set()
+        for key in _title_keys(new_pairs):
+            for row in index.get(key, ()):
+                if row["id"] in seen:
+                    continue
+                seen.add(row["id"])
+                if not _title_evidence(new_pairs, gone_pairs[row["id"]]):
+                    continue
+                if row["id"] in hits.get(meta["path"], []):
+                    candidates.append((meta, row, "ambiguous"))
+                elif not durations_match(meta.get("duration"), row.get("duration")):
+                    candidates.append((meta, row, "duration_mismatch"))
     return relinks, candidates
 
 
 def matched_paths(new_folders, gone_rows):
     """Paths of new folders that match ANY gone row, unique or not. A cancelled scan holds
     these back: uniqueness can't be judged on a partial set (spec 3.5)."""
-    return {meta["path"] for meta in new_folders
-            if any(is_same_book(meta, row) for row in gone_rows)}
+    return set(_same_book_hits(new_folders, gone_rows))
 
 
 def is_under(path, folder):

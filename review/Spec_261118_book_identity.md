@@ -480,7 +480,21 @@ duration shifted by more than 2 s.
    one; move one between locations; move a trashed one; move the loaded book while it plays (VT,
    then cross a file boundary; single MP3, then a long seek); then Library, Book Detail, Stats.
 7. Scale check: a synthetic 3000–5000-book library for the matcher and the per-row stat test
-   (CLAUDE.md scale rule).
+   (CLAUDE.md scale rule). **Done 2026-11-18.** The first matcher compared every new folder with
+   every gone row through `SequenceMatcher` and did not finish 50 × 50 in two minutes. Rewritten:
+   values normalized once per record; relink pairs only inside the ±2 s window of a
+   duration-sorted list (`bisect`); earlier-copy pairs only within a title-key bucket (first
+   four letters of the first non-article word). Synthetic results, run on the scanner thread:
+   50 moved 0.00 s, 500 moved 0.04 s, **5000 moved (a location renamed) 0.93 s**; relink
+   decisions identical to the brute-force version wherever it could run (50, 500, 1000 + 1000).
+   The worst case is many new folders plus many *unrelated* gone rows at once: 1000 + 1000 in
+   4.1 s (brute force 148.6 s), 3000 + 3000 in 20.4 s, both with a 40-word synthetic vocabulary
+   that makes unrelated titles collide far more than real ones do. The title-key index misses
+   some earlier-copy suggestions the brute force found (1800 of 4706 there, all same-words-
+   different-order synthetic titles); that costs a suggestion in the deferred tab, never a
+   relink. The per-row existence check on Pryme's NTFS drive: 621 rows in 106 ms cold, then
+   28 / 31 ms (chronological), so under a second cold at 5000 books; it runs only when the scan
+   found new folders.
 
 Later, separate steps: change-aware Phase 2 skipping (section 8) with the Full scan affordance
 (TODO.md); the cover and metadata re-read; the earlier-copies tab.
