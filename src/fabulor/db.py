@@ -446,6 +446,25 @@ class LibraryDB:
             row = cursor.fetchone()
             return Book.from_dict(dict(row)) if row else None
 
+    def get_book_by_id(self, book_id):
+        """Retrieves a single book by its id (any flags), or None."""
+        if book_id is None:
+            return None
+        with self._get_conn() as conn:
+            row = conn.execute("SELECT * FROM books WHERE id = ?", (int(book_id),)).fetchone()
+            return Book.from_dict(dict(row)) if row else None
+
+    def get_book_id(self, path) -> int | None:
+        """The id of the book at ``path`` (any flags), or None."""
+        with self._get_conn() as conn:
+            row = conn.execute("SELECT id FROM books WHERE path = ?", (str(path),)).fetchone()
+            return row[0] if row else None
+
+    def get_path_id_map(self) -> dict:
+        """Every books.path -> id, regardless of flags (for the config key migration)."""
+        with self._get_conn() as conn:
+            return {p: i for p, i in conn.execute("SELECT path, id FROM books")}
+
     def get_book_dict(self, book_path: str) -> dict | None:
         with self._get_conn() as conn:
             row = conn.execute("SELECT * FROM books WHERE path = ?", (str(book_path),)).fetchone()
@@ -942,7 +961,9 @@ class LibraryDB:
             agg = conn.execute("""
                 SELECT
                     COUNT(*) as total_sessions,
-                    COUNT(DISTINCT book_path) as books_started,
+                    -- By book_id (2026-11-18), the path only for any pre-migration row
+                    -- that never got an id.
+                    COUNT(DISTINCT COALESCE(book_id, book_path)) as books_started,
                     SUM(COALESCE(listened_seconds, (julianday(session_end) - julianday(session_start)) * 86400)) as total_seconds,
                     AVG(COALESCE(listened_seconds, (julianday(session_end) - julianday(session_start)) * 86400)) as avg_seconds
                 FROM listening_sessions
@@ -974,7 +995,7 @@ class LibraryDB:
             # finishes count. Unfenced by soft-delete flags, matching every other
             # query in this method — see CLAUDE.md's stats-query rule.
             finished = conn.execute("""
-                SELECT COUNT(DISTINCT book_path) as n FROM book_events WHERE event_type = 'finished'
+                SELECT COUNT(DISTINCT COALESCE(book_id, book_path)) as n FROM book_events WHERE event_type = 'finished'
             """).fetchone()
 
             # Sprint stats — separate scalar queries against sprint_attempts/
@@ -1527,10 +1548,19 @@ class LibraryDB:
         if not tag:
             return "empty"
         with self._get_conn() as conn:
-            count = conn.execute(
-                "SELECT COUNT(*) FROM book_tags WHERE book_path=?",
-                (book_path,)
-            ).fetchone()[0]
+            if book_id is None:
+                row = conn.execute("SELECT id FROM books WHERE path = ?", (book_path,)).fetchone()
+                book_id = row[0] if row else None
+            # Per-book limit counted by book_id (2026-11-18); by path only when the book has
+            # no row, which the tag UI never reaches.
+            if book_id is not None:
+                count = conn.execute(
+                    "SELECT COUNT(*) FROM book_tags WHERE book_id=?", (book_id,)
+                ).fetchone()[0]
+            else:
+                count = conn.execute(
+                    "SELECT COUNT(*) FROM book_tags WHERE book_path=?", (book_path,)
+                ).fetchone()[0]
             if count >= 5:
                 return "book_limit"
             # Only enforce global limit for new tags not already in use
@@ -1678,10 +1708,14 @@ class LibraryDB:
         return [dict(r) for r in rows]
 
     def get_paths_for_tag_prefix(self, prefix: str) -> set[str]:
-        """Returns the set of book paths that have any tag starting with prefix."""
+        """Returns the set of book paths that have any tag starting with prefix.
+
+        The path is read from the book's own row via book_id (2026-11-18), not from
+        book_tags.book_path, so it is always the book's current path."""
         with self._get_conn() as conn:
             rows = conn.execute(
-                "SELECT DISTINCT book_path FROM book_tags WHERE tag LIKE ?",
+                "SELECT DISTINCT b.path FROM book_tags bt JOIN books b ON b.id = bt.book_id "
+                "WHERE bt.tag LIKE ?",
                 (f"{prefix}%",)
             ).fetchall()
         return {r[0] for r in rows}

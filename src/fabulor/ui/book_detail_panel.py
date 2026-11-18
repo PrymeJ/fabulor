@@ -1566,6 +1566,10 @@ class BookDetailPanel(QWidget):
         self._play_offered = False
         self._play_overlay.set_offered(False)
         self._book_path = book_data.get('path') or book_data.get('book_path')
+        # Per-book settings (speed, EQ) are keyed by books.id (2026-11-18). Library rows carry
+        # 'id', Stats rows 'book_id'; anything else is looked up by path.
+        self._book_id = (book_data.get('id') or book_data.get('book_id')
+                         or self.db.get_book_id(self._book_path))
         self._book_data = book_data
         if 'duration' not in book_data:
             full = self.db.get_book(self._book_path)
@@ -1635,7 +1639,7 @@ class BookDetailPanel(QWidget):
         self._select_tab_by_name(tab)
 
         self._cover_panel.load_book(self._book_path)
-        self._eq_tab.load_book(self._book_path)
+        self._eq_tab.load_book(self._book_id)
         self._refresh_stats()
         self._remove_btn.setVisible(not self._is_excluded and not self._is_archived)
         self._ghost_label.setVisible(self._is_excluded)
@@ -1711,7 +1715,7 @@ class BookDetailPanel(QWidget):
             self._duration_label.setCursor(Qt.ArrowCursor)
             return
 
-        speed = self.config.get_book_speed(self._book_path)
+        speed = self.config.get_book_speed(self._book_id)
         if speed is None:
             speed = self.config.get_default_speed()
         is_1x = speed is None or abs(speed - 1.0) < 1e-9
@@ -1853,7 +1857,7 @@ class BookDetailPanel(QWidget):
 
     def _toggle_duration(self):
         duration = self._book_data.get('duration') or 0.0
-        speed = self.config.get_book_speed(self._book_path)
+        speed = self.config.get_book_speed(self._book_id)
         if speed is None:
             speed = self.config.get_default_speed()
         is_1x = speed is None or abs(speed - 1.0) < 1e-9
@@ -2568,7 +2572,7 @@ class BookDetailPanel(QWidget):
             if book:
                 duration = book.duration
 
-        speed = self.config.get_book_speed(self._book_path) or 1.0
+        speed = self.config.get_book_speed(self._book_id) or 1.0
 
         # Re-read progress from DB so Remaining reflects the latest saved position
         # even if the panel was opened before the most recent pause/book-switch write.

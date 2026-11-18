@@ -24,13 +24,14 @@ class AudioSettingsTab(QWidget):
         self.player = player
         self.config = config
         self.db = db
-        # The currently-loaded book's path, for resolving its EQ+balance mode (2026-10-02) — this
-        # tab has no other way to know which book is playing (Player itself tracks no path; only
-        # MainWindow.current_file does). None means no book loaded (e.g. empty library), in which
+        # The currently-loaded book's id, for resolving its EQ+balance mode (2026-10-02; a path
+        # until 2026-11-18, now books.id so a folder move can't strand the setting) — this tab
+        # has no other way to know which book is playing (Player itself tracks no book; only
+        # MainWindow does). None means no book loaded (e.g. empty library), in which
         # case there is nothing to supersede and this tab behaves exactly as the pure-global
         # version always did. Set via set_current_book(), called from MainWindow alongside every
         # other sync_player() call site.
-        self._current_book_path = None
+        self._current_book_id = None
         self.voice_buttons = {}
         self.mono_buttons = {}
         self.swap_buttons = {}
@@ -42,12 +43,12 @@ class AudioSettingsTab(QWidget):
         self._setup_ui()
         self.update_visuals()
 
-    def set_current_book(self, book_path: str | None) -> None:
+    def set_current_book(self, book_id: int | None) -> None:
         """Called by MainWindow on every book load/switch (and on removal, with None) — the one
         place this tab learns which book's EQ+balance override, if any, supersedes the global
         settings shown here. Re-derives visuals (the superseded dim+note) and re-syncs the player
         immediately, since switching books can change which gains/balance actually apply."""
-        self._current_book_path = book_path
+        self._current_book_id = book_id
         self.update_visuals()
         self.sync_player()
 
@@ -308,9 +309,9 @@ class AudioSettingsTab(QWidget):
         book. The sole place this tab reads get_book_eq_mode — every other method goes through
         this or _book_override_active, never the config call directly, so "no book loaded" only
         needs handling once."""
-        if self._current_book_path is None:
+        if self._current_book_id is None:
             return "global"
-        return self.config.get_book_eq_mode(self._current_book_path)
+        return self.config.get_book_eq_mode(self._current_book_id)
 
     def _book_override_active(self) -> bool:
         """True while the loaded book is shadowing the global EQ+balance settings shown on this
@@ -329,14 +330,14 @@ class AudioSettingsTab(QWidget):
             return {"balance": 0.0, "eq_100": 0.0, "eq_300": 0.0, "eq_1000": 0.0,
                     "eq_3000": 0.0, "eq_8000": 0.0}
         if mode == "custom":
-            path = self._current_book_path
+            book_id = self._current_book_id
             return {
-                "balance": self.config.get_book_balance(path) or 0.0,
-                "eq_100": self.config.get_book_eq_gain_100(path) or 0.0,
-                "eq_300": self.config.get_book_eq_gain_300(path) or 0.0,
-                "eq_1000": self.config.get_book_eq_gain_1000(path) or 0.0,
-                "eq_3000": self.config.get_book_eq_gain_3000(path) or 0.0,
-                "eq_8000": self.config.get_book_eq_gain_8000(path) or 0.0,
+                "balance": self.config.get_book_balance(book_id) or 0.0,
+                "eq_100": self.config.get_book_eq_gain_100(book_id) or 0.0,
+                "eq_300": self.config.get_book_eq_gain_300(book_id) or 0.0,
+                "eq_1000": self.config.get_book_eq_gain_1000(book_id) or 0.0,
+                "eq_3000": self.config.get_book_eq_gain_3000(book_id) or 0.0,
+                "eq_8000": self.config.get_book_eq_gain_8000(book_id) or 0.0,
             }
         # "global" — same logic sync_player always had: EQ gains are zeroed when the GLOBAL
         # toggle is off, independent of any book mode (which is "global" here by definition).
@@ -451,7 +452,7 @@ class BookEqualizerTab(QWidget):
     def __init__(self, config, parent=None):
         super().__init__(parent)
         self.config = config
-        self._book_path = None
+        self._book_id = None
         self.mode_buttons = {}
         self.eq_sliders = {}
         self.eq_opacity_effects = {}
@@ -547,17 +548,17 @@ class BookEqualizerTab(QWidget):
 
         layout.addStretch()
 
-    def load_book(self, book_path: str | None) -> None:
+    def load_book(self, book_id: int | None) -> None:
         """Called from BookDetailPanel.load_book, same shape as CoverPanel.load_book — loads
         this book's saved mode/gains/balance (or the "global"/0.0 defaults for a book whose EQ
         has never been touched) and repaints every control. Does NOT emit
         audio_settings_changed — that signal is for a user-driven CHANGE while this tab is open
         on a specific book, not for the load itself."""
-        self._book_path = book_path
-        if book_path is not None:
-            gains = {freq: getattr(self.config, f"get_book_eq_gain_{freq}")(book_path)
+        self._book_id = book_id
+        if book_id is not None:
+            gains = {freq: getattr(self.config, f"get_book_eq_gain_{freq}")(book_id)
                      for freq in self.eq_sliders}
-            balance = self.config.get_book_balance(book_path)
+            balance = self.config.get_book_balance(book_id)
         else:
             gains = {freq: None for freq in self.eq_sliders}
             balance = None
@@ -571,16 +572,16 @@ class BookEqualizerTab(QWidget):
         self.update_visuals()
 
     def _on_mode_clicked(self, mode: str) -> None:
-        if self._book_path is None:
+        if self._book_id is None:
             return
-        self.config.set_book_eq_mode(self._book_path, mode.lower())
+        self.config.set_book_eq_mode(self._book_id, mode.lower())
         self.update_visuals()
         self.audio_settings_changed.emit()
 
     def _on_eq_changed(self, freq_key, value):
-        if self._book_path is None:
+        if self._book_id is None:
             return
-        getattr(self.config, f"set_book_eq_gain_{freq_key}")(self._book_path, value / 10.0)
+        getattr(self.config, f"set_book_eq_gain_{freq_key}")(self._book_id, value / 10.0)
         # Editing a band only makes sense, and only has any effect, in Custom mode — but it does
         # NOT auto-promote Global/Off into Custom. The user drags a slider with an explicit mode
         # already chosen; silently switching modes out from under that choice would be a second,
@@ -594,14 +595,14 @@ class BookEqualizerTab(QWidget):
         self.eq_sliders[freq_key].setValue(0)
 
     def _on_balance_changed(self, value):
-        if self._book_path is None:
+        if self._book_id is None:
             return
-        self.config.set_book_balance(self._book_path, value / 100.0)
+        self.config.set_book_balance(self._book_id, value / 100.0)
         self.update_visuals()
         self.audio_settings_changed.emit()
 
     def update_visuals(self):
-        mode = self.config.get_book_eq_mode(self._book_path) if self._book_path else "global"
+        mode = self.config.get_book_eq_mode(self._book_id) if self._book_id is not None else "global"
         for m, btn in self.mode_buttons.items():
             btn.setProperty("selected", "true" if m.lower() == mode else "false")
             btn.style().unpolish(btn); btn.style().polish(btn)

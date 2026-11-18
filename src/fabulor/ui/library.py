@@ -1570,7 +1570,7 @@ class LibraryPanel(QFrame):
                      f"get_all_books() returned {len(books)} books in "
                      f"{(time.perf_counter()-_t_fetch0)*1000:.1f}ms")
         for book in books:
-            book.speed = self.config.get_book_speed(book.path) or 1.0
+            book.speed = self.config.get_book_speed(book.id) or 1.0
 
         self._book_model.set_finished_dates(self.db.get_finished_book_data())
         _t_setbooks0 = time.perf_counter()

@@ -114,12 +114,12 @@ class Config:
     def set_default_speed(self, value):
         self.settings.setValue("default_speed", float(value))
 
-    def get_book_speed(self, file_path):
-        val = self.settings.value(f"speed_{file_path}")
+    def get_book_speed(self, book_id):
+        val = self._get_book_value("speed_", book_id)
         return float(val) if val is not None else None
 
-    def set_book_speed(self, file_path, speed):
-        self.settings.setValue(f"speed_{file_path}", speed)
+    def set_book_speed(self, book_id, speed):
+        self._set_book_value("speed_", book_id, speed)
 
     def get_day_start_hour(self):
         return self._safe_int("day_start_hour", 0)
@@ -163,10 +163,10 @@ class Config:
     def set_streak_grid_cache_date(self, date_str: str):
         self.settings.setValue("streak_grid_cache_date", date_str)
 
-    def get_last_position(self, file_path):
+    def get_last_position(self, book_id):
 
         """Returns the saved timestamp for a specific file."""
-        val = self.settings.value(f"pos_{file_path}")
+        val = self._get_book_value("pos_", book_id)
         if val is None:
             return 0.0
         try:
@@ -175,15 +175,97 @@ class Config:
             return 0.0
 
 
-    def set_last_position(self, file_path, pos):
+    def set_last_position(self, book_id, pos):
         """Saves the current timestamp for a specific file."""
-        self.settings.setValue(f"pos_{file_path}", pos)
+        self._set_book_value("pos_", book_id, pos)
 
-    def get_last_book(self):
-        return self.settings.value("last_book", "")
+    def get_last_book_id(self):
+        """The book to restore at launch, or None. Keyed by books.id since 2026-11-18
+        (review/Spec_261118_book_identity.md section 5); the old path-valued "last_book"
+        key is converted once by migrate_path_keys_to_ids."""
+        val = self.settings.value("last_book_id")
+        try:
+            return int(val) if val not in (None, "") else None
+        except (TypeError, ValueError):
+            return None
 
-    def set_last_book(self, file_path):
-        self.settings.setValue("last_book", file_path)
+    def set_last_book_id(self, book_id):
+        if book_id is None:
+            self.settings.remove("last_book_id")
+        else:
+            self.settings.setValue("last_book_id", int(book_id))
+
+    # --- Per-book keys (2026-11-18) ---------------------------------------------------------
+    # Every per-book setting is keyed by books.id ("pos_id_42"), not by the book's folder path,
+    # so a folder move or rename (the scanner relinks the row and keeps its id) cannot strand a
+    # position, speed or EQ setting on a dead key. A None id means "no book": reads return the
+    # caller's default, writes are dropped. See review/Spec_261118_book_identity.md section 5.
+    _PATH_KEYED_PREFIXES = (
+        "pos_", "speed_", "eq_mode_", "balance_",
+        "eq_gain_100_", "eq_gain_300_", "eq_gain_1000_", "eq_gain_3000_", "eq_gain_8000_",
+    )
+
+    @staticmethod
+    def _book_key(prefix, book_id):
+        return None if book_id is None else f"{prefix}id_{int(book_id)}"
+
+    def _get_book_value(self, prefix, book_id):
+        key = self._book_key(prefix, book_id)
+        return None if key is None else self.settings.value(key)
+
+    def _set_book_value(self, prefix, book_id, value):
+        key = self._book_key(prefix, book_id)
+        if key is not None:
+            self.settings.setValue(key, value)
+
+    def migrate_path_keys_to_ids(self, path_to_id):
+        """One-time conversion of the old path-keyed per-book settings to id keys.
+
+        ``path_to_id`` maps every books.path (any flags) to its id. A key whose path has no
+        row belongs to no book and is dropped. An id key that already exists wins over the
+        old path key (it was written by this build). Before touching anything the settings
+        file is copied once to ``<file>.bak-pre-id-keys``: dropping keys can't be undone, and
+        an older build checked out later won't read the id keys. Guarded by the
+        ``config_keys_by_id`` flag, so it runs once. Returns (converted, dropped) counts.
+        """
+        if self.settings.value("config_keys_by_id") in (True, "true"):
+            return (0, 0)
+        import os
+        import shutil
+        self.settings.sync()
+        src = self.settings.fileName()
+        backup = src + ".bak-pre-id-keys"
+        if os.path.exists(src) and not os.path.exists(backup):
+            shutil.copy2(src, backup)
+
+        converted = dropped = 0
+        for key in self.settings.allKeys():
+            for prefix in self._PATH_KEYED_PREFIXES:
+                # The path follows the prefix and is absolute, so the key reads
+                # "<prefix>/<path...>" (QSettings splits on "/" into groups). Requiring the
+                # "/" keeps unrelated keys like "speed_increment" out.
+                if not key.startswith(prefix + "/"):
+                    continue
+                book_id = path_to_id.get(key[len(prefix):])
+                if book_id is not None:
+                    new_key = self._book_key(prefix, book_id)
+                    if not self.settings.contains(new_key):
+                        self.settings.setValue(new_key, self.settings.value(key))
+                    converted += 1
+                else:
+                    dropped += 1
+                self.settings.remove(key)
+                break
+
+        last = self.settings.value("last_book")
+        if last is not None:
+            if last and not self.settings.contains("last_book_id") and last in path_to_id:
+                self.settings.setValue("last_book_id", path_to_id[last])
+            self.settings.remove("last_book")
+
+        self.settings.setValue("config_keys_by_id", True)
+        self.settings.sync()
+        return (converted, dropped)
 
     def sync(self):
         self.settings.sync()
@@ -388,54 +470,54 @@ class Config:
     #             per-book override, stored and read regardless of global's own state.
     #   "custom" — this book uses its OWN gains/balance (set_book_eq_gain_*/set_book_balance
     #             below), ignoring Settings > Audio entirely.
-    def get_book_eq_mode(self, file_path):
-        val = self.settings.value(f"eq_mode_{file_path}")
+    def get_book_eq_mode(self, book_id):
+        val = self._get_book_value("eq_mode_", book_id)
         return val if val in ("global", "off", "custom") else "global"
 
-    def set_book_eq_mode(self, file_path, mode):
-        self.settings.setValue(f"eq_mode_{file_path}", mode)
+    def set_book_eq_mode(self, book_id, mode):
+        self._set_book_value("eq_mode_", book_id, mode)
 
-    def get_book_balance(self, file_path):
-        val = self.settings.value(f"balance_{file_path}")
+    def get_book_balance(self, book_id):
+        val = self._get_book_value("balance_", book_id)
         return float(val) if val is not None else None
 
-    def set_book_balance(self, file_path, value):
-        self.settings.setValue(f"balance_{file_path}", float(value))
+    def set_book_balance(self, book_id, value):
+        self._set_book_value("balance_", book_id, float(value))
 
-    def get_book_eq_gain_100(self, file_path):
-        val = self.settings.value(f"eq_gain_100_{file_path}")
+    def get_book_eq_gain_100(self, book_id):
+        val = self._get_book_value("eq_gain_100_", book_id)
         return float(val) if val is not None else None
 
-    def set_book_eq_gain_100(self, file_path, value):
-        self.settings.setValue(f"eq_gain_100_{file_path}", float(value))
+    def set_book_eq_gain_100(self, book_id, value):
+        self._set_book_value("eq_gain_100_", book_id, float(value))
 
-    def get_book_eq_gain_300(self, file_path):
-        val = self.settings.value(f"eq_gain_300_{file_path}")
+    def get_book_eq_gain_300(self, book_id):
+        val = self._get_book_value("eq_gain_300_", book_id)
         return float(val) if val is not None else None
 
-    def set_book_eq_gain_300(self, file_path, value):
-        self.settings.setValue(f"eq_gain_300_{file_path}", float(value))
+    def set_book_eq_gain_300(self, book_id, value):
+        self._set_book_value("eq_gain_300_", book_id, float(value))
 
-    def get_book_eq_gain_1000(self, file_path):
-        val = self.settings.value(f"eq_gain_1000_{file_path}")
+    def get_book_eq_gain_1000(self, book_id):
+        val = self._get_book_value("eq_gain_1000_", book_id)
         return float(val) if val is not None else None
 
-    def set_book_eq_gain_1000(self, file_path, value):
-        self.settings.setValue(f"eq_gain_1000_{file_path}", float(value))
+    def set_book_eq_gain_1000(self, book_id, value):
+        self._set_book_value("eq_gain_1000_", book_id, float(value))
 
-    def get_book_eq_gain_3000(self, file_path):
-        val = self.settings.value(f"eq_gain_3000_{file_path}")
+    def get_book_eq_gain_3000(self, book_id):
+        val = self._get_book_value("eq_gain_3000_", book_id)
         return float(val) if val is not None else None
 
-    def set_book_eq_gain_3000(self, file_path, value):
-        self.settings.setValue(f"eq_gain_3000_{file_path}", float(value))
+    def set_book_eq_gain_3000(self, book_id, value):
+        self._set_book_value("eq_gain_3000_", book_id, float(value))
 
-    def get_book_eq_gain_8000(self, file_path):
-        val = self.settings.value(f"eq_gain_8000_{file_path}")
+    def get_book_eq_gain_8000(self, book_id):
+        val = self._get_book_value("eq_gain_8000_", book_id)
         return float(val) if val is not None else None
 
-    def set_book_eq_gain_8000(self, file_path, value):
-        self.settings.setValue(f"eq_gain_8000_{file_path}", float(value))
+    def set_book_eq_gain_8000(self, book_id, value):
+        self._set_book_value("eq_gain_8000_", book_id, float(value))
 
     def get_chapter_digit_mode(self):
         return self.settings.value("chapter_digit_mode", "by_name")

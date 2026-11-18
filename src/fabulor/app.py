@@ -434,6 +434,25 @@ class PlayerInterface:
 _PENDING_CLEAR_COVER_THEME = object()
 
 
+def restorable_last_book(db, config) -> str:
+    """The path of the book to restore at launch, or "" for none.
+
+    The book is remembered by id (config.last_book_id, 2026-11-18). It is restored only if
+    its row exists, it belongs to an active scan location, and its folder exists. A folder
+    moved while the app was closed fails the last test: no scan runs at launch, so the row
+    still holds the old path. The app then opens in the no-book state with no error; the
+    next Rescan relinks the row, and the launch after that restores it
+    (review/Spec_261118_book_identity.md section 5)."""
+    book = db.get_book_by_id(config.get_last_book_id())
+    if book is None or not book.path:
+        return ""
+    path = book.path
+    locations = db.get_scan_locations()
+    in_location = any(path.startswith(loc if loc.endswith(os.sep) else loc + os.sep)
+                      for loc in locations)
+    return path if in_location and os.path.exists(path) else ""
+
+
 class MainWindow(QWidget):  # QWidget, not QMainWindow
     naming_pattern_changed = Signal(str)
     scroll_mode_changed = Signal(str)
@@ -467,6 +486,13 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         self.current_file = ""
         self.config = Config()
         self.db = LibraryDB()
+        # Per-book settings moved from path keys to books.id keys (2026-11-18). Runs once,
+        # before anything reads a per-book setting; backs the settings file up first.
+        # See review/Spec_261118_book_identity.md section 5.
+        _converted, _dropped = self.config.migrate_path_keys_to_ids(self.db.get_path_id_map())
+        if _converted or _dropped:
+            logger.warning(f"[CONFIG-ID-KEYS] per-book settings re-keyed by book id: "
+                           f"{_converted} converted, {_dropped} dropped (no matching book)")
         self.player = Player(self.db, self.config)
         self._prev_chap_title = ""
         self._next_chap_title = ""
@@ -640,11 +666,8 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         self._app_tooltip = app_tooltip.install(QApplication.instance(), self)
 
         # Restore last played book if it exists
-        last_book = self.config.get_last_book()
-        # Verify the book still belongs to an active library location
-        locations = self.db.get_scan_locations()
-        is_valid = any(last_book.startswith(loc if loc.endswith(os.sep) else loc + os.sep) for loc in locations)
-        if last_book and is_valid and os.path.exists(last_book):
+        last_book = restorable_last_book(self.db, self.config)
+        if last_book:
             self.current_file = last_book
             # No switch SM involvement at startup: phase stays IDLE (in_deadzone False),
             # so there is no deadzone to clear here.
@@ -1638,7 +1661,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         self._load_cover_art("")
         self.library_panel.set_playing_path("")
         self.library_panel.set_is_playing(False)
-        self.config.set_last_book("")
+        self.config.set_last_book_id(None)
         # Reconcile chrome now that the book is gone — without this, callers that
         # don't independently re-run the gate (e.g. the book-detail trash button)
         # leave stale player chrome visible.
@@ -2228,7 +2251,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
                          f"_logical_pos={self.player._logical_pos!r} _cached_time_pos={self.player._cached_time_pos!r}")
             if pos is not None:
                 self.db.update_progress(self.current_file, pos)
-                self.config.set_last_position(self.current_file, pos)
+                self.config.set_last_position(self._current_book_id(), pos)
 
     def _get_current_position(self) -> float:
         try:
@@ -2254,7 +2277,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         the player (a Custom override, or a fresh Off, must apply immediately, not just the next
         time the book is reloaded)."""
         if self.audio_tab:
-            self.audio_tab.set_current_book(self.current_file)
+            self.audio_tab.set_current_book(self._current_book_id())
 
     def _on_tag_filter_requested(self, tag: str) -> None:
         self.panel_manager._close_book_detail_flow()
@@ -2369,7 +2392,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         self.panel_manager.hide_all_panels()
         QTimer.singleShot(0, lambda: (
             self.db.update_last_played(path),
-            self.config.set_last_book(path),
+            self.config.set_last_book_id(self.db.get_book_id(path)),
             self.library_panel.set_playing_path(path),
             self.library_panel.set_is_playing(False),
             self._load_cover_art(path),
@@ -2656,11 +2679,23 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         else:
             self.progress_slider.set_markers([])
 
+    def _current_book_id(self):
+        """books.id of the loaded book, or None when nothing is loaded. Per-book settings are
+        keyed by id (config.py, 2026-11-18). Uses _current_book when it belongs to current_file;
+        otherwise (the short window between a selection setting current_file and _on_file_ready
+        setting _current_book) it looks the id up by path."""
+        if not self.current_file:
+            return None
+        book = self._current_book
+        if book is not None and book.path == self.current_file:
+            return book.id
+        return self.db.get_book_id(self.current_file)
+
     def _restore_position(self):
         logger.debug(f"[BOOKSWITCH-TRACE] _restore_position: entry current_file={self.current_file!r} "
                      f"_virtual_timeline_set={self.player._virtual_timeline is not None}")
         QTimer.singleShot(0, lambda: self.player.set_volume_from_slider(self.volume_slider.value()))
-        config_pos = self.config.get_last_position(self.current_file)
+        config_pos = self.config.get_last_position(self._current_book_id())
         if config_pos > 0:
             self.db.update_progress(self.current_file, config_pos)
         book_data = self.db.get_book(self.current_file)
@@ -2785,11 +2820,11 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             # Without this, _on_time_pos_change won't auto-clear it (since _seek_target
             # is None) and _sync_progress_sliders would never update the slider.
             self.player.is_seeking = False
-        saved_speed = self.config.get_book_speed(self.current_file)
+        saved_speed = self.config.get_book_speed(self._current_book_id())
         speed = saved_speed if saved_speed is not None else self.config.get_default_speed()
         self._set_speed(speed, save=False)
         if self.audio_tab:
-            self.audio_tab.set_current_book(self.current_file)
+            self.audio_tab.set_current_book(self._current_book_id())
 
     def _hide_popups(self):
         """Closes any open floating menus."""
@@ -3286,7 +3321,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
                                  f"pos={pos!r} is_seeking={self.player.is_seeking} last_saved_pos(prev)={self._last_saved_pos!r}")
                     self._last_saved_pct = new_pct
                     self._last_saved_pos = pos
-                    self.config.set_last_position(self.current_file, pos)
+                    self.config.set_last_position(self._current_book_id(), pos)
                     if self.library_panel.isVisible():
                         self.library_panel.update_current_book_progress()
 
@@ -3303,7 +3338,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
                 self.player.seek_async(new_pos)
                 self.session_recorder.notify_seek(new_pos)
                 # Immediately sync for library reactivity
-                self.config.set_last_position(self.current_file, new_pos)
+                self.config.set_last_position(self._current_book_id(), new_pos)
                 if self.library_panel.isVisible():
                     self.library_panel.update_current_book_progress()
             except (ShutdownError, AttributeError, SystemError):
@@ -3356,7 +3391,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
 
                 self.session_recorder.notify_seek(new_pos)
 
-                self.config.set_last_position(self.current_file, new_pos)
+                self.config.set_last_position(self._current_book_id(), new_pos)
                 if self.library_panel.isVisible():
                     self.library_panel.update_current_book_progress()
             except (ShutdownError, AttributeError, SystemError):
@@ -3383,7 +3418,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
     def _set_speed(self, value, save=True):
         """Applies a specific speed value."""
         if self.speed_panel:
-            self.speed_panel.set_speed(value, self.current_file, save)
+            self.speed_panel.set_speed(value, self._current_book_id(), save)
 
     def _nudge_volume(self, direction):
         """Steps volume by ±5 (direction +1/-1) and routes through the volume slider —
@@ -4173,7 +4208,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
                 return
             self._dismiss_eof_prompt()
             self.session_recorder.close()
-            self.config.set_last_position(self.current_file, 0)
+            self.config.set_last_position(self._current_book_id(), 0)
             self.db.update_progress(self.current_file, 0)
             # Any pending smart rewind belongs to whatever pause armed it, not to a
             # fresh restart-from-0 of this book — see the same guard in
@@ -6999,7 +7034,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         if self.player:
             self.config.set_volume(self.volume_slider.value())
             if self.current_file:
-                self.config.set_last_book(self.current_file)
+                self.config.set_last_book_id(self._current_book_id())
                 self._save_current_progress()
             self.player.terminate()
         

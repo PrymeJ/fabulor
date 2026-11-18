@@ -300,26 +300,43 @@ DB commit and a key move loses a position. What remains:
   readers are two diagnostics in `player.py` (`_on_file_loaded`'s trace and the `[VT-DESYNC]`
   tripwire), and both compare basenames, which a folder move does not change.
 
-## 5. Re-key `pos_`, `speed_` and `last_book` by `book_id`
+## 5. Re-key per-book settings by `book_id` (built 2026-11-18)
 
-The review's suggestion, adopted. `pos_{path}` / `speed_{path}` / `last_book` are the only reason a
-relink would need a cross-thread key move, and they have the same stale-path problem on every other
-path change. New keys `pos_id_{id}`, `speed_id_{id}`, `last_book_id`.
+The review's suggestion, adopted. Every per-book setting was a QSettings key built from the
+book's folder path, so it had the stale-path problem on every path change, and a relink would have
+needed a cross-thread key move. Building it found **more families than section 2 listed**: besides
+`pos_` and `speed_`, the per-book EQ override (2026-10-02) keeps `eq_mode_`, `balance_` and five
+`eq_gain_<Hz>_` keys per book. All nine are now `<prefix>id_<id>` (`pos_id_42`), plus
+`last_book_id` for `last_book`.
 
-- One-time migration at startup, guarded by a `config_keys_by_id` flag: for each old key, look up the
-  book by path; write the id key; drop the old key. A key whose path has no row is dropped (it
-  belongs to no book).
-- Before migrating, the QSettings file is copied once to `Fabulor.conf.bak-pre-id-keys`. Dropping
-  keys can't be undone, and an older build checked out later won't find the id keys.
-- `config.py`'s getters and setters take a book id. Their 13 call sites change with them.
+- `Config` methods take a book id; a `None` id reads the default and drops the write. Callers:
+  `MainWindow._current_book_id()` (the loaded book: `_current_book.id`, or a lookup by path in the
+  short window before `_on_file_ready` sets `_current_book`), `BookDetailPanel._book_id` (from the
+  row's `id`/`book_id`, else a lookup), the library's `book.id`, and the two audio tabs, which now
+  hold an id instead of a path.
+- **One-time migration** at startup, `Config.migrate_path_keys_to_ids(db.get_path_id_map())`,
+  before anything reads a per-book setting, guarded by `config_keys_by_id`. It first copies the
+  settings file to `Fabulor.conf.bak-pre-id-keys`. A key whose path has no `books` row is dropped
+  (kept in the backup). A key reads `<prefix>/<path>` (QSettings splits the path into groups), so
+  the prefix must be followed by `/`: `speed_increment` is never touched. Logged once as
+  `[CONFIG-ID-KEYS]`.
+- **Dry run on a copy of Pryme's real settings** (2026-11-18): 947 path keys, 906 converted, 41
+  dropped (no row: `/home/pryme/test.m4b` and folders no longer in the DB), 0 value mismatches,
+  `last_book` resolved to its id, no other key changed, a second run a no-op.
+- **An older build can't read the id keys.** Checking out `main` after this has run shows every
+  book at its start, default speed and global EQ, and that build writes new path keys, which this
+  build then ignores (the flag is set). Restoring the backup undoes it.
 - **Startup with a moved `last_book`** (the folder moved while the app was closed). No scan runs at
-  launch, so the row still holds the old path and the restore finds no folder. Today's behaviour is
-  kept: no error, the app opens in the no-book state. The next Rescan relinks the row, and the
+  launch, so the row still holds the old path; `restorable_last_book` (`app.py`) returns "" and the
+  app opens in the no-book state with no error, as before. The next Rescan relinks the row, and the
   launch after that restores it by id. Loading it mid-session when the relink lands is not done:
-  starting a book the user didn't pick is a surprise. A test pins the no-error path.
+  starting a book the user didn't pick is a surprise.
 
-The four text `book_path` reads in section 2 move to `book_id` in the same step, so no query keeps a
-second copy of the path in sync.
+The text `book_path` reads from section 2: `get_paths_for_tag_prefix` now joins `books` on
+`book_id` and returns the current path; `add_book_tag`'s per-book limit counts by `book_id`; the two
+`get_overall_stats` counts use `COUNT(DISTINCT COALESCE(book_id, book_path))`. The two title
+fallbacks (`COALESCE(b.title, be.book_path)`) stay: they already join on `book_id` and show the path
+only when the book row is gone, when it is the only name left. Tests: `tests/test_config_id_keys.py`.
 
 ## 6. Missing detection on every scan — crosses a CLAUDE.md rule (approved)
 
@@ -417,7 +434,7 @@ duration shifted by more than 2 s.
    - a cancelled scan with a matched folder pending (neither relinked nor inserted, logged);
    - a session open across a relink (closes with the new path).
 2. QSettings re-key by id (section 5), with the backup, the migration test and the
-   moved-`last_book` startup test.
+   moved-`last_book` startup test. **Done 2026-11-18.**
 3. Missing detection on every scan with the empty-location guard; CLAUDE.md rule updated.
    `tests/test_scanner_missing.py::test_non_force_scan_does_not_flag_deleted_folder` asserts the
    old force-only rule. In the same commit it is inverted and renamed to
