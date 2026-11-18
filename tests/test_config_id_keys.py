@@ -173,3 +173,24 @@ def test_restorable_last_book_after_a_move_while_closed(tmp_path):
     cfg.set_last_book_id(bid)
     book.rename(loc / "A - One (moved)")
     assert restorable_last_book(db, cfg) == ""
+
+
+def test_a_deleted_books_id_is_never_reused(tmp_path):
+    """Per-book settings are keyed by id, so a new book must never get a deleted book's id
+    (it would inherit its position, speed and EQ). books.id is AUTOINCREMENT, which
+    guarantees this; a table rebuild that drops AUTOINCREMENT would break it silently."""
+    db, old_id = _db_with_book(tmp_path, "/lib/Newest")
+    cfg = Config()
+    cfg.set_last_position(old_id, 5000.0)
+    cfg.set_book_speed(old_id, 1.8)
+    cfg.set_book_eq_mode(old_id, "custom")
+    with db._get_conn() as c:
+        c.execute("DELETE FROM books WHERE id = ?", (old_id,))
+    db.upsert_book({"path": "/lib/Brand New", "folder_name_raw": "Brand New", "title": "t",
+                    "author": "a", "narrator": "", "duration": 10.0, "cover_path": "",
+                    "year": None})
+    new_id = db.get_book_id("/lib/Brand New")
+    assert new_id != old_id
+    assert cfg.get_last_position(new_id) == 0.0
+    assert cfg.get_book_speed(new_id) is None
+    assert cfg.get_book_eq_mode(new_id) == "global"

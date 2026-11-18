@@ -326,6 +326,22 @@ needed a cross-thread key move. Building it found **more families than section 2
 - **An older build can't read the id keys.** Checking out `main` after this has run shows every
   book at its start, default speed and global EQ, and that build writes new path keys, which this
   build then ignores (the flag is set). Restoring the backup undoes it.
+- **Ids are never reused, and book rows are never deleted** (checked 2026-11-18, second review's
+  concern). `books.id` is `INTEGER PRIMARY KEY AUTOINCREMENT` in the code and in Pryme's DB
+  (`sqlite_sequence` at 205595, max live id 205249 — the 26 orphans cleared today had the higher
+  ids, retired for good). So a new book can't inherit a deleted book's settings; pinned by
+  `test_a_deleted_books_id_is_never_reused`, which would catch a table rebuild that drops
+  AUTOINCREMENT. And the app never hard-deletes a book: there is no `DELETE FROM books` in `src/`.
+  Removing a book or a location only sets `is_excluded`/`is_deleted`, so the row, its id and its
+  settings survive, and removing then re-adding a location keeps every position exactly as path
+  keys did. No behaviour change. **The one future exception is Merge (section 7)**, which deletes
+  the old row: it must move or delete that row's id keys in the same action.
+- **The 41 dropped keys, checked against Pryme's backup** (26 distinct paths): none is a spelling
+  variant of an existing path (no Unicode-form, trailing-slash, `~` or symlink match). 17 are old
+  locations of books moved or renamed before this work — the bug itself. Most of those books have
+  newer settings of their own; four hold values the current book lacks (Ada Palmer's ~7h06m
+  position from when the folder was spelled "Adak", and three speeds). Not lost by the
+  migration: the old builds couldn't read those keys either.
 - **Startup with a moved `last_book`** (the folder moved while the app was closed). No scan runs at
   launch, so the row still holds the old path; `restorable_last_book` (`app.py`) returns "" and the
   app opens in the no-book state with no error, as before. The next Rescan relinks the row, and the
@@ -384,7 +400,8 @@ documentation.
 **Deferred UI** (Pryme, 2026-11-18): a Book Detail tab that stays hidden unless the book has
 unresolved candidates. It lists each earlier copy (title, duration, path, session/tag counts) with
 Merge / Keep separate. No popup and no scan-time prompt. Merge = move the old row's
-sessions/events/tags/covers to the new `book_id` and delete the old row; Keep separate =
+sessions/events/tags/covers to the new `book_id`, move or delete the old row's id-keyed
+settings (section 5), and delete the old row; Keep separate =
 `resolved = 1`.
 
 ## 8. Freshness fingerprint — stored now, used by the next step
