@@ -1,9 +1,10 @@
 # Spec — book identity survives a folder move (2026-11-18)
 
-Branch `feature/book-identity`, written against `c2eee33`. Covers TODO.md's Blocking item "Moving a
-book's folder loses its tags and listening history", and lays the groundwork the three "Worth
-fixing" scanner items depend on (cover and metadata changed outside the app, change-aware scanning).
-Decisions below were made with Pryme on 2026-11-18 unless marked open.
+Branch `feature/book-identity`, written against `c2eee33`, revised the same day after a review
+(second Claude instance) and Pryme's answers. Covers TODO.md's Blocking item "Moving a book's folder
+loses its tags and listening history", and lays the groundwork the three "Worth fixing" scanner
+items depend on (cover and metadata changed outside the app, change-aware scanning). Decisions
+below were made with Pryme on 2026-11-18 unless marked open.
 
 ## 1. What actually happens today (reproduced)
 
@@ -20,6 +21,11 @@ Nothing is deleted. Sessions, tags and events stay attached to id 1 by `book_id`
 same-title twin, 4 of them holding data; they were cleared on 2026-11-18 (backup
 `library.db.bak-2026-11-18-orphans`, Pryme's call, data not worth keeping).
 
+**When scans run** (checked, `library_controller.handle_background_tasks`): never on a normal
+launch of an indexed library (gated since 2026-07-17). Only when a location is added (non-force,
+all locations), on Rescan (force, all locations or the selected ones), or when nothing is indexed
+yet. So a move made while the app was closed is only noticed at the next Rescan or location add.
+
 ## 2. Identity is already the integer `books.id`
 
 - `listening_sessions`, `book_events`, `book_tags` carry `book_id` (migrations in `_create_tables`);
@@ -29,26 +35,36 @@ same-title twin, 4 of them holding data; they were cleared on 2026-11-18 (backup
 - Text `book_path` copies are still read in places: `get_paths_for_tag_prefix`, `add_book_tag`'s
   per-book limit count, `get_overall_stats`' `COUNT(DISTINCT book_path)`, title fallbacks
   (`COALESCE(b.title, be.book_path)`).
-- QSettings keys `pos_{path}`, `speed_{path}`, `last_book` are path-keyed (`config.py`).
+- QSettings keys `pos_{path}`, `speed_{path}`, `last_book` are path-keyed (`config.py`). Re-keyed by
+  id in section 5.
 - The covers caches (`_cover_cache`, `_sized_cover_cache`) are keyed by `book_id`.
 
-**So no re-keying.** A move is fixed by the scanner recognising it and **updating the old row's
-path in place**, keeping its `id`. Everything keyed by `book_id` (history, caches) follows for free;
-the path-keyed remainder is rewritten in the same transaction (section 4).
+**So no re-keying of the DB.** A move is fixed by the scanner recognising it and **updating the old
+row's path in place**, keeping its `id`. Everything keyed by `book_id` follows for free; the
+path-keyed remainder is rewritten in the same transaction (section 4).
 
 ## 3. The matching rule
 
 ### 3.1 Who is compared
 
-Only **gone rows** against **new folders**, within one scan:
+Only **gone rows** against **new folders**, within one scan.
 
-- **New folder**: a discovered folder whose path is not in `books` (not in `known_paths`).
-- **Gone row**: a `books` row whose folder does not exist **and whose parent folder does** (the
-  parent is the scan location: books are one level deep). Any flag combination qualifies:
-  visible, `is_missing`, `is_excluded`, `is_deleted`. The parent-exists test is the same safety as
-  today's `walked_locations` guard: an unplugged drive's books are never gone, so they can never be
-  matched (and stolen by a copy elsewhere). It also lets a book move between locations, and covers
-  a move made while the app was closed.
+- **New folder**: a folder discovered by this scan's walk whose path is not in `books`.
+- **Gone row**: a `books` row (any flag combination: visible, `is_missing`, `is_excluded`,
+  `is_deleted`) whose folder does not exist, **and whose parent directory exists and is not
+  empty**. This is one stat test per row, applied to every row in `books`, not only rows under the
+  locations this scan walked. A book can therefore move between locations even when Rescan was run
+  on the destination alone.
+
+The parent test is the unplugged-drive guard:
+
+- A udisks mount (`/run/media/...`) disappears when unplugged, so its books' parent is missing.
+- A fixed mount point (`/mnt/books` in fstab) survives as an **empty** directory, which the
+  non-empty test catches. Recording `st_dev` per location was considered; it needs a migration and
+  catches nothing extra for a one-level-deep layout.
+- The parent is usually a scan location, but not always: rows from a removed location
+  (`is_deleted`) qualify too, which is what lets their history follow them into a remaining
+  location (Pryme, 2026-11-18).
 
 Folder names and titles do not select candidates. Three "Pachinko" folders that all exist are
 never compared at all.
@@ -65,8 +81,19 @@ Both must hold:
    - title similarity ≥ 0.8 (`difflib.SequenceMatcher` ratio), **or**
    - one title's token set ⊆ the other's, with at least 2 tokens.
 
-**Why both** (measured on Pryme's DB, 620 books): duration alone within ±2 s pairs 12 books with
-different titles, and 7 are unrelated ("The Tunnel" / "Raw", "Nightwood" / "The Woman in the
+**Which values of the gone row are compared.** The gone row's stored title and author may be locked
+user edits that look nothing like the new folder's tags. Test 2 therefore passes if it holds
+against **either** the stored values **or** the values parsed from the row's `folder_name_raw` with
+the current naming pattern (the same split `reparse_library` does). Both are already in the row; no
+migration.
+
+**Brackets.** The project's naming convention treats bracket content as part of a folder's identity
+(`[Simon Vance]` vs another narrator). Stripping brackets here does not conflict with that: two
+such editions differ in duration, and uniqueness (3.3) separates them anyway. Stripping is what
+lets a rename that only changes the brackets relink.
+
+**Why both tests** (measured on Pryme's DB, 620 books): duration alone within ±2 s pairs 12 books
+with different titles, and 7 are unrelated ("The Tunnel" / "Raw", "Nightwood" / "The Woman in the
 Dunes", "The Crying of Lot 49" / "True Grit"). Every unrelated pair scored ≤ 0.42 title similarity
 with different authors; every genuine same-book pair passed the second test ("Night at the
 Circus" / "Nights at the Circus", "My Antonia.M4B" / "My Ántonia", "The White King (assembled)",
@@ -90,14 +117,28 @@ the wrong copy.
 Pryme's rule: an English and a Danish "Pachinko" share author and title but are different books,
 so a duration mismatch never merges, even when author and title match. The cost: a book the user
 remade (re-muxed with parts removed, new narrator) starts with fresh history. Recovering it needs
-the manual merge in section 6. These pairs are **recorded**, never acted on.
+the manual merge in section 7.
+
+### 3.5 Where the matcher runs: hold back, not insert-then-fold
+
+Phase 2 already collects every extracted folder in `pending` and writes them in one
+`upsert_books_batch` at the end of the scan (`scanner.py`), so no new row exists until the scan is
+over. The matcher runs on `pending` immediately before that write. Matched folders are written as
+relinks (section 4); the rest are inserted as today. Nothing is inserted and then folded, and no
+duplicate ever reaches the Library.
+
+**A cancelled scan** flushes `pending` early. Uniqueness can't be judged on a partial set (the
+second copy may not be extracted yet), so a cancelled scan neither relinks nor inserts any folder
+that matched a gone row: those folders are dropped from the flush and come back as new folders on
+the next scan. Inserting them would be worse than waiting, since a new folder that becomes a known
+row is never matched again.
 
 ## 4. What a relink does (one transaction)
 
 For a matched (gone row `old`, new folder at `new_path`):
 
 1. `books.path = new_path` on `old`'s row; the extracted metadata is applied through the same
-   lock-guarded upsert logic as any rescan (locks still win; see section 7).
+   lock-guarded upsert logic as any rescan (locks still win).
 2. `is_missing = 0`, `is_deleted = 0`. **`is_excluded` stays as it was** (Pryme, 2026-11-18: no
    surprises). A trashed book whose folder is later moved stays trashed; it shows in Excluded Books
    at its new path and restores as before. Without relinking it would reappear as a new visible
@@ -105,84 +146,150 @@ For a matched (gone row `old`, new folder at `new_path`):
 3. Rewrite `book_path` text to `new_path` in `listening_sessions`, `book_events`, `book_tags`,
    `book_covers`. `book_files` is rebuilt by the normal extraction (`upsert_book_files` deletes and
    reinserts), with the old `book_path` rows deleted.
-4. The scanner thumbnail is regenerated under the new path's hash; the locked slot-0 cover row is
-   repointed to it. User covers keep their files (the DB stores full paths).
-5. The worker emits `books_relinked([(book_id, old_path, new_path)])`. On the main thread the app:
-   - moves the QSettings keys `pos_{old}` → `pos_{new}` and `speed_{old}` → `speed_{new}`;
-   - updates `last_book` if it was `old_path`;
-   - if the relinked book is the loaded one: updates `current_file` and the player's VT
-     `file_path` strings by prefix swap (no seek or state change). **Open — see section 8.**
+4. Covers:
+   - The scanner thumbnail is regenerated under the new path's hash and the locked slot-0 row is
+     repointed to it; the thumbnail filed under the old path's hash is deleted.
+   - Any `book_covers.file_path` under `old_path` is prefix-swapped. User covers never need this
+     (`save_cover_image` copies them into the covers data dir), but slot 0 can point at the
+     original image inside the book folder when thumbnail generation failed (`scanner.py`, the
+     `cover_path` fallback).
+5. A row is appended to `book_relinks(book_id, old_path, new_path, relinked_at)`. A wrong
+   `is_missing` is undone by the next scan; a wrong relink is not, because the history is now on
+   another folder and the old path is gone. The log is the audit trail, a future undo, and what the
+   earlier-copies tab (section 7) shows.
+6. The worker emits `books_relinked([(book_id, old_path, new_path)])` after the commit.
 
-QSettings is touched only on the main thread, never from the worker.
+### 4.1 Main-thread handling of `books_relinked`
 
-## 5. Missing detection on every scan — crosses a CLAUDE.md rule
+With section 5's re-keying there is no QSettings work here, and no window where a crash between the
+DB commit and a key move loses a position. What remains:
 
-Relinking needs gone rows found on routine scans too, or a moved book is listed twice until a
+- Refresh the Library and the open panels (the same refresh a finished scan already does).
+- **If the relinked book is the loaded one, swap its path strings at once.** No reload, no unload,
+  no deferral (Pryme, 2026-11-18, after discussion with the reviewer). The strings: `current_file`
+  (`app.py`), and in `player.py` `_play_target`, each `_virtual_timeline[i]['file_path']`, and
+  `_held_play` while playback is still gated. Each is a prefix swap of `old_path` → `new_path`.
+  Playback continues on mpv's open handle (a same-filesystem move keeps it valid). Nothing reads
+  these strings until the next file open (a VT file switch, an MP3 stop-and-load long seek, which
+  reopens `_play_target`), and by then they are correct. No seek state is touched.
+- Deferring the swap until a pause or skip was considered and rejected: a file open also happens on
+  a natural end-of-file advance, a chapter jump or a seek across files, so the trigger would have
+  to sit in front of every open anyway. It would also need a pending state applied on quit and
+  unload.
+- mpv's own `path` property keeps reporting the old path for the file it has open. Checked: its only
+  readers are two diagnostics in `player.py` (`_on_file_loaded`'s trace and the `[VT-DESYNC]`
+  tripwire), and both compare basenames, which a folder move does not change.
+
+## 5. Re-key `pos_`, `speed_` and `last_book` by `book_id`
+
+The review's suggestion, adopted. `pos_{path}` / `speed_{path}` / `last_book` are the only reason a
+relink would need a cross-thread key move, and they have the same stale-path problem on every other
+path change. New keys `pos_id_{id}`, `speed_id_{id}`, `last_book_id`.
+
+- One-time migration at startup, guarded by a `config_keys_by_id` flag: for each old key, look up the
+  book by path; write the id key; drop the old key. A key whose path has no row is dropped (it
+  belongs to no book).
+- `config.py`'s getters and setters take a book id. Their 13 call sites change with them.
+- **Startup with a moved `last_book`** (the folder moved while the app was closed). No scan runs at
+  launch, so the row still holds the old path and the restore finds no folder. Today's behaviour is
+  kept: no error, the app opens in the no-book state. The next Rescan relinks the row, and the
+  launch after that restores it by id. Loading it mid-session when the relink lands is not done:
+  starting a book the user didn't pick is a surprise. A test pins the no-error path.
+
+The four text `book_path` reads in section 2 move to `book_id` in the same step, so no query keeps a
+second copy of the path in sync.
+
+## 6. Missing detection on every scan — crosses a CLAUDE.md rule (approved)
+
+Relinking needs gone rows found on location-add scans too, or a moved book is listed twice until a
 Rescan. CLAUDE.md's soft-delete section lists "runs ONLY on `force_refresh=True`" as a load-bearing
 guard. Checked per the "a rationale you inferred is not one that was recorded" rule: the commit
 that introduced it (`98def39`, 2026-06-26) states it is load-bearing but gives no reason. The
 reasons it records belong to the other guard (reachable locations only, `skipped_dirs` folded into
-`discovered`), which stays. Proposed: run missing detection on every scan, keeping both of those
-guards, and update the CLAUDE.md rule in the same commit. **Needs Pryme's OK before building.**
+`discovered`), which stays.
 
-Cost: a set difference over paths already loaded; no per-file I/O beyond Phase 1's existing walk.
+Approved by Pryme, 2026-11-18, on condition of the empty-location guard: **a walked location that
+yields zero discovered folders while the DB holds books under it is treated as unreachable** — it
+leaves `walked_locations`, so none of its books are flagged missing. The CLAUDE.md rule is updated in
+the same commit.
 
-## 6. Possible earlier copies — recorded now, UI deferred
+Scope stays as today: `is_missing` is set only for rows under walked locations whose folder was not
+discovered. That is a set difference over paths already loaded, no extra I/O. The broader stat test
+in 3.1 is used only to find relink candidates.
 
-When a new folder and a gone row share author or title (the 3.2 test 2) but fail 3.2 test 1 or
-3.3, write a row to a new table:
+## 7. Possible earlier copies — recorded now, UI deferred
+
+When a new folder and a gone row share a **title** (the title tests in 3.2 test 2) but fail 3.2
+test 1 or 3.3, write a row to a new table. Author alone does not qualify: deleting one Stephen King
+book and adding another in the same scan would record a false "earlier copy". The English/Danish
+Pachinko case matches on title.
 
 ```
 book_copy_candidates(new_book_id, old_book_id, reason TEXT, created_at TEXT,
                      resolved INTEGER NOT NULL DEFAULT 0,
-                     PRIMARY KEY (new_book_id, old_book_id))
+                     PRIMARY KEY (new_book_id, old_book_id),
+                     FOREIGN KEY (new_book_id) REFERENCES books(id) ON DELETE CASCADE,
+                     FOREIGN KEY (old_book_id) REFERENCES books(id) ON DELETE CASCADE)
 ```
 
-`reason`: `duration_mismatch` or `ambiguous`.
+`reason`: `duration_mismatch` or `ambiguous`. The cascade does **not** work as-is: `db.py` sets
+`PRAGMA foreign_keys = ON` only inside `_create_tables`, and `_get_conn` opens each connection
+without it, so foreign keys are off for normal work. Turning them on in `_get_conn` would start
+enforcing every existing `REFERENCES` clause app-wide, which is its own change. So the delete and
+merge paths remove candidate rows explicitly instead, and the `ON DELETE CASCADE` stays as
+documentation.
 
 **Deferred UI** (Pryme, 2026-11-18): a Book Detail tab that stays hidden unless the book has
 unresolved candidates. It lists each earlier copy (title, duration, path, session/tag counts) with
-Merge / Keep separate. No popup and no scan-time prompt. A scan can surface many at once, and the
-user is never interrupted. Merge = move the old row's sessions/events/tags/covers to the new
-`book_id` and delete the old row; Keep separate = `resolved = 1`.
+Merge / Keep separate. No popup and no scan-time prompt. Merge = move the old row's
+sessions/events/tags/covers to the new `book_id` and delete the old row; Keep separate =
+`resolved = 1`.
 
-## 7. Freshness fingerprint — stored now, used by the next step
+## 8. Freshness fingerprint — stored now, used by the next step
 
-New column `books.content_sig TEXT`: a hash of the sorted `(relative filename, size, mtime_ns)`
-for the folder's audio and image files, written at extraction. Relative names, so a move on the
-same filesystem leaves it unchanged (a copy that resets mtimes reads as changed, which only costs a
-re-read). Not used for identity (section 3.2).
+New column `books.content_sig TEXT`: a hash of the sorted `(filename, size, mtime_ns)` of the
+folder's audio and image files, written at extraction. It covers exactly what extraction reads:
+the folder's own files, one level (`_extract_metadata` uses `book_dir.iterdir()`; `CD1/`-style
+subfolders are not read today). If extraction ever recurses, the names become paths relative to the
+book folder. Relative names, so a move on the same filesystem leaves the fingerprint unchanged (a
+copy that resets mtimes reads as changed, which only costs a re-read). Not used for identity.
 
 The change-aware scan step uses it to skip unchanged folders in Phase 2. It is also what the two
 "changed outside the app" items need: a changed fingerprint means re-read tags and evict the
 book's entries from both cover caches. Open there, not here: whether a re-read from a deliberately
 fixed file should override a metadata lock (today the lock always wins).
 
-## 8. Open questions
+## 9. Known limitation
 
-1. **Section 5**: OK to run missing detection on every scan?
-2. **Relinking the loaded book** (4.5): prefix-swap the player's VT paths, or unload it? A moved
-   file can keep playing on Linux (mpv's open handle survives a same-filesystem move), but the next
-   VT file switch would read the old path. The prefix swap touches only path strings in
-   `_virtual_timeline`, no seek state, but it is inside `player.py`. Unloading is safer and
-   rarer-is-fine: moving a book's folder mid-listen is unusual.
-3. **Gone rows that are `is_deleted`** (location removed from the scan list): a location removed,
-   then its books moved into a remaining location. Included by 3.1 as written, since their parent
-   folder may still exist. Confirm.
+A known path that now holds a different book is not caught: book X deleted and book Y's folder
+renamed to X's old name, or two folders swapping names. The path is neither new nor gone, so Y's
+metadata lands on X's history. Rare, out of scope. A later check could flag a known path whose
+duration shifted by more than 2 s.
 
-## 9. Implementation order
+## 10. Implementation order
 
-1. Migration: `content_sig`, `book_copy_candidates`. Tests: the folder-move repro as a pytest
-   (`tests/test_scanner_relink.py`), including the measured edge cases (unrelated same-duration
-   pair, Golden Notebook subset, copy to two places, excluded book moved, move between locations,
-   unplugged location).
-2. Missing detection on every scan (after section 5's OK).
-3. Matcher + relink transaction + candidate recording, in the scanner/`db.py`.
-4. `books_relinked` signal and the main-thread QSettings / loaded-book handling.
-5. Live verification: move a real book folder (multi-file and M4B) with history and a tag; rename
-   one; move one between locations; move a trashed one; then Library, Book Detail, Stats.
-6. Scale check: a synthetic 3000–5000-book library for the matcher and the every-scan missing
-   detection (CLAUDE.md scale rule).
+1. Migrations: `content_sig`, `book_copy_candidates`, `book_relinks`. Tests in
+   `tests/test_scanner_relink.py`: the folder-move repro, plus
+   - an unrelated same-duration pair (no relink);
+   - Golden Notebook (token subset, empty author);
+   - one folder copied to two places (no relink, both new);
+   - a trashed book moved (relinks, stays excluded);
+   - a move between locations, and a Rescan of the destination alone;
+   - an unplugged udisks location and an unplugged fixed mount point (empty dir): nothing flagged,
+     nothing relinked;
+   - a gone row with a locked title unlike the new tags (relinks via `folder_name_raw`);
+   - slot 0 pointing at an image inside the moved folder (swapped);
+   - a cancelled scan with a matched folder pending (neither relinked nor inserted).
+2. QSettings re-key by id (section 5), with the migration test and the moved-`last_book` startup
+   test.
+3. Missing detection on every scan with the empty-location guard; CLAUDE.md rule updated.
+4. Matcher + relink transaction + relink log + candidate recording, in the scanner / `db.py`.
+5. `books_relinked` handling and the loaded-book string swap.
+6. Live verification: move a real book folder (multi-file and M4B) with history and a tag; rename
+   one; move one between locations; move a trashed one; move the loaded book while it plays (VT,
+   then cross a file boundary; single MP3, then a long seek); then Library, Book Detail, Stats.
+7. Scale check: a synthetic 3000–5000-book library for the matcher and the per-row stat test
+   (CLAUDE.md scale rule).
 
-Later, separate steps: change-aware Phase 2 skipping (section 7) with the Full scan affordance
+Later, separate steps: change-aware Phase 2 skipping (section 8) with the Full scan affordance
 (TODO.md); the cover and metadata re-read; the earlier-copies tab.
