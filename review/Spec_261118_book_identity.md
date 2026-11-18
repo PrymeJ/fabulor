@@ -367,7 +367,9 @@ duration shifted by more than 2 s.
    moved-`last_book` startup test.
 3. Missing detection on every scan with the empty-location guard; CLAUDE.md rule updated.
    `tests/test_scanner_missing.py::test_non_force_scan_does_not_flag_deleted_folder` asserts the
-   old force-only rule and is inverted in the same commit, on purpose (section 6).
+   old force-only rule. In the same commit it is inverted and renamed to
+   `test_normal_scan_flags_deleted_folder`, so the name matches what it asserts and the rule change
+   shows in the diff (section 6).
 4. Matcher + relink transaction + relink log + candidate recording, in the scanner / `db.py`.
 5. `books_relinked` handling and the loaded-book string swap.
 6. Live verification: move a real book folder (multi-file and M4B) with history and a tag; rename
