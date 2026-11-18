@@ -10,6 +10,7 @@ from PIL import Image
 from PySide6.QtCore import QObject, Signal, QThread
 from PySide6.QtGui import QImage
 from ..db import LibraryDB
+from . import relink
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +53,10 @@ def _same_filesystem(recorded, current):
 class ScannerWorker(QObject):
     progress = Signal(int, int)  # processed, total
     finished = Signal(int, bool) # total_processed, cancelled
+    # [(book_id, old_path, new_path)] after a scan relinked moved folders to their existing
+    # rows. Emitted after the commit, before finished. Spec 4.1: the main thread swaps the
+    # loaded book's in-memory paths.
+    books_relinked = Signal(list)
     
     def __init__(self, db_path, force_refresh=False, locations=None):
         super().__init__()
@@ -171,8 +176,7 @@ class ScannerWorker(QObject):
                 # flag itself is what lets _on_scan_finished skip overwriting the "Scan
                 # cancelled." banner with "Library updated: N books." — flush any pending
                 # batch first so cancelling mid-scan doesn't lose books already extracted.
-                if pending:
-                    db.upsert_books_batch(pending)
+                self._write_results(db, pending, known_paths, cancelled=True)
                 self.finished.emit(processed, True)
                 return
 
@@ -195,10 +199,75 @@ class ScannerWorker(QObject):
             processed += 1
             self.progress.emit(processed, total)
 
-        if pending:
-            db.upsert_books_batch(pending)
+        self._write_results(db, pending, known_paths, cancelled=False)
 
         self.finished.emit(processed, False)
+
+    def _gone_rows(self, db):
+        """books rows (any flags) whose folder is gone and whose parent is reachable
+        (spec 3.1): the parent exists and is non-empty, or is empty but the same
+        filesystem as recorded for it. A missing parent (an unmounted drive's location)
+        never qualifies, so a copy elsewhere can't take over that book's history."""
+        reachable = {}
+
+        def parent_reachable(parent):
+            if parent not in reachable:
+                ok = False
+                try:
+                    if os.path.isdir(parent):
+                        with os.scandir(parent) as it:
+                            ok = next(it, None) is not None
+                        if not ok:
+                            ok = _same_filesystem(db.get_location_identity(parent),
+                                                  _fs_identity(parent))
+                except OSError:
+                    ok = False
+                reachable[parent] = ok
+            return reachable[parent]
+
+        gone = []
+        for row in db.get_relink_candidate_rows():
+            path = row["path"]
+            if not path or os.path.exists(path):
+                continue
+            if parent_reachable(os.path.dirname(path.rstrip(os.sep))):
+                gone.append(row)
+        return gone
+
+    def _write_results(self, db, pending, known_paths, cancelled):
+        """Match new folders to gone rows, then write everything in one transaction.
+
+        A new folder is one with no books row. Only those can be relinks; a known path is
+        never re-matched. A cancelled scan holds back every new folder that matches any gone
+        row (uniqueness can't be judged on a partial set) and records no candidates."""
+        if not pending:
+            return
+        new_folders = [m for m in pending if m["path"] not in known_paths]
+        gone = self._gone_rows(db) if new_folders else []
+        if cancelled:
+            held = relink.matched_paths(new_folders, gone)
+            for path in sorted(held):
+                logger.warning(f"[RELINK-HELD] {path} matches a gone book; scan cancelled, "
+                               f"held back until the next scan completes")
+            db.apply_scan_writes([m for m in pending if m["path"] not in held], [], [])
+            return
+
+        pairs, candidates = relink.match(new_folders, gone)
+        relinked = {meta["path"] for meta, _ in pairs}
+        orphaned = db.apply_scan_writes(
+            [m for m in pending if m["path"] not in relinked],
+            pairs,
+            [(meta["path"], row["id"], reason) for meta, row, reason in candidates],
+        )
+        for path in orphaned:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+        if pairs:
+            for meta, row in pairs:
+                logger.warning(f"[RELINK] book_id={row['id']} {row['path']!r} -> {meta['path']!r}")
+            self.books_relinked.emit([(row["id"], row["path"], meta["path"]) for meta, row in pairs])
 
     @staticmethod
     def _parse_year(val):

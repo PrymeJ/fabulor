@@ -423,7 +423,9 @@ class LibraryDB:
         with self._get_conn() as conn:
             conn.execute(query, cleaned)
 
-    def upsert_books_batch(self, book_data_list):
+    def upsert_books_batch(self, book_data_list, conn=None):
+        """``conn``: run inside a caller's transaction (apply_scan_writes) instead of
+        opening one. Same SQL either way — keep it in sync with upsert_book."""
         if not book_data_list:
             return
         query = """
@@ -452,8 +454,81 @@ class LibraryDB:
             }.items()}
             for d in book_data_list
         ]
+        if conn is not None:
+            conn.executemany(query, cleaned_list)
+            return
         with self._get_conn() as conn:
             conn.executemany(query, cleaned_list)
+
+    def get_relink_candidate_rows(self):
+        """Every books row (any flags) with the fields the relink matcher reads."""
+        with self._get_conn() as conn:
+            return [dict(r) for r in conn.execute(
+                "SELECT id, path, folder_name_raw, title, author, duration FROM books")]
+
+    def apply_scan_writes(self, inserts, relinks, candidates):
+        """Write one scan's results in ONE transaction (spec 3.5): relinks, then the batch
+        insert, then the relink log and the earlier-copy candidates (which need the new rows'
+        ids). A crash can't leave half a scan written.
+
+        ``relinks``: [(meta, row)] — ``row`` is the gone books row (id, path), ``meta`` the
+        new folder's extracted metadata. ``candidates``: [(new_path, old_id, reason)].
+        Returns the old scanner-thumbnail files the relinks orphaned (to delete after commit).
+        """
+        from datetime import datetime
+        from .library.relink import swap_prefix
+        now = datetime.now().isoformat()
+        orphaned_thumbs = []
+        with self._get_conn() as conn:
+            for meta, row in relinks:
+                old, new, book_id = row["path"], meta["path"], row["id"]
+                # 1. Keep the id: move the row to the new path, then let the normal upsert
+                #    apply the extracted metadata with its lock guards (is_excluded stays,
+                #    is_deleted/is_missing clear).
+                conn.execute("UPDATE books SET path = ? WHERE id = ?", (new, book_id))
+                self.upsert_books_batch([meta], conn=conn)
+                # 2. History follows by book_id already; rewrite the text copies too.
+                for table in ("listening_sessions", "book_events", "book_tags"):
+                    conn.execute(f"UPDATE {table} SET book_path = ? "
+                                 f"WHERE book_id = ? OR book_path = ?", (new, book_id, old))
+                # 3. book_files: extraction already wrote the new folder's rows; nothing
+                #    references a book_files row (spec 3.5), so the old ones just go.
+                conn.execute("DELETE FROM book_files WHERE book_path = ?", (old,))
+                # 4. Covers. Extraction gave the new path a locked slot 0 (its thumbnail) if
+                #    the folder has art. The old row's covers are the ones to keep (active flag,
+                #    user covers); the extraction-made rows only donate their thumbnail path.
+                new_rows = [dict(r) for r in conn.execute(
+                    "SELECT id, file_path, is_locked FROM book_covers WHERE book_path = ?", (new,))]
+                old_rows = [dict(r) for r in conn.execute(
+                    "SELECT id, file_path, is_locked, is_active FROM book_covers "
+                    "WHERE book_path = ?", (old,))]
+                if old_rows:
+                    new_thumb = next((r["file_path"] for r in new_rows if r["is_locked"]), None)
+                    conn.execute("DELETE FROM book_covers WHERE book_path = ?", (new,))
+                    for r in old_rows:
+                        if r["is_locked"] and new_thumb:
+                            if r["file_path"] != new_thumb and "thumbnails_v2" in (r["file_path"] or ""):
+                                orphaned_thumbs.append(r["file_path"])
+                            path_now = new_thumb
+                        else:
+                            path_now = swap_prefix(r["file_path"], old, new)
+                        conn.execute("UPDATE book_covers SET book_path = ?, file_path = ? "
+                                     "WHERE id = ?", (new, path_now, r["id"]))
+                # 5. The audit trail: a wrong relink can't be undone by a later scan.
+                conn.execute("INSERT INTO book_relinks (book_id, old_path, new_path, relinked_at) "
+                             "VALUES (?, ?, ?, ?)", (book_id, old, new, now))
+
+            self.upsert_books_batch(inserts, conn=conn)
+
+            for new_path, old_id, reason in candidates:
+                r = conn.execute("SELECT id FROM books WHERE path = ?", (new_path,)).fetchone()
+                if r is None:
+                    continue
+                conn.execute(
+                    "INSERT OR IGNORE INTO book_copy_candidates "
+                    "(new_book_id, old_book_id, reason, created_at) VALUES (?, ?, ?, ?)",
+                    (r[0], old_id, reason, now))
+        return orphaned_thumbs
 
     def get_book(self, path):
         """Retrieves a single book's metadata by its path."""

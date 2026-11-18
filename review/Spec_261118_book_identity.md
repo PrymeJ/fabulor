@@ -463,6 +463,13 @@ duration shifted by more than 2 s.
    `test_normal_scan_flags_deleted_folder`, so the name matches what it asserts and the rule change
    shows in the diff (section 6).
 4. Matcher + relink transaction + relink log + candidate recording, in the scanner / `db.py`.
+   **Done 2026-11-18.** The rule is `library/relink.py` (pure functions); the one-transaction
+   write is `LibraryDB.apply_scan_writes`; the scanner's `_write_results` runs both and emits
+   `books_relinked`. Run over every close-duration pair in Pryme's real library (20 pairs within
+   ±2 s): the 13 it calls the same book are genuine duplicates (raw and processed copies that
+   both exist, so never compared in practice), the 7 it calls different are all unrelated — no
+   false match, no miss. Folder names are read the way the scanner reads them ("Author -
+   Title"), not through the naming-pattern setting, which the scanner thread can't see.
 5. `books_relinked` handling and the loaded-book string swap.
 6. Live verification: move a real book folder (multi-file and M4B) with history and a tag; rename
    one; move one between locations; move a trashed one; move the loaded book while it plays (VT,

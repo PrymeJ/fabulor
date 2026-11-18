@@ -12,10 +12,10 @@ audio decoding is involved. One test (``test_real_extraction_folder_move``) uses
 real, synthetic MP3 frames so the extraction side effects (``book_files``, covers)
 are exercised too.
 
-Tests for behaviour not built yet carry ``pending``: strict xfail, so each one has
-to flip to passing in the step that builds it (spec section 10), and an
-unexpected pass fails the run.
+(Each test was written before its behaviour existed, as a strict xfail, and
+flipped to passing in the step that built it — spec section 10.)
 """
+import os
 import shutil
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -26,7 +26,6 @@ from fabulor.db import LibraryDB
 from fabulor.library import scanner as scanner_mod
 from fabulor.library.scanner import ScannerWorker
 
-pending = pytest.mark.xfail(strict=True, reason="relink not built yet (spec section 10, step 4)")
 
 
 # --------------------------------------------------------------------------- helpers
@@ -140,7 +139,6 @@ def test_migration_is_idempotent(lib):
 
 # --------------------------------------------------------------------------- the core move
 
-@pending
 def test_rename_relinks_and_keeps_history(lib):
     loc = lib.location("books")
     old = lib.folder(loc, "Angela Carter - Night at the Circus",
@@ -159,7 +157,6 @@ def test_rename_relinks_and_keeps_history(lib):
     assert lib.relinks() == [{"book_id": bid, "old_path": str(old), "new_path": str(new)}]
 
 
-@pending
 def test_move_between_locations_rescanning_destination_only(lib):
     a, b = lib.location("a"), lib.location("b")
     old = lib.folder(a, "W. G. Sebald - Austerlitz", "Austerlitz", "W. G. Sebald", 50000.0)
@@ -172,7 +169,6 @@ def test_move_between_locations_rescanning_destination_only(lib):
     _assert_relinked(lib, old, new, bid)
 
 
-@pending
 def test_trashed_book_moved_stays_excluded(lib):
     loc = lib.location("books")
     old = lib.folder(loc, "Author - Trashed", "Trashed", "Author", 30000.0)
@@ -189,7 +185,6 @@ def test_trashed_book_moved_stays_excluded(lib):
     assert lib.row(old) is None
 
 
-@pending
 def test_relink_emits_books_relinked(lib):
     loc = lib.location("books")
     old = lib.folder(loc, "Author - Book", "Book", "Author", 30000.0)
@@ -220,7 +215,6 @@ def test_unrelated_same_duration_pair_does_not_relink(lib):
     assert lib.row(old)["id"] == bid  # history stays on the old row
 
 
-@pending
 def test_title_token_subset_with_unknown_author_relinks(lib):
     """The Golden Notebook case: the new folder has no " - " (author falls back to
     "Unknown Author", which must count as empty) and its title holds the author."""
@@ -259,7 +253,6 @@ def test_empty_titles_do_not_match(lib):
     assert lib.row(loc / "Beta Writer - y")["id"] != bid
 
 
-@pending
 def test_locked_title_relinks_via_folder_name(lib):
     loc = lib.location("books")
     old = lib.folder(loc, "Willa Cather - My Antonia", "My Antonia", "Willa Cather", 33000.0)
@@ -277,7 +270,6 @@ def test_locked_title_relinks_via_folder_name(lib):
     assert row["title"] == "Prairie favourite"  # the lock still wins
 
 
-@pending
 def test_junk_tags_relink_via_new_folder_name(lib):
     loc = lib.location("books")
     old = lib.folder(loc, "Thomas Pynchon - Inherent Vice",
@@ -290,7 +282,6 @@ def test_junk_tags_relink_via_new_folder_name(lib):
     _assert_relinked(lib, old, new, bid)
 
 
-@pending
 def test_copy_to_two_places_relinks_neither_and_records_ambiguous(lib):
     a, b = lib.location("a"), lib.location("b")
     old = lib.folder(a, "Author - Copied", "Copied", "Author", 52000.0)
@@ -308,7 +299,6 @@ def test_copy_to_two_places_relinks_neither_and_records_ambiguous(lib):
         sorted((n, bid, "ambiguous") for n in new_ids)
 
 
-@pending
 def test_different_duration_records_candidate_not_relink(lib):
     loc = lib.location("books")
     old = lib.folder(loc, "Min Jin Lee - Pachinko", "Pachinko", "Min Jin Lee", 60000.0)
@@ -355,7 +345,6 @@ def test_missing_location_leaves_its_books_alone(lib):
     assert copy is not None and copy["id"] != bid
 
 
-@pending
 def test_location_emptied_on_purpose_relinks_everything(lib):
     """Consolidation: every book moved from A into B, Rescan before removing A."""
     a, b = lib.location("a"), lib.location("b")
@@ -400,7 +389,6 @@ def test_unplugged_fixed_mount_leaves_books_alone(lib, monkeypatch):
     assert lib.row(new)["id"] != bid
 
 
-@pending
 def test_btrfs_renumbered_st_dev_with_matching_fsid_is_reachable(lib, monkeypatch):
     old, new, bid = _emptied_location_scenario(lib, monkeypatch, (45, 0xA6A0), (46, 0xA6A0))
     _assert_relinked(lib, old, new, bid)
@@ -429,7 +417,6 @@ def test_empty_location_with_nothing_recorded_is_left_alone(lib):
 
 # --------------------------------------------------------------------------- covers, cancel
 
-@pending
 def test_slot0_cover_inside_moved_folder_is_swapped(lib):
     loc = lib.location("books")
     old = lib.folder(loc, "Author - Covered", "Covered", "Author", 30000.0)
@@ -444,18 +431,35 @@ def test_slot0_cover_inside_moved_folder_is_swapped(lib):
     assert lib.db.get_covers_for_book(str(old)) == []
 
 
-@pending
 def test_cancelled_scan_holds_back_a_matched_folder(lib):
+    """A cancelled scan flushes what it extracted so far. A folder matching a gone row is
+    held back (neither relinked nor inserted: uniqueness can't be judged on a partial set);
+    an unrelated folder is inserted. Driven at the write step: the scan's cancel check runs
+    between folders, so which folder a real cancel lands on depends on directory order."""
     loc = lib.location("books")
     old = lib.folder(loc, "Author - Held", "Held", "Author", 30000.0)
     lib.scan()
     bid = lib.add_history(old)
     new = lib.move(old, loc, "Author - Held (moved)")
-    lib.meta[new.name] = dict(lib.meta[new.name], on_extract=lambda w: w.stop())
-    lib.scan()
+    other = lib.folder(loc, "Someone - Unrelated", "Unrelated", "Someone", 99000.0)
 
-    assert lib.row(new) is None          # not inserted as a new book...
-    assert lib.row(old)["id"] == bid     # ...and not relinked on a partial set
+    def meta(d):
+        m = lib.meta[d.name]
+        return {"path": str(d), "folder_name_raw": d.name, "title": m["title"],
+                "author": m["author"], "narrator": "", "duration": m["duration"],
+                "cover_path": "", "year": None}
+
+    worker = ScannerWorker(lib.db_path)
+    known = lib.db.get_all_book_paths()
+    worker._write_results(lib.db, [meta(new), meta(other)], known, cancelled=True)
+
+    assert lib.row(new) is None          # held back: not inserted as a new book...
+    assert lib.row(old)["id"] == bid     # ...and not relinked
+    assert lib.row(other) is not None    # the unrelated folder is written as usual
+    assert lib.candidates() == [] and lib.relinks() == []
+
+    lib.scan()                           # the next completed scan relinks it
+    _assert_relinked(lib, old, new, bid)
 
 
 # --------------------------------------------------------------------------- real extraction
@@ -466,7 +470,6 @@ def _write_mp3(path, seconds):
     path.write_bytes(frame * int(seconds / 0.026122))
 
 
-@pending
 def test_real_extraction_folder_move(tmp_path):
     """The original repro, through the real _extract_metadata."""
     db_path = str(tmp_path / "library.db")
@@ -553,3 +556,40 @@ def test_large_unsigned_fsid_matches_after_storage(lib, monkeypatch):
     # Reachable: the emptied location was walked, so its moved-away book is flagged missing
     # (with relinking, step 4, it relinks instead — see the emptied-on-purpose test).
     assert lib.row(old)["is_missing"] == 1
+
+
+def test_real_extraction_cover_thumbnail_follows_the_move(tmp_path, monkeypatch):
+    """With folder art, extraction writes a locked slot-0 cover for the NEW path before the
+    matcher runs. After the relink the book must have exactly one locked cover, the old row
+    (kept for its active flag) pointing at the new thumbnail, and the old thumbnail deleted."""
+    from PIL import Image
+    monkeypatch.setattr(scanner_mod.platformdirs, "user_cache_dir",
+                        lambda *a, **k: str(tmp_path / "cache"))
+    db_path = str(tmp_path / "library.db")
+    db = LibraryDB(db_path)
+    loc = tmp_path / "books"
+    loc.mkdir()
+    db.add_scan_location(str(loc))
+    old = loc / "Some Author - Covered Book"
+    old.mkdir()
+    _write_mp3(old / "01.mp3", 40)
+    _write_mp3(old / "02.mp3", 40)
+    Image.new("RGB", (60, 90), (200, 30, 30)).save(old / "cover.jpg")
+    ScannerWorker(db_path).run_scan()
+    bid = db.get_book(str(old)).id
+    [old_cover] = db.get_covers_for_book(str(old))
+    assert old_cover["is_locked"] and "thumbnails_v2" in old_cover["file_path"]
+    old_thumb = old_cover["file_path"]
+    assert os.path.exists(old_thumb)
+
+    new = loc / "Some Author - Covered Book (Unabridged)"
+    shutil.move(str(old), str(new))
+    ScannerWorker(db_path).run_scan()
+
+    assert db.get_book(str(new)).id == bid
+    covers = db.get_covers_for_book(str(new))
+    assert len(covers) == 1 and covers[0]["id"] == old_cover["id"]
+    assert covers[0]["is_locked"] and covers[0]["file_path"] != old_thumb
+    assert os.path.exists(covers[0]["file_path"])
+    assert not os.path.exists(old_thumb)
+    assert db.get_covers_for_book(str(old)) == []
