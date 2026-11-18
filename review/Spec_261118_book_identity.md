@@ -59,27 +59,42 @@ Only **gone rows** against **new folders**, within one scan.
 **Reachable** is the unplugged-drive guard. A parent directory is reachable if it exists and:
 
 - it is not empty, **or**
-- it is empty and its `st_dev` equals the `st_dev` recorded for that directory at its last
-  non-empty walk.
+- it is empty and it is **the same filesystem** as at its last non-empty walk (below).
 
 Why each case:
 
 - A udisks mount (`/run/media/...`) disappears when unplugged, so its books' parent is missing.
 - A fixed mount point (`/mnt/books` in fstab) survives unplugging as an empty directory on the root
-  filesystem. Its `st_dev` is then the root filesystem's, not the recorded drive's, so it is
+  filesystem. It then reports the root filesystem's identity, not the recorded drive's, so it is
   unreachable and its books are left alone.
-- **A location emptied on purpose** keeps its `st_dev`, so it is reachable and its rows are gone.
+- **A location emptied on purpose** keeps its filesystem, so it is reachable and its rows are gone.
   The case this exists for (found in the second review): consolidating locations by moving all of
   A's books into B and then Rescanning before removing A. An "empty means unplugged" rule would
   insert every book as new in B and leave the history behind on A's rows, permanently, since the
   new rows are then known and never matched.
-- **No recorded `st_dev` yet** (the first scan after the migration, or a location never seen
+- **Nothing recorded yet** (the first scan after the migration, or a location never seen
   non-empty): treated as unreachable. That is the safe side.
-- A removable drive that comes back with a different device number (enumerated as another device)
-  also reads as unreachable while empty. Safe side again; a non-empty walk records the new value.
 
-`st_dev` is recorded in a new `scan_locations.st_dev INTEGER` column, written on every walk that
-discovers at least one folder. For rows from a removed location (`is_deleted`), the parent is no
+**"Same filesystem"** uses two recorded values, and either one matching is enough:
+
+- `os.statvfs(path).f_fsid`, when it is non-zero. It identifies the filesystem itself (btrfs: the
+  filesystem UUID plus the subvolume; ext4: the UUID), so it survives reboots and plug order. Needed
+  because on btrfs (Tumbleweed's default) `st_dev` is an anonymous number handed out at mount
+  time, which nothing guarantees to repeat across boots (second review, 2026-11-18).
+- `os.stat(path).st_dev`. Needed because `f_fsid` is not always available. Measured on Pryme's
+  machine 2026-11-18: both his scan locations are on an NTFS partition mounted through FUSE
+  (`fuseblk`, `/dev/sda2`), where `f_fsid` is `0x0` for every path; `st_dev` there is 2050 (8:2,
+  the partition's block device), stable for an internal disk. A zero `f_fsid` is treated as no
+  information, never as a match: `0 == 0` would say any two FUSE filesystems are the same one.
+
+What is left uncovered is a removable FUSE/FAT drive that comes back under a different device slot
+(sdb1 → sdc1): both values say "different", so it reads as unreachable while empty. Safe side; a
+non-empty walk records the new values. Whenever an empty location's recorded and current values
+differ, the scan logs `[LOCATION-UNREACHABLE] <path> recorded=(dev, fsid) current=(dev, fsid)`, so a
+relink that silently didn't happen shows up in the log.
+
+Both are recorded in new `scan_locations.st_dev INTEGER` and `scan_locations.fs_id INTEGER`
+columns, written on every walk that discovers at least one folder. For rows from a removed location (`is_deleted`), the parent is no
 longer a scan location and has no recorded value, so only the non-empty test applies. They qualify,
 which is what lets their history follow them into a remaining location (Pryme, 2026-11-18).
 
@@ -251,8 +266,8 @@ reasons it records belong to the other guard (reachable locations only, `skipped
 
 Approved by Pryme, 2026-11-18, on condition of an empty-location guard. The guard is the
 reachability test in 3.1: **a walked location that yields zero discovered folders is unreachable
-unless its `st_dev` matches the recorded one** — an unreachable location leaves `walked_locations`,
-so none of its books are flagged missing. An emptied-on-purpose location (same `st_dev`) stays
+unless it is the same filesystem as recorded (3.1)** — an unreachable location leaves `walked_locations`,
+so none of its books are flagged missing. An emptied-on-purpose location (same filesystem) stays
 walked, and its books are flagged missing as usual (or relinked, if they moved). The plain "zero
 folders means unplugged" form first proposed was replaced after the second review, for the
 consolidation case in 3.1. The CLAUDE.md rule is updated in the same commit.
@@ -312,17 +327,21 @@ duration shifted by more than 2 s.
 
 ## 10. Implementation order
 
-1. Migrations: `content_sig`, `scan_locations.st_dev`, `book_copy_candidates`, `book_relinks`. Tests in
+1. Migrations: `content_sig`, `scan_locations.st_dev` and `fs_id`, `book_copy_candidates`,
+   `book_relinks`. Tests in
    `tests/test_scanner_relink.py`: the folder-move repro, plus
    - an unrelated same-duration pair (no relink);
    - Golden Notebook (token subset, empty author);
    - one folder copied to two places (no relink, both new);
    - a trashed book moved (relinks, stays excluded);
    - a move between locations, and a Rescan of the destination alone;
-   - an unplugged udisks location and an unplugged fixed mount point (empty dir, different
-     `st_dev`): nothing flagged, nothing relinked;
-   - every book moved out of location A into B, then Rescan (A empty, same `st_dev`): all relink;
-   - an empty location with no recorded `st_dev`: left alone;
+   - an unplugged udisks location and an unplugged fixed mount point (empty dir, both values
+     different): nothing flagged, nothing relinked, logged;
+   - every book moved out of location A into B, then Rescan (A empty, same filesystem): all relink;
+   - an empty location whose `st_dev` changed but whose non-zero `f_fsid` matches (btrfs
+     renumbering): reachable;
+   - an empty location with `f_fsid` 0 on both sides and a different `st_dev`: unreachable;
+   - an empty location with nothing recorded: left alone;
    - a new folder with junk tags but a good folder name (relinks via its folder-name parse);
    - a gone row with a locked title unlike the new tags (relinks via `folder_name_raw`);
    - slot 0 pointing at an image inside the moved folder (swapped);
