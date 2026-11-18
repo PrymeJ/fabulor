@@ -668,7 +668,11 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
   "different book, coincidentally same path" — exactly the identity ambiguity the ID refactor
   exists to resolve. Fixing this first risks either a narrow patch that gets thrown away once the
   refactor lands, or accidentally reinforcing more path-keyed logic that then has to be unwound.**
-- [2026-09-17, ESCALATED to BLOCKING 2026-09-18] BUG: moving a book's folder to a different path is
+- [2026-09-17, ESCALATED to BLOCKING 2026-09-18, IN PROGRESS 2026-11-18 on `feature/book-identity`]
+  **Design: [review/Spec_261118_book_identity.md](review/Spec_261118_book_identity.md).** Correction
+  from the 2026-11-18 repro: history is not deleted but detached onto the old, now-hidden row; the
+  fix keeps the integer `books.id` and relinks the row's path instead of content-hash re-keying.
+  Original entry: BUG: moving a book's folder to a different path is
   not picked up by the scanner — the book has to be manually deleted from the library and rescanned
   from the new location. **Confirmed live by Pryme (2026-09-18): tags and listening sessions do NOT
   survive that manual delete-and-rescan — real data loss on an ordinary user action (reorganizing
@@ -768,6 +772,11 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
     - **Unchecked:** whether the banner fits a counts message plus an action at 300px wide, and
       how long it stays visible after a scan. Pryme still weighing whether the two-step banner
       path is too cumbersome.
+    - **SUPERSEDED 2026-11-18 (Pryme):** no Full scan button on the post-scan banner (running a
+      quick scan first to reach it is odd). Right-click on Rescan runs a Full scan directly, no
+      menu. Discoverability: a one-time hint popup explaining the right-click, with a Dismiss link;
+      once dismissed it never shows again. The banner may still report counts. Not designed
+      further yet.
 - [2026-09-17] TEST, minor: add a deliberately corrupted image file as a book's cover and confirm
   the app handles it gracefully (no crash, some sane fallback) rather than assuming it does. Not a
   known bug — a gap in test coverage to close.
