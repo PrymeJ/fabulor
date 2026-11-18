@@ -516,6 +516,7 @@ class ScannerWorker(QObject):
 class LibraryScanner(QObject):
     progress = Signal(int, int)
     finished = Signal(int, bool)  # total_processed, cancelled
+    books_relinked = Signal(list)  # relayed from ScannerWorker; arrives before finished
 
     def __init__(self, db_path):
         super().__init__()
@@ -542,6 +543,7 @@ class LibraryScanner(QObject):
         self.worker.moveToThread(self._worker_thread)
         self._worker_thread.started.connect(self.worker.run_scan)
         self.worker.progress.connect(self.progress.emit)
+        self.worker.books_relinked.connect(self.books_relinked.emit)
         self.worker.finished.connect(self.finished.emit)
         self.worker.finished.connect(self._worker_thread.quit)
         self._worker_thread.start()

@@ -628,6 +628,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         self.refresh_library_btn.clicked.connect(self.library_controller._on_rescan_clicked)
 
         self.scanner.progress.connect(self.library_controller._on_scan_progress)
+        self.scanner.books_relinked.connect(self._on_books_relinked)
         self.scanner.finished.connect(self.library_controller._on_scan_finished)
         self.quote_timer.timeout.connect(self.library_controller._rotate_quote)
         self.library_controller._refresh_folder_list()
@@ -2678,6 +2679,26 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
                 self.progress_slider.set_markers(ratios, skip_animation=skip_animation)
         else:
             self.progress_slider.set_markers([])
+
+    def _on_books_relinked(self, pairs):
+        """A scan moved books' rows to their new folders (same id). Swap the in-memory copies
+        of those paths at once — no reload, no unload, no deferral (Pryme, 2026-11-18;
+        review/Spec_261118_book_identity.md section 4.1). The library/panel refresh comes
+        from the scan's finished signal, which arrives after this one."""
+        from .library.relink import is_under, swap_prefix
+        for book_id, old_path, new_path in pairs:
+            if self.current_file and is_under(self.current_file, old_path):
+                self.current_file = swap_prefix(self.current_file, old_path, new_path)
+                # Re-read, not patched: the session recorder writes book.path at close and
+                # into its 30 s checkpoint through get_book_fn -> _current_book.
+                book = self.db.get_book_by_id(book_id)
+                if book is not None:
+                    self._current_book = book
+                self.player.swap_book_paths(old_path, new_path)
+                self.library_panel.set_playing_path(self.current_file)
+                logger.warning(f"[RELINK] loaded book {book_id} moved: paths swapped in place, "
+                               f"playback untouched")
+            self.book_detail_panel.on_book_relinked(old_path, new_path)
 
     def _current_book_id(self):
         """books.id of the loaded book, or None when nothing is loaded. Per-book settings are

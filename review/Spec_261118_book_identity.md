@@ -470,7 +470,12 @@ duration shifted by more than 2 s.
    both exist, so never compared in practice), the 7 it calls different are all unrelated — no
    false match, no miss. Folder names are read the way the scanner reads them ("Author -
    Title"), not through the naming-pattern setting, which the scanner thread can't see.
-5. `books_relinked` handling and the loaded-book string swap.
+5. `books_relinked` handling and the loaded-book string swap. **Done 2026-11-18.**
+   `MainWindow._on_books_relinked`, `Player.swap_book_paths`, `BookDetailPanel.on_book_relinked`
+   (which also updates its cover tab's own `_book_path`, missed in 4.1). Found building it: a
+   VT cross-file seek checks `os.path.exists(target_file['file_path'])` and unloads the book as
+   missing when it fails, so without the swap, moving the playing book and then crossing a file
+   boundary would have unloaded it. Tests: `tests/test_relink_inmemory.py`.
 6. Live verification: move a real book folder (multi-file and M4B) with history and a tag; rename
    one; move one between locations; move a trashed one; move the loaded book while it plays (VT,
    then cross a file boundary; single MP3, then a long seek); then Library, Book Detail, Stats.

@@ -1548,6 +1548,19 @@ class BookDetailPanel(QWidget):
                           self._narrator_label, self._year_label):
                 field.setCursorPosition(0)
 
+    def on_book_relinked(self, old_path: str, new_path: str) -> None:
+        """The scanner moved a book's row to a new folder. If this panel holds that book,
+        follow the new path: its cover and metadata writes go through _book_path."""
+        if self._book_path and self._book_path == old_path:
+            self._book_path = new_path
+            if isinstance(self._book_data, dict):
+                for key in ('path', 'book_path'):
+                    if key in self._book_data:
+                        self._book_data[key] = new_path
+            # The cover tab keeps its own copy for add/delete/set-active.
+            if getattr(self._cover_panel, '_book_path', None) == old_path:
+                self._cover_panel._book_path = new_path
+
     def load_book(self, book_data: dict, tab: str = 'stats', context: str = '',
                   active_search_text: str = ''):
         # Start the tag-add field empty on every fresh open. Nothing else clears it (it's only

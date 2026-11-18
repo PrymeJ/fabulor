@@ -696,6 +696,34 @@ class Player(QObject):
 
         QThreadPool.globalInstance().start(_ResolveWorker())
 
+    def swap_book_paths(self, old_folder, new_folder):
+        """The loaded book's folder moved (the scanner relinked it): rewrite the paths this
+        player will open LATER — _play_target (reopened by an MP3 stop-and-load long seek),
+        every VT file, and a still-gated _held_play. Nothing is reloaded and no seek state
+        is touched: playback continues on mpv's open file handle, which a same-filesystem
+        move keeps valid, and the next file open reads the new path. Without this a VT
+        cross-file seek would find its file missing and unload the book
+        (review/Spec_261118_book_identity.md section 4.1). Returns how many paths changed."""
+        from .library.relink import swap_prefix
+        changed = 0
+
+        def swap(p):
+            nonlocal changed
+            q = swap_prefix(p, old_folder, new_folder)
+            if q != p:
+                changed += 1
+            return q
+
+        if self._play_target:
+            self._play_target = swap(self._play_target)
+        if self._virtual_timeline:
+            for entry in self._virtual_timeline:
+                entry['file_path'] = swap(entry['file_path'])
+        if self._held_play:
+            target, chapters_file = self._held_play
+            self._held_play = (swap(target), swap(chapters_file) if chapters_file else chapters_file)
+        return changed
+
     def _on_playlist_resolved(self, play_target, chapters_file):
         self._play_target = play_target
         with warnings.catch_warnings():
