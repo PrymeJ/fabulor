@@ -1243,6 +1243,7 @@ isolation.
 
 ### Volume / transport UI
 - [2026-11-16] Play silently does nothing after the audio server restarts (lost audio stream, no warning)
+- [2026-12-21] Earbud/media-key control via MPRIS (double tap → skip, triple tap → rewind) — feature, not designed
 
 ### Misc UI polish
 - [2026-07-30] In-app help section — the home for all reference material, incl. search operators
@@ -1258,6 +1259,31 @@ isolation.
 - [2026-07-14] App-start flow-animation baseline roughness (Regime A) — standalone ~70ms hitch
 
 ## Pending
+
+- **[2026-12-21] Earbud gestures and media keys via MPRIS — feature, not designed.** Pryme asked
+  whether earbud gestures (double tap → skip forward, triple tap → rewind) could control Fabulor.
+  Answer (from general knowledge of the Linux stack, not tested on this machine): yes, built into
+  Fabulor, no separate helper. A grep on 2026-12-21 found no MPRIS, D-Bus or media-key code in
+  `src/`. How it works:
+  - The earbud's firmware turns taps into Bluetooth AVRCP commands (Play/Pause, Next, Previous,
+    sometimes volume). Fabulor never sees "double tap", only the command. Which gesture sends which
+    command is the earbud's choice; many models let it be changed in their phone app, and some
+    gestures (noise cancelling, voice assistant) never leave the earbud.
+  - BlueZ turns AVRCP into media keys, and KDE routes media keys to the player registered over
+    MPRIS (`org.mpris.MediaPlayer2.Player` on D-Bus). So Fabulor must register an MPRIS player.
+    mpv's own MPRIS support is a separate Lua plugin and isn't active with embedded libmpv.
+    PySide6's QtDBus covers it, so no new dependency.
+  - Fabulor decides what Next/Previous mean: skip/rewind (the usual audiobook choice), chapter,
+    or long skip. Could be a setting.
+  - The same work gives KDE's media widget, lock-screen controls, keyboard media keys, and
+    title/cover/position shown by the desktop.
+
+  **To check before building:** whether AVRCP commands arrive while the earbuds are in call mode
+  (HFP) and not only in listening mode (A2DP) — varies by model. Earbud skips should go through
+  `handle_forward`/`handle_rewind` so repeated skips build up toward Undo like the buttons and keys
+  do. Counting repeated commands inside Fabulor (two quick Nexts meaning something else) would
+  delay every single Next, so not planned. A Windows build would need the separate
+  SystemMediaTransportControls equivalent.
 
 - **[2026-11-16] Play silently does nothing after the audio server restarts.** Seen live: the book
   wouldn't play, and Next/Prev left the chapter slider pinned at full. The log showed mpv
