@@ -161,12 +161,13 @@ class ScannerWorker(QObject):
             missing |= (db.get_non_deleted_book_paths_under(loc) - discovered)
         if missing:
             db.mark_books_missing(sorted(missing))
-        # ...and the reverse: a known folder found again loses its missing flag on
-        # any scan. Phase 2 skips known paths on a non-force scan, so without this
-        # only a force rescan cleared it (Doctor Zhivago, 2026-12-22: flagged during
-        # playback after a rename, renamed back, stayed hidden). Folders with
-        # audio only; skipped_dirs couldn't be read, so they prove nothing.
-        db.clear_books_missing(sorted({str(d) for d in book_dirs} & known_paths))
+        # ...and the reverse: a book flagged missing whose folder is found again is
+        # re-read on any scan, not skipped as known. Its upsert clears the flag and
+        # the extraction rebuilds book_files. Only clearing the flag (the first
+        # version, 2026-12-22) brought back a multi-file book that had lost one file
+        # with the lost file still in book_files, so it failed at the same boundary
+        # again. Folders with audio only; skipped_dirs couldn't be read.
+        reread = {str(d) for d in book_dirs} & db.get_missing_book_paths()
 
         # Phase 2: Metadata Extraction
         pending = []
@@ -187,7 +188,7 @@ class ScannerWorker(QObject):
                 return
 
             book_path = str(book_dir)
-            if not self.force_refresh and book_path in known_paths:
+            if not self.force_refresh and book_path in known_paths and book_path not in reread:
                 processed += 1
                 self.progress.emit(processed, total)
                 continue

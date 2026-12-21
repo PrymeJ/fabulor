@@ -99,9 +99,9 @@ def test_normal_scan_flags_deleted_folder(env, tmp_path):
 def test_normal_scan_clears_missing_flag_when_folder_returns(env, tmp_path):
     """A flag set by one scan (or by playback's _mark_book_missing) must clear on the
     next normal scan that finds the folder again. Phase 2 skips known paths unless
-    forced, so it used to need a force rescan of that location (Doctor Zhivago,
-    2026-12-22: renamed while playing, flagged at the file boundary, renamed back,
-    stayed hidden after non-Raw rescans)."""
+    forced, so before 2026-12-22 only a forced scan of that location cleared it. (The
+    Rescan button always forces; this matters for location-add scans and the planned
+    small scan, review/Spec_261222_folder_watch.md.)"""
     db, loc, keep, gone = env
     db.mark_books_missing([gone])          # as _mark_book_missing would at playback
     db.set_book_excluded(keep, True)
@@ -211,3 +211,34 @@ def test_unlistable_location_does_not_flag_its_books(env, tmp_path):
         os.chmod(loc, 0o755)
     assert not db.is_book_missing(keep)
     assert not db.is_book_missing(gone)
+
+
+def test_normal_scan_rereads_a_flagged_book_that_lost_one_file(tmp_path):
+    """A multi-file book flagged missing because one file vanished (playback flags it
+    at the failed boundary; its folder still exists) must come back with the lost file
+    gone from book_files, not just with the flag cleared. Clearing alone (first
+    version of the 2026-12-22 fix) left the deleted file listed, so the book failed at
+    the same boundary again: the old ping-pong in a new form."""
+    from test_scanner_relink import _write_mp3
+
+    db = LibraryDB(tmp_path / "library.db")
+    loc = tmp_path / "audiobooks"
+    loc.mkdir()
+    db.add_scan_location(str(loc))
+    book = loc / "Some Author - Some Book"
+    book.mkdir()
+    for name in ("01.mp3", "02.mp3", "03.mp3"):
+        _write_mp3(book / name, 40)
+    ScannerWorker(str(db.db_path)).run_scan()
+    assert len(db.get_book_files(str(book))) == 3
+
+    (book / "02.mp3").unlink()
+    db.mark_books_missing([str(book)])      # as _mark_book_missing does at playback
+
+    ScannerWorker(str(db.db_path), force_refresh=False, locations=[str(loc)]).run_scan()
+
+    assert not db.is_book_missing(str(book))
+    files = [Path(f["file_path"]).name for f in db.get_book_files(str(book))]
+    assert files == ["01.mp3", "03.mp3"]
+    assert 70 < db.get_book(str(book)).duration < 90
+
