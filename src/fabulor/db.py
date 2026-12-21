@@ -2007,6 +2007,21 @@ class LibraryDB:
                 [(p,) for p in paths]
             )
 
+    def clear_books_missing(self, paths) -> None:
+        """Batch is_missing=0 for known books whose folder a scan found again.
+        The mirror of mark_books_missing: missing detection runs on every scan
+        (since 2026-11-18), but a non-force scan skips known paths, so before
+        this a flag set by one scan (or by playback's _mark_book_missing) only
+        cleared on a force rescan of that location. is_excluded and is_deleted
+        are untouched. Called from the scanner worker thread."""
+        if not paths:
+            return
+        with self._get_conn() as conn:
+            conn.executemany(
+                "UPDATE books SET is_missing = 0 WHERE path = ? AND is_missing = 1",
+                [(p,) for p in paths]
+            )
+
     def get_book_files(self, book_path: str) -> list[dict]:
         """
         Returns per-file records for a multi-file book, ordered by sort_order.

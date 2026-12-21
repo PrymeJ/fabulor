@@ -161,6 +161,12 @@ class ScannerWorker(QObject):
             missing |= (db.get_non_deleted_book_paths_under(loc) - discovered)
         if missing:
             db.mark_books_missing(sorted(missing))
+        # ...and the reverse: a known folder found again loses its missing flag on
+        # any scan. Phase 2 skips known paths on a non-force scan, so without this
+        # only a force rescan cleared it (Doctor Zhivago, 2026-12-22: flagged during
+        # playback after a rename, renamed back, stayed hidden). Folders with
+        # audio only; skipped_dirs couldn't be read, so they prove nothing.
+        db.clear_books_missing(sorted({str(d) for d in book_dirs} & known_paths))
 
         # Phase 2: Metadata Extraction
         pending = []

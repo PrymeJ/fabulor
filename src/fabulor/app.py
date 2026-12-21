@@ -2650,7 +2650,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         or when _resolve_playlist determined the folder has no audio files, or when
         a VT cross-file seek targeted a file missing from disk
         (Player._abandon_seek_missing_file, reason == "File missing.")."""
-        self._update_status_banner_ui(text=f"Failed to load: {reason}.", show_banner=True, auto_hide=True)
+        self._update_status_banner_ui(text=f"Failed to load: {reason.rstrip('.')}.", show_banner=True, auto_hide=True)
         if reason in ("no audio files in folder", "File missing.") and self.current_file:
             self._mark_book_missing(self.current_file)
 

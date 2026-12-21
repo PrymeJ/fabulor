@@ -96,6 +96,29 @@ def test_normal_scan_flags_deleted_folder(env, tmp_path):
     assert db.get_visible_book_count() == 1
 
 
+def test_normal_scan_clears_missing_flag_when_folder_returns(env, tmp_path):
+    """A flag set by one scan (or by playback's _mark_book_missing) must clear on the
+    next normal scan that finds the folder again. Phase 2 skips known paths unless
+    forced, so it used to need a force rescan of that location (Doctor Zhivago,
+    2026-12-22: renamed while playing, flagged at the file boundary, renamed back,
+    stayed hidden after non-Raw rescans)."""
+    db, loc, keep, gone = env
+    db.mark_books_missing([gone])          # as _mark_book_missing would at playback
+    db.set_book_excluded(keep, True)
+    db.mark_books_missing([keep])          # excluded AND missing
+
+    worker = ScannerWorker(str(db.db_path), force_refresh=False, locations=[loc])
+    worker.run_scan()
+
+    assert not db.is_book_missing(gone)
+    assert not db.is_book_missing(keep)
+    assert db.get_book(keep) is not None
+    with db._get_conn() as c:
+        assert c.execute("SELECT is_excluded FROM books WHERE path = ?",
+                         (keep,)).fetchone()[0] == 1, "is_excluded stays sticky"
+    assert db.get_visible_book_count() == 1
+
+
 def test_offline_location_does_not_flag_its_books(env, tmp_path):
     db, loc, keep, gone = env
     # Simulate the whole location going offline: its root no longer exists, but
