@@ -731,6 +731,15 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
     silently wins over the file, which is right for a user's in-app edit but wrong if the user
     fixed the tag in the file on purpose. The scan-design discussion that started here now has its
     own entry below ("Change-aware scanning + a Full scan affordance").
+- [2026-12-22, DEPENDS ON the identity refactor] Watch the scan locations and run a small scan on
+  change and at launch. **Design: [review/Spec_261222_folder_watch.md](review/Spec_261222_folder_watch.md).**
+  Why: a relink only happens at a scan, so renaming the playing book's folder without a Rescan fails
+  at its next file open (Doctor Zhivago at a VT boundary, The God Engines on a long MP3 seek, live
+  2026-12-22), and a moved last-played book needs Rescan + relaunch. Scope (Pryme): watch the
+  added location paths. Launch small scan must not repeat the 2026-07-17
+  stutter: no cover reload for the loaded book, writes deferred past animations. inotify works on
+  the FUSE NTFS mount (Lector watches the same folders). Open (Pryme): also watch inside book
+  folders so tag/cover edits are caught without a scan, as Lector does for `.nfo`/covers.
 - [2026-10-20, DEPENDS ON the identity refactor above — kept separate on purpose] Change-aware
   scanning + a "Full scan" affordance. Not a release blocker on its own (speed/UX, no data loss),
   but it builds on the freshness check the refactor must produce, so design the two in the same

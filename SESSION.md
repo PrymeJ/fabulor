@@ -1,3 +1,33 @@
+## Session Summary — 2026-12-22 Session 1 — Book identity live test, missing-flag fix, folder-watch spec
+
+Branch `feature/book-identity`. Not committed yet.
+
+**The live test list from 2026-11-18 was never written down** (it lived only in that chat), so it
+was rebuilt from the identity spec's section 10. The branch had been the daily build since then:
+`book_relinks` held 25 rows, 24 of them renames and moves done in normal use, all correct (no old
+paths left in the side tables, settings keyed by id). The 25th, The Loser, is flagged missing
+because its folder is no longer on disk.
+
+**Pryme's live results:** Martin Eden renamed while playing + Rescan: relinked in place, kept
+playing, history/speed/position right, renamed back the same. Last-played book moved while closed:
+no-book launch, Rescan, relaunch restores it (works, cumbersome). A trashed book moved: stays out of
+the Library, restores with its position; a no-tag rename showing the new name in Excluded Books was
+checked on a throwaway library instead. Doctor Zhivago (VT) and The God Engines (single MP3)
+renamed while playing **without** a Rescan failed at the next file open: expected, since only a
+scan tells the app about a move. That is the case for the folder-watch spec below. Not yet tested:
+Rescan with the drive unmounted.
+
+**Missing flag never cleared by a normal scan.** Doctor Zhivago, flagged missing at the failed
+boundary and renamed back, stayed hidden: Pryme rescans only Audiobooks, and a non-force scan skips
+known paths, so only a force rescan of Raw would clear it. Now every scan clears `is_missing` on a
+known folder it finds again (`db.clear_books_missing`); pinned by
+`test_normal_scan_clears_missing_flag_when_folder_returns` (fails on the old scanner). Also: the
+load-failed banner read "File missing.." (the reason already ended in a period).
+
+**Folder watching:** `review/Spec_261222_folder_watch.md`, TODO entry. Scope per Pryme: watch the
+location paths; watching inside book folders for metadata edits is open (Lector does it, on the same drive, so inotify works there). Cover color extraction measured 10-24ms vs the 721ms restyle from the
+live logs, so storing derived colors wouldn't fix the cover-theme stutter.
+
 ## Session Summary — 2026-11-17 Session 1 — Tooltip filter TypeError on QWindow hover events
 
 Commits: `9b5cb86`, plus this docs commit (written 2026-11-18). Not pushed.
