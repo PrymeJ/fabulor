@@ -1,6 +1,7 @@
 ## Session Summary — 2026-12-22 Session 1 — Book identity live test, missing-flag fix, folder-watch spec
 
-Branch `feature/book-identity`. Not committed yet.
+Branch `feature/book-identity`. Commits: `3f2fd29`, `e124831`, `a82f6db`, plus the review-response
+commits (this entry rewritten after them). Pushed by Pryme up to `a82f6db`.
 
 **The live test list from 2026-11-18 was never written down** (it lived only in that chat), so it
 was rebuilt from the identity spec's section 10. The branch had been the daily build since then:
@@ -17,24 +18,37 @@ renamed while playing **without** a Rescan failed at the next file open: expecte
 scan tells the app about a move. That is the case for the folder-watch spec below. Not yet tested:
 Rescan with the drive unmounted.
 
-**Missing flag never cleared by a normal scan.** Doctor Zhivago, flagged missing at the failed
-boundary and renamed back, stayed hidden: Pryme rescans only Audiobooks, and a non-force scan skips
-known paths, so only a force rescan of Raw would clear it. Now every scan clears `is_missing` on a
-known folder it finds again (`db.clear_books_missing`); pinned by
-`test_normal_scan_clears_missing_flag_when_folder_returns` (fails on the old scanner). Also: the
-load-failed banner read "File missing.." (the reason already ended in a period).
+**Missing flag never cleared by a normal scan.** A normal scan skips known paths, so a book flagged
+missing only came back on a forced Rescan of its location. First fix (`3f2fd29`): clear the flag on
+any scan that finds the folder again. **Corrected after review:** that did not explain or fix Doctor
+Zhivago, as this entry first claimed. Rescan always forces, and a Rescan of Audiobooks never walks
+Raw; Zhivago came back when Pryme rescanned Raw. The fix matters for location-add scans and the
+planned small scan. The review also found that clearing alone brought back a multi-file book that
+had lost one file with that file still in `book_files`. Now such a book is re-read instead
+(`db.get_missing_book_paths`), pinned by `test_normal_scan_rereads_a_flagged_book_that_lost_one_file`
+(fails on `3f2fd29` with the deleted file still listed). Found alongside, older: `book_files` isn't
+rewritten when a folder drops to one audio file (TODO). Also: the load-failed banner read "File
+missing.." (the reason already ended in a period).
 
-**Folder watching:** `review/Spec_261222_folder_watch.md`, TODO entry. Scope per Pryme: watch the
-location paths, and also inside the book folders so tag/cover edits are caught without a scan
-(Pryme: yes, provided it costs no performance). inotify works on the FUSE NTFS drive (Lector
-watches the same folders daily). Unlike Lector, which ignores audio files, Fabulor must watch them
-(tags live inside), with a per-folder settle wait instead of one shared debounce.
+**Folder watching:** `review/Spec_261222_folder_watch.md`, reviewed by a second Claude instance and
+revised. Retracted from the first version: that watching inside book folders catches tag edits (Qt's
+directory watch gives no event on a tag save, measured by the review and again here; Lector's
+watcher asks for modify events, Qt's doesn't), that a location change costs one directory read
+(Phase 1 opens every book folder), and that a rename can skip the settle wait without a fingerprint.
+The first version could also have unloaded the playing book after a rename (old row flagged missing
+while the new folder settles). Pryme's decisions: watch the locations only; fingerprint checks
+(Book Detail, book load, Rescan) go to the change-aware scanning item; a relinked last-played book
+loads paused after the launch small scan (identity spec section 5 updated); a changed file tag vs a
+locked field: lock wins, Book Detail offers the file's value only when it changed since last read
+(recorded in TODO, not built); a deleted playing book plays on until its next file open, on Rescan
+too; `content_sig` written at extraction with no backfill. Cover color extraction measured 10-24ms
+vs the 721ms restyle from the live logs, so storing derived colors wouldn't fix the cover-theme
+stutter.
 
-**Next session starts here:** a quick `QFileSystemWatcher` test on the real drive, measuring watch
-setup for 5000 folders on FUSE and the notification count during a long copy (spec section 7), then
-the build order in section 8. Still untested from the identity list: Rescan with the drive
-unmounted. Cover color extraction measured 10-24ms vs the 721ms restyle from the
-live logs, so storing derived colors wouldn't fix the cover-theme stutter.
+**Next session starts here:** Pryme reviews before step 1 of the spec's section 8 (write
+`content_sig` at extraction). Pryme's live check before step 3: a deleted playing book's file keeps
+playing through the FUSE NTFS mount. Still untested from the identity list: Rescan with the drive
+unmounted.
 
 ## Session Summary — 2026-11-17 Session 1 — Tooltip filter TypeError on QWindow hover events
 

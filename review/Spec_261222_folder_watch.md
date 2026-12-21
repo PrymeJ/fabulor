@@ -1,10 +1,16 @@
-# Spec — watch the scan locations instead of waiting for a Rescan (2026-12-22)
+# Spec — notice moved book folders without a Rescan (2026-12-22, revised the same day)
 
-Branch `feature/book-identity` at `26804c6` plus the uncommitted missing-flag fix of 2026-12-22.
-**Not yet built.** Decisions marked *Pryme* were made on 2026-12-22; everything else is proposed.
-Builds on [Spec_261118_book_identity.md](Spec_261118_book_identity.md) (the matcher, relink and
-loaded-book path swap) and sits beside TODO.md's change-aware scanning item (2026-10-20), which it
-does not replace.
+Branch `feature/book-identity`. **Not yet built.** Decisions marked *Pryme* were made on 2026-12-22;
+everything else is proposed. Builds on [Spec_261118_book_identity.md](Spec_261118_book_identity.md)
+(the matcher, relink and loaded-book path swap) and sits beside TODO.md's change-aware scanning
+item (2026-10-20), which it does not replace.
+
+**Revised after a review** (a second Claude instance, against `d76fd0e`/`a82f6db`). The first
+version had three wrong premises, all retracted here: that watching inside book folders would see
+tag edits (section 2), that a location change costs one directory read (section 3), and that a pure
+rename can skip the settle wait (section 4.1). The review also found that the first version could
+unload the playing book a few seconds after a rename. The missing-flag fix it reviewed (`3f2fd29`)
+is revised too: a flagged book found again is now re-read, not only unflagged (section 3, step 3).
 
 ## 1. Why
 
@@ -24,160 +30,183 @@ scan-on-launch was the real root cause of the flow-animation stutter"). Live tes
 In every failing case the app had no way to know. Pryme's reference point is his book-tracking app
 Lector, which watches its folders and notices a change within seconds.
 
-## 2. Scope
+Steps 1-4 of section 8 fix all four cases without a watcher (a failed file open retries after a
+small scan; launch runs a small scan). The watcher (step 5) then makes it immediate.
 
-- **Watch the scan locations.** A book folder added, renamed, moved between locations or deleted
-  changes its location's listing, so a watch on the location sees it. Decided (*Pryme*).
-- **Also watch inside the book folders** (*Pryme*, 2026-12-22: yes, provided it costs no
-  performance; the measurements in 7.4-7.5 decide), so a metadata change is caught without a scan. Precedent: Lector watches `/mnt/DriveD/Audiobooks` recursively
-  (`src/main/index.ts`, `watchFolders`, 2026-12-04) and catches a `.nfo` or cover image change
-  within seconds. Its filter takes folder adds/renames, `.nfo` and images, and deliberately **not**
-  the audio files: a conversion writing an `.m4b` for hours would keep re-arming its single 3s
-  debounce.
-  - Fabulor's metadata lives inside the audio files (tags), plus cover images and `.cue` files. So
-    the useful filter is the opposite of Lector's for audio: an audio-file event is the tag edit.
-  - That works if the wait is per folder, not one shared debounce: an audio event marks that one
-    book folder dirty, and it is re-read once its `content_sig` inputs (file list, sizes, mtimes)
-    stop changing (4.1). A long conversion then delays only its own folder.
-  - Cost: `QFileSystemWatcher` is not recursive, so one watch per book folder (Node does the same
-    under the hood on Linux). This machine allows 137096 inotify watches per user
-    (`/proc/sys/fs/inotify/max_user_watches`, 2026-12-22); the two locations hold 515 folders. 5000
-    books is ~4% of the limit, shared with Lector's own watches on the same tree.
-  - A re-read of a known book is what change-aware scanning (TODO.md 2026-10-20) needs anyway, and
-    it inherits that item's open question: whether a re-read tag overrides a metadata lock (today
-    the lock always wins).
-- Either way, Rescan stays as the catch-all.
+## 2. Scope: the scan locations only (*Pryme*)
+
+- Watch each scan location. A book folder added, renamed, moved between locations or deleted
+  changes its location's listing.
+- **Not inside book folders.** Dropped (*Pryme*, after the review): Qt's directory watch does not
+  report a tag edit. Measured 2026-12-22 on a local disk with the pinned PySide6 (6.11.0), by the
+  review and again here: a mutagen tag save gave 0 `directoryChanged` and 1 `fileChanged` on a
+  watch of the file itself; a new file in the folder gave 1 `directoryChanged`. Lector's Node
+  watcher asks for file-modified events, which Qt's directory watch doesn't, so Lector is not a
+  precedent for tags. Per-file watches (130 for some books, renewed whenever a file is replaced) or
+  direct inotify (Linux-only, untested) would work, but a missed tag edit only leaves stale text
+  on screen, while a missed rename breaks playback.
+- Tag and cover edits inside a book are caught by comparing fingerprints at the moments they
+  matter (opening Book Detail, loading a book, Rescan). That belongs to the change-aware scanning
+  item in TODO.md, not here.
 
 ## 3. The small scan
 
-One routine, used by the watcher, at launch, and (later) by a location add:
+One routine, used by the failed-open retry, at launch, and by the watcher:
 
-1. List each affected location root (one directory read each; Phase 1's existing folder test).
-2. Compare with `books`: **new folders** (path not in `books`) and **gone folders** (a non-deleted
-   row under the location whose folder wasn't listed).
-3. Flag gone rows missing, clear the flag on found-again rows (both already in the scanner,
-   the second added 2026-12-22), with the existing reachability guards (root exists, root
-   listable, empty-location filesystem check).
-4. Extract tags only for the new folders, run the matcher against gone rows, write with
-   `apply_scan_writes` (one transaction), emit `books_relinked`.
+1. List each location root, and open (to look for audio) only folders not in `books` and folders
+   of books flagged missing. Phase 1 today opens every book folder, so "one directory read per
+   location" was wrong: at 5000 books that is ~5000 listings. Tradeoff: a known folder emptied of
+   audio isn't noticed until a Rescan.
+2. Compare with `books`: **new folders** (path not in `books`) and **gone rows** (a non-deleted row
+   under the location whose folder wasn't listed).
+3. Re-read books flagged missing whose folder is listed again (built 2026-12-22, see 3.1).
+4. Settle the new folders (4.1). **While any new folder is unsettled, flag nothing missing**:
+   flagging the old row of a renamed folder first would unload the playing book (the old
+   `_on_scan_finished` check) before the relink could land.
+5. Extract tags for settled new folders, run the matcher against gone rows, write with
+   `apply_scan_writes` (one transaction), emit `books_relinked`. Then flag the remaining gone rows.
 
-When nothing is new or gone, step 4 does nothing: no write, no signal, no refresh. That is the
-normal case at launch and is what makes a launch small scan different from the one removed on
-2026-07-17, which ran the whole scan and always finished through `_on_scan_finished`.
+When nothing is new or gone, nothing is written, nothing is signalled and nothing refreshes. That is
+the normal case at launch, and what makes it different from the launch scan removed on 2026-07-17,
+which ran the whole scan and always finished through `_on_scan_finished`.
 
-**Refactor needed:** today Phase 1 and Phase 2 live in `ScannerWorker.run_scan`. The small scan is
-`run_scan` restricted to the new folders, so the clean shape is to split `run_scan` into list /
-diff / extract / write steps that both call, rather than a second copy.
+**Refactor:** Phase 1 and Phase 2 live in `ScannerWorker.run_scan`. Split them into list / diff /
+extract / write steps that both the full and the small scan call, rather than a second copy.
+
+**Overlap:** `LibraryScanner.start()` silently returns while a scan runs. The small scan needs a
+"run again when done" flag, and a Rescan pressed during a small scan must be queued, not dropped.
+
+### 3.1 A flagged book found again is re-read (built 2026-12-22)
+
+A normal scan used to skip every known path, so a book flagged missing stayed hidden until a forced
+Rescan of its location. The first fix (`3f2fd29`) only cleared the flag; the review found that this
+brought back a multi-file book that had lost one file with the lost file still in `book_files`,
+which would fail at the same boundary again. Now the scanner re-reads such a book
+(`db.get_missing_book_paths()`): the upsert clears the flag and the extraction rebuilds
+`book_files`. Pinned by `test_normal_scan_rereads_a_flagged_book_that_lost_one_file`.
+
+Correction to SESSION.md's first account: this did not affect Doctor Zhivago. Rescan always forces,
+and a Rescan of Audiobooks never walks Raw; Zhivago came back when Raw was rescanned. A small scan
+at launch would have, since it lists every location.
+
+Known gap, older than this work: `book_files` is rewritten only when a folder still has more than
+one audio file, so a two-file book reduced to one keeps a row for the lost file (TODO.md).
 
 ## 4. The watcher
 
-- `QFileSystemWatcher` on each scan location (Linux: inotify, one watch per location).
-- `directoryChanged` restarts a single debounce timer shared by all locations. A move between
-  locations fires on both roots; one debounce makes them one small scan, so the matcher sees the
-  gone row and the new folder together. (They would also relink if split: a gone row flagged
-  missing by the first pass is still a relink candidate for the second. The shared debounce is
-  for tidiness, not correctness.)
-- The small scan runs on the scanner thread, like today's scan.
+- `QFileSystemWatcher` on each scan location. `directoryChanged` restarts one debounce timer shared
+  by all locations, so a move between locations is one small scan.
+- The small scan runs on the scanner thread.
 
-### 4.1 A folder that is still being written
+### 4.1 Settling a new folder
 
-A folder copied in from elsewhere appears in the listing as soon as it is created, before its files
-arrive. Reading it then gives a wrong (short) duration: it inserts with bad metadata, or fails to
-relink, and a known row is never matched again. So a new folder waits until it has **settled**:
-its file list and sizes (the `content_sig` inputs, spec 2026-11-18 section 8) are unchanged across
-two checks a few seconds apart. Until then it is neither inserted nor matched.
+A folder copied in appears as soon as it is created, before its files arrive; reading it then gives
+a short duration, and a new row with bad metadata is never matched again.
+
+- **Track every unknown folder, including empty ones.** Creating a folder fires one event on the
+  location; files arriving later fire none there, and Phase 1 ignores a folder with no audio. While
+  a tracked folder is still empty, watch it temporarily so its first files are seen.
+- A folder is settled when its fingerprint (file names, sizes, mtimes) is unchanged across two
+  checks a few seconds apart.
+- **A rename skips the wait**: if the new folder's fingerprint equals a gone row's stored
+  `content_sig`, it is that folder, moved, and can be relinked at once. A gone row with no
+  `content_sig` (not yet re-read since it was introduced) gets the normal wait.
+- `content_sig` is only a column today; nothing writes it. Writing it at extraction is step 1.
+  **No backfill** (*Pryme*): one Rescan fills it in for existing books. Backfilling from file stats
+  alone would stamp stale tags as current.
 
 ### 4.2 Moves across filesystems
 
-A same-filesystem move (both of Pryme's locations are on one NTFS partition) is a rename: the old
-folder is gone the instant the new one appears. A move across filesystems is copy-then-delete: for
-the length of the copy, the old folder still exists, so it isn't a gone row, and the new folder
-would be inserted as a new book. The settle wait in 4.1 normally covers it (the delete follows the
-copy within the same window), but not with certainty. **Open:** whether to also hold back a settled
-new folder that matches a still-present row under 3.2's rule for one more debounce, to give the
-delete time to land.
+A move across filesystems is copy-then-delete, so for the length of the copy the old folder still
+exists and the new one looks like a different book. **Hold back** a settled new folder that matches
+a still-present row under the identity spec's 3.2 rule, until the old folder goes or a Rescan runs.
+Once inserted, the new row is never matched again and the history stays split; a batch move may
+delete its sources only at the end, so one debounce is not enough. (Both of Pryme's locations are on
+one NTFS partition, where a move is a rename.)
 
 ### 4.3 A location that goes away
 
-An unmounted drive takes its location with it; `QFileSystemWatcher` stops watching a directory that
-no longer exists, and does not resume when it returns. Re-add the watch on each small scan and each
-Rescan (cheap and idempotent). **Open:** whether a remount should be noticed by itself (a watch on
-the mount's parent, or a slow existence poll) or wait for the next launch/Rescan.
+An unmounted drive takes its location with it, and Qt drops the watch. After a location is renamed
+and recreated, Qt still lists the old path, `addPath` returns False and no events arrive: re-adding
+must `removePath` first. While a location is absent, a slow existence check re-arms it on return;
+nothing else polls.
 
-## 5. Timing against the flow animation and the theme
+## 5. Timing, the failed-open retry, and the launch restore
 
-The 2026-07-17 stutter was not the scan's own work. It was the scan's *finish*:
-`_on_scan_finished` → `load_cover_art` for the loaded book → `apply_cover_theme` → a ~700ms
-synchronous restyle, landing inside the book-load flow animation. Rules for the small scan:
+- **A relink never reloads the loaded book's cover.** Thumbnails are named by a hash of the folder
+  path, so a relink that regenerates the thumbnail always changes the cover path; a conditional
+  reload would always fire and bring back the ~700ms restyle during playback. The pixmap on screen
+  is still correct.
+- **Writes and the Library refresh wait for the UI**: no theme fade, no flow animation on either
+  slider, no panel slide. `LibraryPanel._preload_paused` already checks exactly these, plus "a scan
+  is running", which the scan's own finish must leave out. Do not use `when_animations_done`: it
+  silently drops a second callback while one is pending, and the cover theme already uses it.
+- **The path swap for the playing book does not wait**: a few string assignments, no restyle.
+- **Launch:** start the small scan after startup is done, like the idle cover preloader.
 
-- **No cover reload for the loaded book** unless its relink changed its cover path. A relink only
-  swaps path strings (spec 2026-11-18 section 4.1); the pixmap on screen is still correct.
-- **Writes and the Library refresh wait for the UI to settle**: deferred until no panel slide and no
-  flow animation is running. `PanelManager.call_when_panels_settled` covers the panel half; it
-  does not check the flow animation, so that half needs its own wait (unchecked: whether an existing
-  completion hook fits). The extraction itself is off the main thread and needs no deferral.
-- **At launch, start after startup is done**, the same way the idle cover preloader is held back
-  (`start_idle_preload`, deferred after `_finish_startup`).
-- A path swap for the **playing** book is the exception: it must not wait for the UI, because the
-  next file open (a boundary or a long seek) needs it. It is a few string assignments on the main
-  thread, no restyle, so it is safe inside an animation.
+**Failed file open, retry once (app layer).** By the time `_on_load_failed` runs,
+`_abandon_seek_missing_file` (or the end-file error path) has already cleared the seek state, so
+the retry stays out of the player's seek code:
 
-How quickly the swap must land: before the playing book's next file open. With a debounce of ~2s,
-plus 4.1's settle wait (which does not apply to a pure rename: the folder's contents don't change),
-a rename near a file boundary can still lose the race. **Open:** whether the player should, on a
-failed file open, ask for a small scan and retry once before declaring the book missing. That would
-close the race completely, but it touches the player's load/seek error paths, which are in the
-fragile zone (CLAUDE.md "Seek/position tracking — VT+Undo is the known-fragile zone").
+1. Hold the "missing" verdict, run a small scan, and if the book was relinked, reload it at its
+   saved position. Once only.
+2. mpv's own load errors (the God Engines case) arrive with a different reason string than
+   `"File missing."`; handle them too.
+3. `_on_load_failed` marks whatever `current_file` is at that moment. If a path swap landed first,
+   that is the new, valid path, so check the path is really gone before flagging it.
+
+**Last-played book relinked at launch (*Pryme*):** if the launch small scan relinks
+`last_book_id`, load that book paused at its saved position once the scan has finished and the UI
+has settled, and only if no book has been loaded or selected since launch. This reverses the
+identity spec's section 5, which said not to (updated there).
+
+### 5.1 The playing book's folder is deleted (*Pryme*: let it play)
+
+- A scan (small or explicit Rescan) flags the row missing as usual, so the book leaves the Library,
+  but it never unloads the loaded book. The same rule applies to an explicit Rescan:
+  `_on_scan_finished` no longer unloads a missing loaded book and skips its cover reload; an
+  excluded one still unloads.
+- Playback continues on mpv's open file until the next file open fails (a file boundary, a
+  cross-file seek, a long MP3 seek, a restart). That failure runs the retry above; if the book was
+  not relinked, it shows the missing-file banner and unloads the book.
+- Resuming from pause is not a file open. Today `toggle_play_pause` checks the folder exists and
+  unloads the book if it doesn't (`app.py`, the resume branch), which would also unload a book that
+  was only renamed. Instead: if the folder is gone, run the small scan; if the book was relinked,
+  swap the paths; either way, resume and don't unload.
+- Position and listening time keep saving until the unload.
+
+Tests: folder deleted while playing, then a small scan: still loaded, row flagged missing. The same
+with an explicit Rescan. An excluded loaded book: unloaded on Rescan. Paused, folder deleted, Play:
+resumes. Paused, folder renamed, Play: resumes with the new paths. Next file open after a delete:
+banner, then unload.
+
+**Depends on a live check (Pryme, before step 3):** Linux normally keeps a deleted file readable
+while it is open, but this is untested through the FUSE NTFS mount. Delete the folder of a playing
+single-file book, let it run a few minutes, with a pause and a short seek.
 
 ## 6. Cover-theme stutter and storing extracted values
 
-Pryme asked whether storing per-book extracted values (rather than extracting each time) would help,
-noting the flow animation already stutters when the cover-art theme is on.
-
-Measured from Pryme's own `[STUTTER-TRACE]` logs (2026-12-21, live, not offscreen):
-`apply_cover_theme` ENTRY → `build_cover_theme` done: **10ms and 24ms** in two samples; the
-following `_on_theme_changed` (the restyle): **721ms**. So:
-
-- **Storing the cover's derived colors is cheap**: a small dict per book (well under 1 KB as JSON),
-  so 5000 books is a few MB at most, written once when a book's cover is first themed. Key it by the
-  active cover's path plus its file size and mtime, so a cover change invalidates it.
-- **It would not fix the stutter.** It saves the 10–24ms, not the ~700ms. The stutter is the
-  restyle (`mw.setStyleSheet`, which costs the same regardless of the sheet's content, CLAUDE.md's
-  hover-preview rule). The existing TODO item "Theme-apply ordering/deferral for book-switch flow
-  stutter (cover-theme on)" (2026-08-02) is the one that addresses it.
-- Tag metadata for the small scan is already stored (`books` columns); only new folders are read.
+Measured from Pryme's own `[STUTTER-TRACE]` logs (2026-12-21, live): `build_cover_theme` took 10ms
+and 24ms in two samples; the following `_on_theme_changed` (the restyle) took 721ms. Storing the
+cover's derived colors is cheap (well under 1 KB per book) but would not fix the stutter, which is
+the restyle. Deferring the theme swap to the end is a later topic (*Pryme*; TODO.md "Theme-apply
+ordering/deferral for book-switch flow stutter", 2026-08-02).
 
 ## 7. Measure before building
 
-1. **Does inotify fire on Pryme's mount? Yes, by precedent.** Both locations are NTFS through FUSE
-   (`fuseblk`, `/dev/sda2`). Lector watches `/mnt/DriveD/Audiobooks` and `/mnt/DriveD/Books` with
-   Node's `fs.watch` (inotify on Linux) and picks up changes in seconds in daily use (Pryme). Still
-   worth one direct check that `QFileSystemWatcher` behaves the same, but it is no longer a blocker.
-   Changes made from another machine (over a network share) would not fire; not a case here.
-2. **Small-scan cost at launch at 5000 books** (CLAUDE.md scale rule): two root listings plus the
-   DB path set. Expected milliseconds; confirm on a synthetic library, chronological samples.
-3. **Debounce and settle constants**, from real renames and copies on Pryme's drive.
-4. **Setting up the watches at 5000 folders.** One watch per book folder, added at launch and after
-   each scan. Each is one system call, expected microseconds, but unmeasured on FUSE, where a path
-   lookup may go through the FUSE daemon. Measure `addPaths` for 5000 folders on the real drive
-   (chronological samples); if it is noticeable, add them off the startup path in batches, the way
-   the cover preloader is paced.
-5. **Event volume.** At rest there should be none: playback only reads, Qt does not ask for read
-   events, and Fabulor writes its covers and thumbnails to its own data/cache dirs, never into book
-   folders. Unverified: how many `directoryChanged` signals a long write (a conversion, a copy) sends
-   for its folder. Each one should only restart that folder's settle timer (a dict lookup), but
-   count them during a real copy before trusting that.
+1. The deleted-open-file check in 5.1 (Pryme, live), before step 3.
+2. `QFileSystemWatcher` sees a rename on the real drive (location watch only). Lector's watcher on
+   the same mount works daily, so this is a confirmation, not a blocker. The tag-save check on the
+   real drive no longer blocks anything, since inside-folder watching is dropped.
+3. Small-scan cost at launch at 5000 books (CLAUDE.md scale rule): root listings plus the DB path
+   set. Chronological samples.
+4. Debounce and settle constants, from real renames and copies on Pryme's drive.
 
 ## 8. Order
 
-1. A quick `QFileSystemWatcher` check on the real drive (7.1), with 7.4 and 7.5 measured at the same
-   time.
-2. Split `run_scan` into reusable steps; the small scan on top; tests against a temp library
-   (rename, move between locations, copy-in still being written, a location that disappears).
-3. Launch small scan, deferred past startup; check the flow animation with the cover theme on and
-   off (live, Pryme).
-4. The watcher with the shared debounce and settle wait.
-5. Live: the four cases in section 1 again, without pressing Rescan.
-
-Change-aware scanning (TODO.md 2026-10-20) remains the answer for changes inside a book folder and
-for making Rescan itself fast.
+1. Write `content_sig` at extraction (no backfill).
+2. Split `run_scan`; the small scan on top; tests, including that a renamed, playing book is never
+   flagged missing.
+3. The failed-open retry and section 5.1 (needs 7.1 first).
+4. The launch small scan, including the last-played-book restore.
+5. The location watcher.

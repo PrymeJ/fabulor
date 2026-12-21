@@ -346,7 +346,11 @@ needed a cross-thread key move. Building it found **more families than section 2
   launch, so the row still holds the old path; `restorable_last_book` (`app.py`) returns "" and the
   app opens in the no-book state with no error, as before. The next Rescan relinks the row, and the
   launch after that restores it by id. Loading it mid-session when the relink lands is not done:
-  starting a book the user didn't pick is a surprise.
+  starting a book the user didn't pick is a surprise. **Reversed 2026-12-22 (Pryme)** for the
+  launch small scan of [Spec_261222_folder_watch.md](Spec_261222_folder_watch.md) section 5: if it
+  relinks `last_book_id`, load that book paused at its saved position once the scan has finished
+  and the UI has settled, only if no book has been loaded or selected since launch. It is the book
+  the user picked last; a relink found by a later Rescan still doesn't load anything.
 
 The text `book_path` reads from section 2: `get_paths_for_tag_prefix` now joins `books` on
 `book_id` and returns the current path; `add_book_tag`'s per-book limit counts by `book_id`; the two

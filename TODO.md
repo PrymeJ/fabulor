@@ -731,16 +731,23 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
     silently wins over the file, which is right for a user's in-app edit but wrong if the user
     fixed the tag in the file on purpose. The scan-design discussion that started here now has its
     own entry below ("Change-aware scanning + a Full scan affordance").
-- [2026-12-22, DEPENDS ON the identity refactor] Watch the scan locations and run a small scan on
-  change and at launch. **Design: [review/Spec_261222_folder_watch.md](review/Spec_261222_folder_watch.md).**
-  Why: a relink only happens at a scan, so renaming the playing book's folder without a Rescan fails
-  at its next file open (Doctor Zhivago at a VT boundary, The God Engines on a long MP3 seek, live
-  2026-12-22), and a moved last-played book needs Rescan + relaunch. Scope (Pryme): watch the
-  added location paths. Launch small scan must not repeat the 2026-07-17
-  stutter: no cover reload for the loaded book, writes deferred past animations. inotify works on
-  the FUSE NTFS mount (Lector watches the same folders). Also watch inside book folders so tag/cover
-  edits are caught without a scan (Pryme: yes, if it costs no performance; measure watch setup at
-  5000 folders on FUSE and event volume during a long copy first).
+- [2026-12-22, DEPENDS ON the identity refactor] Notice moved book folders without a Rescan: a
+  failed-open retry, a small scan at launch, then a watch on the scan locations.
+  **Design: [review/Spec_261222_folder_watch.md](review/Spec_261222_folder_watch.md)** (revised
+  after review the same day). Why: a relink only happens at a scan, so renaming the playing book's
+  folder without a Rescan fails at its next file open (Doctor Zhivago at a VT boundary, The God
+  Engines on a long MP3 seek, live 2026-12-22), and a moved last-played book needs Rescan +
+  relaunch. Scope (Pryme): watch the location paths only, not inside book folders (Qt's directory
+  watch doesn't see tag edits). Order: write `content_sig` at extraction (no backfill), split
+  `run_scan`, failed-open retry + "let it play" for a deleted playing book (also on Rescan), launch
+  small scan with last-book restore, then the watcher. Blocked on Pryme's live check that a deleted
+  file keeps playing through the FUSE NTFS mount (before the retry step). Replaces the earlier
+  "folder watch ditched" decision (CLAUDE_CHAT_INDEX.md).
+- [2026-12-22] BUG, older than the identity work: `book_files` is rewritten only when a folder still
+  has more than one audio file (`scanner.py`, `len(audio_files) > 1 and book_files`), so a two-file
+  book reduced to one keeps a row for the lost file and fails at that boundary; a multi-file book
+  whose files all lose their duration keeps stale rows too. Found 2026-12-22 while fixing the
+  missing-flag re-read. Fix: delete the book's `book_files` rows when the extraction produces none.
 - [2026-10-20, DEPENDS ON the identity refactor above — kept separate on purpose] Change-aware
   scanning + a "Full scan" affordance. Not a release blocker on its own (speed/UX, no data loss),
   but it builds on the freshness check the refactor must produce, so design the two in the same
@@ -794,6 +801,18 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
       menu. Discoverability: a one-time hint popup explaining the right-click, with a Dismiss link;
       once dismissed it never shows again. The banner may still report counts. Not designed
       further yet.
+  - **Fingerprint checks at the moments that matter (Pryme, 2026-12-22).** Moved here from the
+    folder-watch spec when watching inside book folders was dropped (Qt's directory watch doesn't
+    see tag edits). Compare a book's `content_sig` with its folder and re-read it only if it
+    changed: when Book Detail opens or the book loads (one folder, off the main thread), and on
+    Rescan for the whole library. Catches edits made while Fabulor was closed too. Gap: the
+    Library list can show an old title or cover until one of those runs. A background check at
+    launch only if measured cheap on the real drive.
+  - **A changed file tag vs a locked field (Pryme, 2026-12-22; record only, don't build yet).** The
+    lock wins. Book Detail shows the file's value with a one-click accept, but only when that value
+    has changed since it was last read, not whenever it differs from the locked one. Needs the
+    last-read file value stored per field. Accept takes the file's value and removes the lock.
+    Dismiss hides the notice until the file's value changes again.
 - [2026-09-17] TEST, minor: add a deliberately corrupted image file as a book's cover and confirm
   the app handles it gracefully (no crash, some sane fallback) rather than assuming it does. Not a
   known bug — a gap in test coverage to close.
