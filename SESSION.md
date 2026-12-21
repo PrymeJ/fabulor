@@ -25,7 +25,15 @@ known folder it finds again (`db.clear_books_missing`); pinned by
 load-failed banner read "File missing.." (the reason already ended in a period).
 
 **Folder watching:** `review/Spec_261222_folder_watch.md`, TODO entry. Scope per Pryme: watch the
-location paths; watching inside book folders for metadata edits is open (Lector does it, on the same drive, so inotify works there). Cover color extraction measured 10-24ms vs the 721ms restyle from the
+location paths, and also inside the book folders so tag/cover edits are caught without a scan
+(Pryme: yes, provided it costs no performance). inotify works on the FUSE NTFS drive (Lector
+watches the same folders daily). Unlike Lector, which ignores audio files, Fabulor must watch them
+(tags live inside), with a per-folder settle wait instead of one shared debounce.
+
+**Next session starts here:** a quick `QFileSystemWatcher` test on the real drive, measuring watch
+setup for 5000 folders on FUSE and the notification count during a long copy (spec section 7), then
+the build order in section 8. Still untested from the identity list: Rescan with the drive
+unmounted. Cover color extraction measured 10-24ms vs the 721ms restyle from the
 live logs, so storing derived colors wouldn't fix the cover-theme stutter.
 
 ## Session Summary — 2026-11-17 Session 1 — Tooltip filter TypeError on QWindow hover events

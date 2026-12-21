@@ -28,8 +28,8 @@ Lector, which watches its folders and notices a change within seconds.
 
 - **Watch the scan locations.** A book folder added, renamed, moved between locations or deleted
   changes its location's listing, so a watch on the location sees it. Decided (*Pryme*).
-- **Open (*Pryme*, not sure yet): also watch inside the book folders**, so a metadata change is
-  caught without a scan. Precedent: Lector watches `/mnt/DriveD/Audiobooks` recursively
+- **Also watch inside the book folders** (*Pryme*, 2026-12-22: yes, provided it costs no
+  performance; the measurements in 7.4-7.5 decide), so a metadata change is caught without a scan. Precedent: Lector watches `/mnt/DriveD/Audiobooks` recursively
   (`src/main/index.ts`, `watchFolders`, 2026-12-04) and catches a `.nfo` or cover image change
   within seconds. Its filter takes folder adds/renames, `.nfo` and images, and deliberately **not**
   the audio files: a conversion writing an `.m4b` for hours would keep re-arming its single 3s
@@ -157,11 +157,21 @@ following `_on_theme_changed` (the restyle): **721ms**. So:
 2. **Small-scan cost at launch at 5000 books** (CLAUDE.md scale rule): two root listings plus the
    DB path set. Expected milliseconds; confirm on a synthetic library, chronological samples.
 3. **Debounce and settle constants**, from real renames and copies on Pryme's drive.
+4. **Setting up the watches at 5000 folders.** One watch per book folder, added at launch and after
+   each scan. Each is one system call, expected microseconds, but unmeasured on FUSE, where a path
+   lookup may go through the FUSE daemon. Measure `addPaths` for 5000 folders on the real drive
+   (chronological samples); if it is noticeable, add them off the startup path in batches, the way
+   the cover preloader is paced.
+5. **Event volume.** At rest there should be none: playback only reads, Qt does not ask for read
+   events, and Fabulor writes its covers and thumbnails to its own data/cache dirs, never into book
+   folders. Unverified: how many `directoryChanged` signals a long write (a conversion, a copy) sends
+   for its folder. Each one should only restart that folder's settle timer (a dict lookup), but
+   count them during a real copy before trusting that.
 
 ## 8. Order
 
-1. A quick `QFileSystemWatcher` check on the real drive (7.1), and Pryme's call on watching inside
-   book folders (section 2).
+1. A quick `QFileSystemWatcher` check on the real drive (7.1), with 7.4 and 7.5 measured at the same
+   time.
 2. Split `run_scan` into reusable steps; the small scan on top; tests against a temp library
    (rename, move between locations, copy-in still being written, a location that disappears).
 3. Launch small scan, deferred past startup; check the flow animation with the cover theme on and

@@ -738,8 +738,9 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
   2026-12-22), and a moved last-played book needs Rescan + relaunch. Scope (Pryme): watch the
   added location paths. Launch small scan must not repeat the 2026-07-17
   stutter: no cover reload for the loaded book, writes deferred past animations. inotify works on
-  the FUSE NTFS mount (Lector watches the same folders). Open (Pryme): also watch inside book
-  folders so tag/cover edits are caught without a scan, as Lector does for `.nfo`/covers.
+  the FUSE NTFS mount (Lector watches the same folders). Also watch inside book folders so tag/cover
+  edits are caught without a scan (Pryme: yes, if it costs no performance; measure watch setup at
+  5000 folders on FUSE and event volume during a long copy first).
 - [2026-10-20, DEPENDS ON the identity refactor above — kept separate on purpose] Change-aware
   scanning + a "Full scan" affordance. Not a release blocker on its own (speed/UX, no data loss),
   but it builds on the freshness check the refactor must produce, so design the two in the same
