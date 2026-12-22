@@ -5,8 +5,9 @@ was relinked. It never waits forever: a cancelled small scan with no full scan t
 small scan that never runs (Cancel drops the queue), or no answer within the timeout all
 resolve as "not relinked". Every retry has a token; anything about an older one is ignored.
 
-``run_check_async`` runs ``open_check.check_openable`` on the thread pool and delivers the
-result, with its token, on the main thread.
+``run_check_async`` reads what the check needs from the database on the calling (main)
+thread, runs the filesystem part on the thread pool, and delivers the result, with its token,
+on the main thread. The pool thread never opens the database.
 """
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, QTimer, Signal
 
@@ -145,15 +146,16 @@ class _CheckSignals(QObject):
 
 
 class _CheckTask(QRunnable):
-    def __init__(self, db_path, path, files, token, signals):
+    """Filesystem only: ``inputs`` are plain values read on the main thread."""
+
+    def __init__(self, inputs, path, files, token, signals):
         super().__init__()
-        self._db_path, self._path, self._files = db_path, path, files
+        self._inputs, self._path, self._files = inputs, path, files
         self._token, self._signals = token, signals
 
     def run(self):
-        from ..db import LibraryDB
         try:
-            result = open_check.check_openable(LibraryDB(self._db_path), self._path, self._files)
+            result = open_check.check_inputs(self._inputs, self._path, self._files)
         except Exception:
             result = open_check.MISSING
         self._signals.done.emit(self._token, result)
@@ -162,9 +164,11 @@ class _CheckTask(QRunnable):
 _live = set()     # keeps each _CheckSignals alive until its result is delivered
 
 
-def run_check_async(db_path, path, token, callback, files=True):
-    """Run the check on the thread pool; ``callback(token, result)`` on the main thread
+def run_check_async(db, path, token, callback, files=True):
+    """Read the check's inputs from ``db`` here (call on the main thread), run the
+    filesystem part on the thread pool; ``callback(token, result)`` on the main thread
     (the signals object lives there, so the delivery is queued to it)."""
+    inputs = open_check.gather_inputs(db, path)
     signals = _CheckSignals(callback)
     _live.add(signals)
-    QThreadPool.globalInstance().start(_CheckTask(db_path, path, files, token, signals))
+    QThreadPool.globalInstance().start(_CheckTask(inputs, path, files, token, signals))

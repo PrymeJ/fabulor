@@ -100,7 +100,7 @@ def test_run_check_async_delivers_on_the_main_thread(tmp_path):
     got = []
     main = threading.current_thread()
     from fabulor.library.open_retry import run_check_async
-    run_check_async(str(db.db_path), str(book), 7,
+    run_check_async(db, str(book), 7,
                     lambda t, r: got.append((t, r, threading.current_thread() is main)))
     loop = QEventLoop()
     poll = QTimer()
@@ -109,3 +109,34 @@ def test_run_check_async_delivers_on_the_main_thread(tmp_path):
     QTimer.singleShot(5000, loop.quit)
     loop.exec()
     assert got == [(7, OK, True)]
+
+
+def test_the_background_check_opens_no_database_connection(tmp_path, monkeypatch):
+    """Pryme, 2026-12-22: _CheckTask opened LibraryDB on a pool thread on every resume,
+    Restart and failed open while the main thread used the database: the SQLite 3.51.0
+    deadlock pattern (CLAUDE.md). The inputs are read on the main thread now."""
+    import sqlite3
+    QApplication.instance() or QApplication([])
+    db, _, book = _library(tmp_path, files=("01.mp3", "02.mp3", "03.mp3"))
+    main = threading.get_ident()
+    off_main = []
+    real_connect = sqlite3.connect
+
+    def watched_connect(*a, **kw):
+        if threading.get_ident() != main:
+            off_main.append(threading.current_thread().name)
+        return real_connect(*a, **kw)
+
+    monkeypatch.setattr(sqlite3, "connect", watched_connect)
+    from fabulor.library.open_retry import run_check_async
+    got = []
+    (book / "02.mp3").unlink()                # the per-file part runs too
+    run_check_async(db, str(book), 1, lambda t, r: got.append(r))
+    loop = QEventLoop()
+    poll = QTimer()
+    poll.timeout.connect(lambda: got and loop.quit())
+    poll.start(10)
+    QTimer.singleShot(5000, loop.quit)
+    loop.exec()
+    assert got == [MISSING]
+    assert off_main == [], f"database opened off the main thread: {off_main}"

@@ -2735,7 +2735,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         token = self._failed_check_token
         self._pending_failed_check = {"token": token, "book_id": book_id,
                                       "playing": self._playing_at_failure()}
-        run_check_async(self.db.db_path, self.current_file, token,
+        run_check_async(self.db, self.current_file, token,
                         lambda t, r: self._on_failed_open_checked(t, r, reason, book_id))
 
     def _reload_failed(self, reason="File missing."):
@@ -4642,7 +4642,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             # Restart must not have set the saved position to 0.
             self._restart_check_token += 1
             book_id, token = self._current_book_id(), self._restart_check_token
-            run_check_async(self.db.db_path, self.current_file, token,
+            run_check_async(self.db, self.current_file, token,
                             lambda t, r: self._on_restart_checked(t, r, book_id))
             return
         else:
@@ -4685,7 +4685,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
                 # swaps the paths, otherwise the next file open fails and retries.
                 self._resume_check_token += 1
                 book_id, token = self._current_book_id(), self._resume_check_token
-                run_check_async(self.db.db_path, self.current_file, token,
+                run_check_async(self.db, self.current_file, token,
                                 lambda t, r: self._on_resume_checked(t, r, book_id))
             if self.current_file:
                 self.db.update_last_played(self.current_file)

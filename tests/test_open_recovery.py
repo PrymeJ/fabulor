@@ -143,8 +143,8 @@ def _mw(db, book, monkeypatch, playing=True):
     mw._update_status_banner_ui = lambda **kw: mw.banners.append(kw.get("text"))
     # The check, synchronously and for real.
     monkeypatch.setattr(app_mod, "run_check_async",
-                        lambda db_path, path, token, cb, files=True:
-                        cb(token, open_check.check_openable(LibraryDB(db_path), path, files)))
+                        lambda db_, path, token, cb, files=True:
+                        cb(token, open_check.check_openable(db_, path, files)))
     # Replace the name in app.py only: patching QTimer.singleShot on the class would also
     # silence other code's timers (it hung the timeout test).
     monkeypatch.setattr(app_mod, "QTimer", SimpleNamespace(singleShot=lambda ms, fn: None))
@@ -434,7 +434,7 @@ def test_play_during_the_failed_open_check_flips_the_intent(tmp_path, monkeypatc
     mw = _mw(db, book, monkeypatch, playing=True)
     pending = []
     monkeypatch.setattr(app_mod, "run_check_async",
-                        lambda db_path, path, token, cb, files=True: pending.append((token, cb)))
+                        lambda db_, path, token, cb, files=True: pending.append((token, cb)))
     mw._on_load_failed("File missing.")
     mw.toggle_play_pause()                         # while the check is still running
     assert mw._pending_failed_check["playing"] is False

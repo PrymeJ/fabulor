@@ -33,9 +33,9 @@ def location_of(path, locations):
     return max(under, key=len) if under else None
 
 
-def location_reachable(db, loc):
+def _reachable(loc, recorded):
     """Exists, can be listed, and if it holds no folders it is the same filesystem as
-    recorded at its last walk that found folders (scanner.py's empty-location rule)."""
+    ``recorded`` at its last walk that found folders (scanner.py's empty-location rule)."""
     from .scanner import _fs_identity, _same_filesystem
     root = Path(loc)
     try:
@@ -44,12 +44,26 @@ def location_reachable(db, loc):
         has_dirs = any(e.is_dir() for e in root.iterdir())
     except OSError:
         return False
-    return has_dirs or _same_filesystem(db.get_location_identity(loc), _fs_identity(loc))
+    return has_dirs or _same_filesystem(recorded, _fs_identity(loc))
 
 
-def check_openable(db, path, files=True):
+def gather_inputs(db, path):
+    """Everything the check reads from the database, as plain values: call on the main
+    thread. The background check then touches only the filesystem (no LibraryDB on a pool
+    thread while the main thread uses the database: the SQLite 3.51.0 deadlock pattern in
+    CLAUDE.md, 2026-12-22)."""
     loc = location_of(path, db.get_scan_locations())
-    if loc is not None and not location_reachable(db, loc):
+    return {
+        "location": loc,
+        "recorded": db.get_location_identity(loc) if loc is not None else None,
+        "files": [row["file_path"] for row in db.get_book_files(path)],
+    }
+
+
+def check_inputs(inputs, path, files=True):
+    """The check itself, filesystem only. ``inputs`` comes from gather_inputs."""
+    loc = inputs["location"]
+    if loc is not None and not _reachable(loc, inputs["recorded"]):
         return UNREACHABLE
     try:
         names = [f for f in Path(path).iterdir() if f.is_file()]
@@ -62,7 +76,11 @@ def check_openable(db, path, files=True):
     # Player._resolve_playlist, which plays a lone file without reading book_files. A book
     # reduced to one file keeps stale rows (TODO.md) and plays fine.
     if files and len(audio) > 1:
-        for row in db.get_book_files(path):
-            if not os.path.exists(row["file_path"]):
+        for file_path in inputs["files"]:
+            if not os.path.exists(file_path):
                 return MISSING
     return OK
+
+
+def check_openable(db, path, files=True):
+    return check_inputs(gather_inputs(db, path), path, files)

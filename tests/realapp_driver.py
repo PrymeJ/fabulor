@@ -118,7 +118,7 @@ def main():
             os.remove(os.path.join(book, "01.mp3"))
         if kind == "unreachable":
             from fabulor.library import open_check
-            open_check.location_reachable = lambda db_, loc: False
+            open_check._reachable = lambda loc, recorded: False
         mw = start()
         out["unloaded"] = wait_until(lambda: mw.current_file == "", 20)
         settle(1)
