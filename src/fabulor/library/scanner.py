@@ -83,7 +83,11 @@ class ScannerWorker(QObject):
     # rows. Emitted after the commit, before finished. Spec 4.1: the main thread swaps the
     # loaded book's in-memory paths.
     books_relinked = Signal(list)
-    
+    # An unexpected exception ended the scan. Emitted (with a one-line reason) just before
+    # finished(processed, True), so the main thread can report a failure rather than a
+    # success or a user cancel. finished is still emitted exactly once.
+    failed = Signal(str)
+
     def __init__(self, db_path, force_refresh=False, locations=None):
         super().__init__()
         self.db_path = db_path
@@ -95,7 +99,30 @@ class ScannerWorker(QObject):
     def stop(self):
         self._running.clear()
 
+    def _finish(self, processed, cancelled):
+        """Emit finished at most once per scan. The QThread only quits on finished
+        (LibraryScanner.start), so a scan that never emits it leaves is_running() True
+        and blocks every later scan."""
+        if self._finished_sent:
+            return
+        self._finished_sent = True
+        self.finished.emit(processed, cancelled)
+
     def run_scan(self):
+        """A scan always finishes. An unexpected exception anywhere in the scan is logged
+        with its traceback and reported through failed, then finished(processed, True).
+        Found 2026-12-22: one book folder with a non-UTF-8 name made apply_scan_writes
+        raise, nothing was saved, finished was never emitted and is_running() stayed True."""
+        self._finished_sent = False
+        self._processed = 0
+        try:
+            self._run_scan()
+        except Exception as e:
+            logger.exception("[SCAN-FAILED] the scan raised; nothing after the failure was written")
+            self.failed.emit(f"{type(e).__name__}: {e}")
+            self._finish(self._processed, True)
+
+    def _run_scan(self):
         db = LibraryDB(self.db_path)
         locations = self._locations if self._locations is not None else db.get_scan_locations()
         
@@ -120,9 +147,19 @@ class ScannerWorker(QObject):
                         # tells the QThread to quit is worker.finished.connect(thread.quit)
                         # in LibraryScanner.start(). Skipping the emit here left the thread
                         # running forever, blocking any new scan from starting.
-                        self.finished.emit(0, True)
+                        self._finish(0, True)
                         return
                     if entry.is_dir():
+                        # A path SQLite can't store (not valid UTF-8, e.g. a Latin-1 name)
+                        # would fail the whole scan's write. Skip just this folder; as a
+                        # skipped dir it never reads as "gone" either. Full support: TODO.md.
+                        try:
+                            str(entry).encode('utf-8')
+                        except UnicodeEncodeError:
+                            logger.warning("[SCAN-SKIP] %r: folder name isn't valid UTF-8; "
+                                           "skipped", str(entry))
+                            skipped_dirs.add(str(entry))
+                            continue
                         # Check for audio files inside. A per-folder I/O error
                         # (PermissionError / flaky mount) must NOT crash the whole
                         # scan, nor be mistaken for "folder gone" by the missing
@@ -210,12 +247,13 @@ class ScannerWorker(QObject):
                 # cancelled." banner with "Library updated: N books." — flush any pending
                 # batch first so cancelling mid-scan doesn't lose books already extracted.
                 self._write_results(db, pending, known_paths, cancelled=True)
-                self.finished.emit(processed, True)
+                self._finish(processed, True)
                 return
 
             book_path = str(book_dir)
             if not self.force_refresh and book_path in known_paths and book_path not in reread:
                 processed += 1
+                self._processed = processed
                 self.progress.emit(processed, total)
                 continue
 
@@ -223,25 +261,27 @@ class ScannerWorker(QObject):
                 metadata = self._extract_metadata(book_dir, audio_exts, db)
                 if metadata is None:
                     processed += 1
+                    self._processed = processed
                     self.progress.emit(processed, total)
                     continue
                 pending.append(metadata)
-            except Exception as e:
-                print(f"Error scanning {book_dir}: {e}")
+            except Exception:
+                logger.exception("Error scanning %r; this book is skipped", str(book_dir))
 
             processed += 1
+            self._processed = processed
             self.progress.emit(processed, total)
 
         if not self._running.is_set():
             # Stopped inside the last book: the loop ran out before its top-of-loop check
             # could see the stop, so report it as cancelled (relinks held back) here.
             self._write_results(db, pending, known_paths, cancelled=True)
-            self.finished.emit(processed, True)
+            self._finish(processed, True)
             return
 
         self._write_results(db, pending, known_paths, cancelled=False)
 
-        self.finished.emit(processed, False)
+        self._finish(processed, False)
 
     def _gone_rows(self, db):
         """books rows (any flags) whose folder is gone and whose parent is reachable
@@ -367,6 +407,16 @@ class ScannerWorker(QObject):
                 cover_path = str(image_files[0])
 
         audio_files = sorted([f for f in all_files if f.suffix.lower() in extensions])
+        if len(audio_files) > 1:
+            # A multi-file book stores each file's path in book_files; a name that isn't
+            # valid UTF-8 can't be stored. Skip only this book (full support: TODO.md).
+            try:
+                for af in audio_files:
+                    str(af).encode('utf-8')
+            except UnicodeEncodeError:
+                logger.warning("[SCAN-SKIP] %r: an audio file name isn't valid UTF-8; "
+                               "book skipped", str(book_dir))
+                return None
         book_files = []
         cumulative_start_ms = 0
         stopped = False
@@ -590,6 +640,7 @@ class LibraryScanner(QObject):
     progress = Signal(int, int)
     finished = Signal(int, bool)  # total_processed, cancelled
     books_relinked = Signal(list)  # relayed from ScannerWorker; arrives before finished
+    failed = Signal(str)           # relayed from ScannerWorker; arrives before finished
 
     def __init__(self, db_path):
         super().__init__()
@@ -617,6 +668,7 @@ class LibraryScanner(QObject):
         self._worker_thread.started.connect(self.worker.run_scan)
         self.worker.progress.connect(self.progress.emit)
         self.worker.books_relinked.connect(self.books_relinked.emit)
+        self.worker.failed.connect(self.failed.emit)  # before finished, so it arrives first
         self.worker.finished.connect(self.finished.emit)
         self.worker.finished.connect(self._worker_thread.quit)
         self._worker_thread.start()

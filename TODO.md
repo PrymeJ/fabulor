@@ -743,16 +743,16 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
   small scan with last-book restore, then the watcher. Blocked on Pryme's live check that a deleted
   file keeps playing through the FUSE NTFS mount (before the retry step). Replaces the earlier
   "folder watch ditched" decision (CLAUDE_CHAT_INDEX.md).
-- [2026-12-22] BUG, older than the identity work: non-UTF-8 (e.g. Latin-1) names on Linux can't be
-  stored. Python reads them as text with surrogate characters, and SQLite rejects those
-  (`UnicodeEncodeError`). Measured on a temp library: a multi-file book whose audio file names
-  are Latin-1 is skipped (its `book_files` rows fail); **a book folder with a Latin-1 name makes the
-  scan's final write raise**, so nothing that scan found is written, and it is unchecked whether the
-  scanner thread still emits `finished`. A Latin-1 cover image name and a single-file book with a
-  Latin-1 audio name are handled since `0e18964`. Fix options: store such paths as
-  `os.fsencode` bytes (a BLOB column or a surrogateescape-safe encoding), or skip the book with a
-  logged warning instead of failing the scan. Rare on a Linux drive written from Linux; more likely
-  on files copied from old Windows/FAT media.
+- [2026-12-22] Low priority: full support for non-UTF-8 (e.g. Latin-1) file and folder names on
+  Linux. Python reads them as text with surrogate characters and SQLite rejects those. Since
+  2026-12-22 such books are skipped with a `[SCAN-SKIP]` warning instead of failing: a book folder
+  with such a name (skipped in Phase 1, counted in `skipped_dirs`) and a multi-file book with such
+  audio names. A Latin-1 cover image and a single-file book with a Latin-1 audio name are indexed
+  normally (`0e18964`). Before that, one such folder made the scan's final write raise: nothing was
+  saved and `finished` was never emitted, so no later scan could start (confirmed by Pryme; every
+  scan now finishes, reporting "Scan failed." on an unexpected exception). Full support would store
+  such paths as `os.fsencode` bytes, touching every path column. Rare on a drive written from
+  Linux; more likely with files copied from old Windows/FAT media.
 - [2026-12-22] Low priority, not a playback bug: stale `book_files` rows. They are rewritten only
   when a folder still has more than one audio file (`scanner.py`, `len(audio_files) > 1 and
   book_files`), so a two-file book reduced to one keeps a row for the lost file (and a multi-file

@@ -30,6 +30,13 @@ class LibraryController(QObject):
         # "Scan cancelled." banner with "Loading library... (N/total)",
         # which then sat there forever since no further emit ever follows.
         self._scan_cancel_requested = False
+        # Set by _on_scan_failed (scanner.failed arrives just before finished) and read
+        # by _on_scan_finished, so a scan that raised reads as a failure, not a success.
+        self._scan_failed = False
+
+    def _on_scan_failed(self, reason):
+        logger.warning(f"[SCAN-FAILED] reported to the UI: {reason}")
+        self._scan_failed = True
 
     def _refresh_folder_list(self):
         """Updates the folder list widget with current scan locations."""
@@ -163,7 +170,13 @@ class LibraryController(QObject):
         logger.debug(f"[STUTTER-TRACE] t={time.perf_counter():.6f} _on_scan_finished: "
                      f"ENTRY total={total} cancelled={cancelled}")
         self.ui.set_scan_buttons_enabled(True)
-        if not cancelled:
+        if self._scan_failed:
+            # The scan raised (logged with its traceback by the worker). Whatever it wrote
+            # before the failure is committed, so the refreshes below still run.
+            self._scan_failed = False
+            self.ui.update_status("Scan failed.", show_banner=True, show_cancel=False,
+                                  auto_hide=True)
+        elif not cancelled:
             # A cancelled scan already has its own banner text ("Scan cancelled.", set by
             # _on_cancel_scan_clicked) — don't overwrite it with a completion-style message.
             # Everything below (teardown/refreshes) still runs regardless: any books upserted
@@ -308,6 +321,7 @@ class LibraryController(QObject):
                 self.ui.update_status(msg, show_banner=True, show_cancel=True)
                 self.ui.set_scan_buttons_enabled(False)
                 self._scan_cancel_requested = False
+                self._scan_failed = False
                 self.scanner.start(force_refresh=force_refresh, locations=locations)
 
     def apply_current_state(self):

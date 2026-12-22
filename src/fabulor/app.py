@@ -629,6 +629,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
 
         self.scanner.progress.connect(self.library_controller._on_scan_progress)
         self.scanner.books_relinked.connect(self._on_books_relinked)
+        self.scanner.failed.connect(self.library_controller._on_scan_failed)
         self.scanner.finished.connect(self.library_controller._on_scan_finished)
         self.quote_timer.timeout.connect(self.library_controller._rotate_quote)
         self.library_controller._refresh_folder_list()
