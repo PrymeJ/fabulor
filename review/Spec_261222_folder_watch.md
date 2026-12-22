@@ -102,7 +102,12 @@ extract / write steps that both the full and the small scan call, rather than a 
 scan requested while any scan runs happens afterwards, and several requests become one. A Rescan
 pressed during a small scan is queued, not dropped, and stops the small scan, which ends its settle
 wait so the Rescan starts promptly (anything the small scan hadn't written, the Rescan does). A full
-scan requested during a full scan is dropped, as before. Small scans report on their own signals
+scan requested during a full scan is dropped, as before. **Busy until handled:** the scanner counts
+as running from launch until `_start_queued` has handled that scan's thread, and requests in that
+gap are queued (including a full scan after a full scan has ended): a start in the gap used to
+replace the thread, and `_start_queued` then waited on the new thread from the main thread, which
+that thread's quit needs, a deadlock (found 2026-12-22). `_start_queued` acts only on the thread
+that emitted `finished` (`sender()`). Small scans report on their own signals
 (`small_scan_result`, `small_scan_failed`, `small_scan_finished`), so the controller's full-scan
 banner and refresh never see them. `is_full_scan_running()` (a full scan running or queued) is
 the library's "scanning" state and drives the scan buttons; `is_running()` (any scan) still pauses
@@ -165,9 +170,16 @@ one NTFS partition, where a move is a rename.)
 
 Built in the small scan (`_held_back`, logged `[SMALL-HOLD]`, listed as `held` in the result): the
 next small scan after the old folder goes relinks it to the same id; a full Rescan holds nothing
-back and inserts it as a new book. **Consequence to know:** a deliberate second copy of a book
-(Pryme keeps raw and processed copies of some books in the two locations) added while the first
-copy exists is held back by every small scan, and appears only after a full Rescan.
+back and inserts it as a new book.
+
+- **Only a possible cross-drive move is held** (*Pryme*: a deliberate second copy must not wait for
+  a Rescan). A new folder is held only if a matching row whose folder still exists is on a
+  different filesystem (`st_dev`). On the same filesystem a move is a rename, never a copy, so a
+  same-filesystem copy (Pryme's raw and processed copies on one drive) is inserted at once.
+- **A gone match comes first.** A new folder that also matches a gone row is never held: the
+  matcher decides, as in the full scan. Found 2026-12-22: the same book known in both locations,
+  one copy renamed; the small scan held the renamed folder and flagged its old row missing, where
+  a full scan relinks it.
 
 ### 4.3 A location that goes away
 
@@ -193,6 +205,13 @@ nothing else polls.
 `_on_book_selected_from_library`, `_on_file_ready`, `_on_load_failed`, and the Restart branch of
 `toggle_play_pause`. (The resume branch follows 5.1 instead.) The reload keeps the playing or
 paused state; a Library selection loads the relinked path; Restart starts from 0.
+
+**The small scan may not finish normally.** It can end as cancelled (a Rescan pressed during it
+stops it, so the Rescan can start) or never run at all (`LibraryScanner.stop()`, the Cancel button,
+drops queued requests). The retry and the launch restore must handle both: treat a cancelled or
+dropped small scan as "not relinked", fall back to the missing-file path or the no-book state, and
+never wait forever (a timeout on top of `small_scan_finished`, or listening to the Rescan's own
+`books_relinked`, rather than waiting only for the small scan's result).
 
 **Failed file open, retry once (app layer).** By the time `_on_load_failed` runs,
 `_abandon_seek_missing_file` (or the end-file error path) has already cleared the seek state, so

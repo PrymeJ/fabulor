@@ -95,6 +95,15 @@ reproduced by Pryme and given a test that fails when its bug is put back:
   flagging; already-missing rows aren't rewritten; a `result` dict is emitted before finished.
 - Both scans treat any `OSError` when listing a location as unreachable.
 
+**Review round 6:** round 5's items confirmed fixed. Three more: hold back only a possible
+cross-drive move (`st_dev` differs; a same-drive copy is inserted, Pryme); a gone match comes before
+the hold (the same book in both locations, one renamed, was held and flagged; tested with and
+without a fingerprint and with the other copy on another drive, where only the gone-first rule
+catches it); and a deadlock in `LibraryScanner` when a start landed after a thread ended but before
+its finished was handled (busy until `_start_queued` runs, requests in that gap queued,
+`_start_queued` acts only on its `sender()`). The gap tests hang on the old scanner and pass now.
+Spec: section 5 says the retry must handle a cancelled or dropped small scan.
+
 **Next session starts here:** Pryme reviews the revised small scan. Then step 3 (failed-open retry
 and 5.1), after Pryme's live check that a deleted playing book's file keeps playing through the
 FUSE mount. Pryme's live check before step 3: a deleted playing book's file keeps
