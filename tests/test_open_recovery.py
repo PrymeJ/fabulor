@@ -22,6 +22,7 @@ from fabulor.library.scanner import ScannerWorker
 from test_scanner_relink import _write_mp3
 
 REAL = [
+    "_position_trusted", "_set_wants_playing", "_on_vt_file_switched",
     "_open_state_init", "_guard_on_for", "_set_open_guard", "_write_position",
     "_release_open_guard", "_end_failed_open", "_playing_at_failure", "_stored_position",
     "_waiting_state_for", "_on_sleep_timer_expired", "_resume_session_when_playing",
@@ -138,6 +139,7 @@ def _mw(db, book, monkeypatch, playing=True):
     mw._player_book = str(book)
     mw._last_saved_pos = 1234.5
     mw._load_pos_known = True               # as if this load's position had been restored
+    mw._wants_playing = playing             # what the user last asked for
     mw.reloads, mw.marked_missing, mw.banners = [], [], []
     mw._on_book_selected_from_library = lambda path, **kw: mw.reloads.append((path, kw)) or True
     mw._mark_book_missing = lambda path: mw.marked_missing.append(path)
@@ -170,20 +172,19 @@ def test_the_guard_holds_the_position_and_is_keyed_to_the_book(tmp_path, monkeyp
     assert not mw._guard_on_for(_book_id(mw) + 999), "another book is not guarded"
 
 
-@pytest.mark.parametrize("pending,was_playing,pause,sleep,expected", [
-    (True, True, True, False, True),     # failed long MP3 seek: mpv was paused for the reload
-    (True, False, True, False, False),
-    (False, None, False, False, True),
-    (False, None, True, False, False),
-    (False, None, False, True, True),    # sleep_fired stale from an earlier fire: still playing
+@pytest.mark.parametrize("wants,pause,sleep", [
+    (True, True, False),     # a failed boundary: the player's end-of-file pause is still on
+    (True, True, True),      # MP3 reload paused mpv; sleep_fired stale from an earlier fire
+    (False, False, False),
 ])
-def test_play_state_at_the_failure(tmp_path, monkeypatch, pending, was_playing, pause, sleep,
-                                   expected):
+def test_play_state_at_the_failure_is_what_the_user_asked_for(tmp_path, monkeypatch, wants,
+                                                              pause, sleep):
+    """Pryme, 2026-12-22: a failed boundary came back paused (guard at 44.9, playing=False):
+    player.pause read the player's own end-of-file pause."""
     db, _, book = _library(tmp_path)
-    mw = _mw(db, book, monkeypatch)
-    mw.player.mp3_seek_reload_pending, mw.player._mp3_seek_was_playing = pending, was_playing
+    mw = _mw(db, book, monkeypatch, playing=wants)
     mw.player.pause, mw.player.sleep_fired = pause, sleep
-    assert mw._playing_at_failure() is expected
+    assert mw._playing_at_failure() is wants
 
 
 # --- A failure of the loaded book ----------------------------------------------------------
@@ -547,3 +548,45 @@ def test_a_relink_that_changes_the_cover_refreshes_the_library_not_the_main_cove
     mw._on_relinked_covers_changed([(str(book), "/cache/thumbnails_v2/new.jpg")])
     mw.library_panel.refresh_book_cover.assert_called_once_with(str(book))
     assert not mw._on_active_cover_changed.called, "no main-cover reload, no theme fade"
+
+
+# --- Review round 12 (2026-12-22): the gap before a multi-file book's next file loads --------
+
+def _in_the_gap(mw):
+    """The player moved to file 1 (index and offset) but it hasn't loaded: time_pos reads
+    the new offset plus the previous file's end."""
+    mw.player._virtual_timeline = [{"cumulative_start": 0.0}, {"cumulative_start": 45.0}]
+    mw._vt_loaded_index = 0
+    mw.player._current_vt_index = 1
+    mw.player.time_pos = 90.0
+    mw._last_saved_pos = 44.9
+
+
+def test_no_position_is_saved_in_the_gap(tmp_path, monkeypatch):
+    db, _, book = _library(tmp_path)
+    mw = _mw(db, book, monkeypatch)
+    _in_the_gap(mw)
+    MainWindow._sync_persistence(mw, 90.0, 90.0)        # a 200 ms tick inside the gap
+    mw._save_current_progress()
+    assert mw.config.positions == {}
+    assert mw._last_saved_pos == 44.9
+    assert mw._get_current_position() == 44.9, "the session reads the last saved position"
+
+
+def test_a_failure_in_the_gap_guards_the_boundary_not_the_end(tmp_path, monkeypatch):
+    db, _, book = _library(tmp_path, "gone")
+    mw = _mw(db, book, monkeypatch)
+    _in_the_gap(mw)
+    MainWindow._sync_persistence(mw, 90.0, 90.0)        # the tick that used to save 90
+    mw._on_load_failed("loading failed")
+    assert mw._open_guard["pos"] == 44.9
+
+
+def test_positions_are_trusted_again_once_the_file_has_loaded(tmp_path, monkeypatch):
+    db, _, book = _library(tmp_path)
+    mw = _mw(db, book, monkeypatch)
+    _in_the_gap(mw)
+    mw._on_vt_file_switched()                            # the player: file 1 has loaded
+    assert mw._position_trusted()
+    mw.player.time_pos = 46.0
+    assert mw._get_current_position() == 46.0

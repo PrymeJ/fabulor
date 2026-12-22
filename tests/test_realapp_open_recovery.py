@@ -102,11 +102,18 @@ def test_restart_of_a_book_reduced_to_one_file_is_not_flagged(tmp_path_factory):
 
 
 def test_a_renamed_multi_file_book_carries_on_past_the_boundary(tmp_path_factory):
+    """Deterministic: a tick runs inside the gap before part 2 loads, with the end-of-file
+    pause on (Pryme, 2026-12-22: the guard held 90.0, the book reloaded at its end, and it
+    could come back paused). Two 45 s parts: the boundary is at 45."""
     r = _run("multifile_boundary", tmp_path_factory)
     assert r["played"] and r["recovered"]
+    assert r["trusted"] is False and r["player_pos_in_gap"] > 80, "the tick ran in the gap"
+    assert 43 <= r["guard_pos"] <= 46, "the guard holds the boundary, not the end"
+    assert 45 < r["time_pos"] < 55, "carried on from the boundary"
     assert r["paused"] is False and r["segment_running"] is True
     assert r["missing"] is False
-    assert r["stored"]["config"] > 40 and r["stored"]["db"] > 40
+    for where in ("config", "db"):
+        assert 43 <= r["stored"][where] <= 55
 
 
 def test_quitting_during_the_banner_writes_the_guarded_position(tmp_path_factory):

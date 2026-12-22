@@ -514,7 +514,6 @@ class LibraryDB:
                 if old_rows:
                     new_thumb = next((r["file_path"] for r in new_rows if r["is_locked"]), None)
                     conn.execute("DELETE FROM book_covers WHERE book_path = ?", (new,))
-                    new_thumb_used = False
                     for r in old_rows:
                         old_fp = r["file_path"] or ""
                         # A rename must not change the picture (Pryme, 2026-12-22: Doctor
@@ -530,15 +529,15 @@ class LibraryDB:
                             if "thumbnails_v2" in old_fp:
                                 orphaned_thumbs.append(old_fp)
                             path_now = new_thumb
-                            new_thumb_used = True
                         else:
                             path_now = swap_prefix(r["file_path"], old, new)
                         if r["is_active"] and path_now != r["file_path"]:
                             cover_changes.append((new, path_now))
                         conn.execute("UPDATE book_covers SET book_path = ?, file_path = ? "
                                      "WHERE id = ?", (new, path_now, r["id"]))
-                    if new_thumb and not new_thumb_used:
-                        orphaned_thumbs.append(new_thumb)     # made by this scan, not taken
+                    # A new thumbnail that wasn't taken is kept: books.cover_path points to it
+                    # (the upsert just wrote it), and get_all_cover_paths would otherwise
+                    # return a missing file (Pryme, 2026-12-22).
                 else:
                     cover_changes += [(new, r["file_path"]) for r in new_rows if r["is_active"]]
                 # 5. The audit trail: a wrong relink can't be undone by a later scan.

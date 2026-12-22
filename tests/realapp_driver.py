@@ -283,6 +283,29 @@ def main():
 
     elif scenario == "multifile_boundary":
         # Two 45 s parts: a book must be longer than 60 s to relink (identity spec 3.2).
+        # Deterministic, not timing-dependent (Pryme, 2026-12-22: 2 failures in 14 runs, and
+        # a jump to 90 passed): when the failure arrives, a 200 ms tick runs first, inside
+        # the gap before part 2 has loaded, and the player's own end-of-file pause is on.
+        from fabulor.app import MainWindow
+        seen = {}
+        real_failed = MainWindow._on_load_failed
+
+        def failed_with_tick_in_the_gap(self, reason):
+            if "trusted" not in seen:
+                seen["trusted"] = self._position_trusted()
+                # mpv's last position sample of part 1 arriving after the player moved to
+                # part 2: the logical position resyncs to offset + 45 = ~90. That is what a
+                # tick in the gap read and saved (Pryme's trace); fed here so it happens on
+                # every run instead of when the timing allows.
+                self.player._on_time_pos_change("time-pos", 44.9)
+                seen["player_pos_in_gap"] = self.player.time_pos
+                self._update_ui_sync()                    # the tick that used to save ~90
+                self.player.pause = True                  # the end-of-file pause still on
+            real_failed(self, reason)
+            if self._open_guard is not None and "guard_pos" not in seen:
+                seen["guard_pos"] = self._open_guard["pos"]
+
+        MainWindow._on_load_failed = failed_with_tick_in_the_gap
         book = make_book("A - Parts", 2, 45)
         ScannerWorker(str(db.db_path)).run_scan()
         book_id = save_position(book, 41.0)
@@ -298,6 +321,7 @@ def main():
             and mw._reload_pending is None and mw._open_intent is None
             and mw.player.time_pos and mw.player.time_pos > 45.5, 40)
         settle(1.5)
+        out.update(seen)
         out["paused"] = bool(mw.player.pause)
         out["segment_running"] = mw.session_recorder._session_segment_start is not None
         out["time_pos"] = mw.player.time_pos

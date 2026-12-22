@@ -1346,6 +1346,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             btn.style().unpolish(btn); btn.style().polish(btn)
 
     def _on_sleep_timer_started(self):
+        self._set_wants_playing(True)       # arming unpauses (SleepTimerPanel)
         self._dismiss_eof_prompt()
         self.sleep_trigger_btn.setText("SLEEP")
         self.sleep_cancel_btn.show()
@@ -1365,6 +1366,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
 
     def _on_sleep_timer_expired(self):
         """Called only when the sleep timer fires and pauses playback (not user-cancelled)."""
+        self._set_wants_playing(False)
         waiting = self._waiting_state_for(self._current_book_id())
         if waiting is not None:
             waiting["playing"] = False          # fired during a failed-open wait: come back paused
@@ -1375,6 +1377,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             self.session_recorder.pause()
 
     def _on_sprint_started(self):
+        self._set_wants_playing(True)       # starting a sprint unpauses (SprintPanel)
         self._dismiss_eof_prompt()
         self.sprint_cancel_btn.show()
         self.sprint_pulse_anim.start()
@@ -2272,6 +2275,8 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
                 return
             if self._guard_on_for(self._current_book_id()):
                 return          # a failed open is being resolved: the guard holds the position
+            if not self._position_trusted():
+                return          # a multi-file book's next file hasn't loaded: time_pos is wrong
             pos = self.player.time_pos
             logger.debug(f"[PERSIST-TRACE] _save_current_progress: current_file={self.current_file!r} "
                          f"pos={pos!r} is_seeking={self.player.is_seeking} "
@@ -2285,6 +2290,8 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         # not the dead player's (time_pos is None there, which used to record 0.0).
         if self._guard_on_for(self._current_book_id()):
             return self._open_guard["pos"]
+        if not self._position_trusted():
+            return float(self._last_saved_pos or 0.0)
         try:
             return self.player.time_pos or 0.0
         except (ShutdownError, AttributeError, SystemError):
@@ -2441,6 +2448,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             self.library_panel.set_is_playing(False),
             self._load_cover_art_for_switch(path, reload),
             self._note_player_load(path),
+            self._set_wants_playing(not start_paused),
             self.player.load_book(path, start_paused=start_paused),
             # Re-run the chrome gate now that current_file is set: with has_book=True,
             # apply_library_state reveals the player chrome and hides no_book_section.
@@ -2456,6 +2464,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         self._player_book = path
         self._relinked_since_load = set()
         self._load_pos_known = False
+        self._vt_loaded_index = None
 
     def _resume_ui_timer(self):
         """Resume the 200ms UI timer. Idempotent — safe to call if already running.
@@ -2490,6 +2499,8 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         """
         if self.player._seek_target is None:
             self.player.is_seeking = False
+        # The file the player is now on has loaded: its positions are real again.
+        self._vt_loaded_index = getattr(self.player, "_current_vt_index", None)
         if self._reload_pending is not None:
             self._reload_succeeded()
 
@@ -2832,6 +2843,27 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         # {"book_id", "target"}: a user seek that failed with the file open, issued after
         # the retry's reload has restored and settled (spec 5.0, 2026-12-22).
         self._finish_seek = None
+        # The multi-file index the player last reported as loaded (file_switched). While the
+        # player's current index differs, its next file hasn't loaded: it moves
+        # _current_vt_index and _file_offset BEFORE the load, while _cached_time_pos still
+        # holds the previous file's end, so time_pos reads offset + that file's length.
+        self._vt_loaded_index = None
+        # What the user last asked for: playing or paused. A failure's play state comes from
+        # this, not player.pause (the player's own end-of-file pause can still be on).
+        self._wants_playing = False
+
+    def _position_trusted(self):
+        """False while a multi-file book's current file hasn't loaded (a natural advance or
+        a cross-file seek in flight): time_pos then reads the new offset plus the previous
+        file's end (Pryme, 2026-12-22: [OPEN-GUARD] at 90.0 for two 45 s parts, a reload at
+        the book's end). No position is persisted or handed to the session meanwhile."""
+        p = self.player
+        if getattr(p, "_virtual_timeline", None) is None:
+            return True
+        return self._vt_loaded_index == getattr(p, "_current_vt_index", None)
+
+    def _set_wants_playing(self, value):
+        self._wants_playing = bool(value)
 
     def _guard_on_for(self, book_id):
         g = getattr(self, "_open_guard", None)
@@ -2893,13 +2925,12 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         """player.pause can't be trusted here: _mp3_stop_and_load pauses mpv before its
         loadfile, and the player clears mp3_seek_reload_pending only on a successful load,
         so while it is still set the play state is what the reload remembered."""
-        p = self.player
-        if getattr(p, "mp3_seek_reload_pending", False):
-            return bool(getattr(p, "_mp3_seek_was_playing", False))
-        # Not player.sleep_fired: it stays True after the user resumes, until the next
-        # timer is armed or cancelled. A real sleep pause shows here as an actual pause;
-        # one during the wait is recorded by _on_sleep_timer_expired.
-        return not p.pause
+        # What the user last asked for, not player.pause: the player's own end-of-file
+        # pause can still be on when a failed boundary is handled (Pryme, 2026-12-22: a
+        # guard at 44.9 with playing=False), and _mp3_stop_and_load pauses mpv for its
+        # reload. Not player.sleep_fired either (it stays True after the user resumes); a
+        # sleep pause sets the flag (_on_sleep_timer_expired).
+        return self._wants_playing
 
     def _show_looking_banner(self):
         self._update_status_banner_ui(text="Looking for the moved book…", show_banner=True,
@@ -3405,7 +3436,8 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             speed = self.player.speed or 1.0
 
             current_time = time.time()
-            self.session_recorder.update_furthest_position(mpv_pos)
+            if self._position_trusted():
+                self.session_recorder.update_furthest_position(mpv_pos)
             is_eof = self.player.eof_reached
 
             # Handle the early return carefully:
@@ -3778,6 +3810,8 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
     def _sync_persistence(self, pos, dur):
         if self._guard_on_for(self._current_book_id()):
             return              # a failed open is being resolved: the guard holds the position
+        if not self._position_trusted():
+            return              # a multi-file book's next file hasn't loaded: time_pos is wrong
         if dur is not None and dur > 0:
             if not self.is_slider_dragging and not self._switch.in_deadzone:
                 # Monotonic guard: while a seek is in flight, mpv can report a
@@ -3851,6 +3885,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
                 if self.current_file:
                     self.db.update_last_played(self.current_file)
                 self.player.pause = False
+                self._set_wants_playing(True)
                 if not self.session_recorder.is_active:
                     self.session_recorder.open()
                 else:
@@ -4751,6 +4786,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         # EOF-restart reloads the same book with no library animation and no
         # switch begin(); phase is IDLE (in_deadzone False) so no deadzone to clear.
         self._note_player_load(self.current_file)
+        self._set_wants_playing(True)
         self.player.load_book(self.current_file, start_paused=False)
         self.player.ungate_play()
         return
@@ -4776,6 +4812,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
                 self._last_pause_timestamp = None
 
             self.player.pause = False
+            self._set_wants_playing(True)
             self.library_panel.set_is_playing(True)
             if not self.session_recorder.is_active:
                 self.session_recorder.open()
@@ -4786,6 +4823,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             self._last_pause_timestamp = time.time()
             self._save_current_progress()
             self.player.pause = True
+            self._set_wants_playing(False)
             self.library_panel.set_is_playing(False)
             self.session_recorder.pause()
             if self.library_panel.isVisible():
@@ -4901,6 +4939,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         # without a _seek_target was the old freeze (native chapter = idx path).
         if force_play:
             self.player.pause = False
+            self._set_wants_playing(True)
             if self.current_file:
                 if not self.session_recorder.is_active:
                     self.session_recorder.open()

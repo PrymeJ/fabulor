@@ -649,8 +649,11 @@ def test_a_pre_89f0595_locked_cover_survives_a_rename(tmp_path, monkeypatch):
     assert covers[added_id]["file_path"] == str(added) and not covers[added_id]["is_active"]
     assert os.path.exists(legacy)
     assert changes == [], "the active cover didn't change"
-    made = [p for p in (cache / "thumbnails_v2").iterdir()] if (cache / "thumbnails_v2").exists() else []
-    assert made == [], "the thumbnail this scan made and didn't use is deleted"
+    # The thumbnail this scan made isn't taken but is kept: books.cover_path points to it
+    # (Pryme, 2026-12-22: deleting it left get_all_cover_paths a missing file).
+    book = db.get_book(str(new))
+    assert book.cover_path and os.path.exists(book.cover_path)
+    assert all(os.path.exists(p) for p in db.get_all_cover_paths())
 
 
 def test_a_current_thumbnail_is_replaced_and_the_library_told(tmp_path, monkeypatch):
@@ -665,6 +668,7 @@ def test_a_current_thumbnail_is_replaced_and_the_library_told(tmp_path, monkeypa
     [cover] = db.get_covers_for_book(str(new))
     assert cover["file_path"] != locked["file_path"] and "thumbnails_v2" in cover["file_path"]
     assert changes == [(str(new), cover["file_path"])]
+    assert os.path.exists(db.get_book(str(new)).cover_path)
 
 
 def test_a_locked_cover_whose_file_is_gone_takes_the_new_thumbnail(tmp_path, monkeypatch):
