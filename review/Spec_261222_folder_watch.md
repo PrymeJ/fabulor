@@ -407,6 +407,72 @@ The drive didn't remove the open files: it renamed them to `.fuse_hidden…`, so
 be removed and stayed behind. **On this drive, "deleted while playing" means the folder exists but
 has no audio.**
 
+### 5.2 Step 4 plan: the small scan at launch (awaiting Pryme's OK, 2026-12-23)
+
+**When it starts.** Armed once at the end of `_finish_startup` (where the idle cover preloader is
+armed). It starts when all of these hold, checked every 100 ms:
+- at least 1.5 s since startup finished;
+- no flow animation on either slider, no theme fade in flight, no panel sliding: the checks
+  `LibraryPanel._preload_paused` already makes, minus its "a scan is running" part (split out
+  as a helper both use);
+- a scan location exists and no full scan is running or queued (a first launch with an empty
+  library runs its full scan instead).
+
+Then `scanner.start_small()`. The scan runs on the scanner thread with its own database
+connection (safe now that the venv is on SQLite 3.55.0). The cover preloader already pauses
+while any scan runs, and only starts after 5 s idle anyway.
+
+**Nothing changed: nothing happens.** No database writes, no refresh, no banner. Small scans
+never show a banner (their own signals). The result handler already returns early when nothing
+was relinked, inserted, re-read or flagged. One write needs removing: `_location_reachable` calls
+`set_location_identity` on every walk that finds folders, i.e. every launch. Write it only when
+the recorded value differs. That also applies to the full scan, harmlessly.
+
+**Restoring the last-played book** (Pryme, section 5). At launch, when `restorable_last_book`
+returns "" for a `last_book_id` whose row exists, a `_launch_restore` marker holds that id.
+- Any book load or pick before the scan answers clears it: the user has moved on.
+- If the launch scan's result relinks that id, once the UI has settled it is loaded the way a
+  Book Detail play does (`_on_book_play_requested`): paused, at its saved position (config is
+  keyed by id, so the position survives the move), with the normal flow animation.
+- What the user sees in between: the no-book screen (carousel, "Go to library") for the scan
+  (0.3-0.6 s on Pryme's drive, below) plus the settle wait, then the book flows in. No banner.
+- Not restored by a later scan.
+
+**While it runs.**
+- **Rescan:** queued, and it stops the small scan (built). The pending restore is dropped:
+  pressing Rescan counts as acting. Alternative, if Pryme prefers: restore when the Rescan
+  relinks it and nothing was picked.
+- **Picking a book:** clears the restore marker; the scan finishes normally and only refreshes
+  lists if something changed, after the UI settles.
+- **Quitting:** `closeEvent` already stops the scanner. The settle wait checks for a stop every
+  50 ms, and a stopped small scan writes nothing for its unfinished batch.
+
+**A location that isn't mounted yet.** It's left alone. Pryme's locations live inside the
+mount, so an unmounted drive means the location root doesn't exist and is skipped (an empty
+root on another filesystem is skipped too, logged `[LOCATION-UNREACHABLE]`). Nothing is
+flagged, and `last_book_id` stays. A drive that mounts after the launch scan isn't looked at
+until a Rescan or the step 5 watcher (4.3, existence check while absent).
+
+**Measured 2026-12-23**, chronological, the whole `run_small_scan` on the scanner thread:
+- **Synthetic, 5000 book folders in one location, nothing changed** (local disk): 87, 88, 86,
+  63, 59, 81 ms.
+- **Pryme's real drive** (2 locations on FUSE NTFS, 713 rows), against a scratch copy of his
+  database with the thumbnail cache redirected: 637 ms (this run relinked one real pending
+  rename, `Derbbie Macomber` -> `Debbie Macomber`, so it also read tags and wrote), then 383,
+  425, 318, 313, 308 ms with nothing changed.
+- Still to measure once built: the main thread's share (thread start, the result handler) and
+  the startup flow animation's worst frame gap with and without the scan, chronological.
+
+**Real-app tests** (the subprocess driver):
+- the last-played book moved while the app was closed: launches to the no-book screen, then is
+  restored at its new path, paused, at its saved position, not flagged;
+- nothing changed: the scan ran (an empty result), no database write (write methods counted on
+  the scanner thread), no list refresh, the banner never shown;
+- one location missing: its books not flagged, a last-played book in the other location
+  restores as usual;
+- also: a book picked during the scan isn't replaced by the restore; Rescan during it drops the
+  restore; quitting during it exits cleanly; the startup flow animation isn't interrupted.
+
 ## 6. Cover-theme stutter and storing extracted values
 
 Measured from Pryme's own `[STUTTER-TRACE]` logs (2026-12-21, live): `build_cover_theme` took 10ms
