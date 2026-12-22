@@ -154,8 +154,13 @@ app), and a same-cover reload started a fade at all. The real-app test for the f
 one more race: issued before the unpause reached `player.pause`, the seek's stop-and-load landed
 paused; it now waits for playing.
 
-**Next session starts here:** Pryme reviews these fixes, then the venv rebuild (TODO.md), then
-step 4. Then step 3 (failed-open retry
+**Boundary round (Pryme's 100+ runs under load):** a tick in the gap before a multi-file book's
+next file loads saved offset + previous file's end (~90) and the guard reloaded there; a failure
+came back paused (the player's end-of-file pause); the unused new thumbnail was deleted though
+`books.cover_path` pointed to it. Fixed app-side (spec 5.0 "Boundary fixes"). The boundary test is
+deterministic now (a late sample and a tick fed inside the gap): 50 of 50 passed, 4 at a time.
+
+**Next session starts here:** Pryme reviews the boundary fixes. The venv rebuild follows. Then step 3 (failed-open retry
 and 5.1), after Pryme's live check that a deleted playing book's file keeps playing through the
 FUSE mount. Pryme's live check before step 3: a deleted playing book's file keeps
 playing through the FUSE NTFS mount. Still untested from the identity list: Rescan with the drive

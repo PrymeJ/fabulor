@@ -343,6 +343,24 @@ pinned by `tests/test_realapp_open_recovery.py`, which runs each scenario in its
   real app first: the snapshot matched the screen with the banner, 10800/10800 pixels). Only the
   slider-animation fade path is changed; the Themes-tab fade path can't run during a reload.
 
+**Boundary fixes** (*Pryme*, from 100+ runs of the renamed multi-file boundary under load):
+- **No position is trusted while a multi-file book's current file hasn't loaded.** On a
+  natural advance the player moves `_current_vt_index` and `_file_offset` before the next file
+  loads; a late position sample of the previous file then makes `time_pos` read offset plus that
+  file's end (~90 for two 45 s parts). A tick in that gap saved it and the guard held it, and the
+  book reloaded at its end. The app records the index the player last reported as loaded
+  (`file_switched`); until the current index matches, `_sync_persistence` and
+  `_save_current_progress` write nothing, the session's position is the last saved one, and its
+  furthest position isn't updated. Not clamped to the failed file's start, which at a failed
+  launch is 0. App-side only, no `player.py` change.
+- **A failure's play state is what the user last asked for** (`_wants_playing`: Play/Pause,
+  slider-release play, a forced-play chapter pick, sleep and sprint starts, sleep expiry,
+  Restart, a load), not `player.pause`, which can still hold the player's end-of-file pause.
+- **An unused new thumbnail is kept:** `books.cover_path` points to it.
+
+Pinned deterministically: the real-app boundary scenario feeds the late sample and runs a tick
+inside the gap with the end-of-file pause on; 50 runs, 4 at a time: 50 passed.
+
 **Screen state** (*Pryme*): a loaded book keeps its player controls when it was the only visible
 book and gets flagged (`compute_library_state` no longer returns "empty" while a book is loaded).
 Refreshes after a small scan wait until animations and panels have settled
