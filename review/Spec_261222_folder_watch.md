@@ -229,8 +229,19 @@ the retry stays out of the player's seek code:
    saved position. Once only.
 2. mpv's own load errors (the God Engines case) arrive with a different reason string than
    `"File missing."`; handle them too.
-3. `_on_load_failed` marks whatever `current_file` is at that moment. If a path swap landed first,
-   that is the new, valid path, so check the path is really gone before flagging it.
+3. **"Can this book be opened" is one shared check, not `os.path.exists`** (*Pryme*, 2026-12-22).
+   On the FUSE NTFS drive a deleted folder can stay behind (5.1), so a folder that exists proves
+   nothing. The check: the folder can be listed and holds audio, and for a multi-file book every
+   stored `book_files` path exists. A location that can't be reached is its own result: its books
+   are never flagged missing.
+   - The check fails: the retry runs (small scan); not relinked, the book is flagged missing.
+   - It passes because a relink landed first (`_on_load_failed` reads `current_file`, which the
+     swap may already have moved): reload once, don't flag. If that reload fails too, show the
+     error and stop.
+   - Callers: `_on_load_failed`, and in place of `os.path.exists` in
+     `_on_book_selected_from_library`, `_on_file_ready` and the Restart branch of
+     `toggle_play_pause` (there, before the saved position is set to 0). Multi-file checks run off
+     the main thread where they could be slow.
 
 **Last-played book relinked at launch (*Pryme*):** if the launch small scan relinks
 `last_book_id`, load that book paused at its saved position once the scan has finished and the UI
@@ -251,15 +262,26 @@ identity spec's section 5, which said not to (updated there).
   was only renamed. Instead: resume at once and run the small scan alongside; if it relinks the
   book, swap the paths. Don't unload.
 - Position and listening time keep saving until the unload.
+- **A small scan won't notice this kind of delete** (accepted, *Pryme*): on the FUSE NTFS drive the
+  folder stays behind (below), and the small scan never opens known folders. The book stays in the
+  Library until a Rescan or until someone tries to open it. An explicit Rescan opens the folder,
+  finds no audio, flags the book, and doesn't unload it.
+- **Nothing may assume the folder empties or disappears** once the book is unloaded: the
+  `.fuse_hidden…` files were seen to stay after Fabulor closed, after a Rescan and a relaunch, with
+  no process of Pryme's holding them.
 
-Tests: folder deleted while playing, then a small scan: still loaded, row flagged missing. The same
-with an explicit Rescan. An excluded loaded book: unloaded on Rescan. Paused, folder deleted, Play:
-resumes. Paused, folder renamed, Play: resumes with the new paths. Next file open after a delete:
-banner, then unload.
+Tests: folder deleted while playing, then a small scan: still loaded (row flagged missing when the
+folder is gone; unchanged when it was left behind). The same with an explicit Rescan: flagged,
+still loaded. An excluded loaded book: unloaded on Rescan. Paused, folder deleted, Play: resumes.
+Paused, folder renamed, Play: resumes with the new paths. Next file open after a delete: banner,
+then unload. **Each delete test runs twice**: once with the folder gone, once with it left behind
+holding only a `.fuse_hidden…` file.
 
-**Depends on a live check (Pryme, before step 3):** Linux normally keeps a deleted file readable
-while it is open, but this is untested through the FUSE NTFS mount. Delete the folder of a playing
-single-file book, let it run a few minutes, with a pause and a short seek.
+**Live check, passed (Pryme, 2026-12-22, FUSE NTFS, single-file book):** after a permanent delete
+the book kept playing; a short and a long seek worked, and so did pause, resume and another seek.
+The drive didn't remove the open files: it renamed them to `.fuse_hidden…`, so the folder couldn't
+be removed and stayed behind. **On this drive, "deleted while playing" means the folder exists but
+has no audio.**
 
 ## 6. Cover-theme stutter and storing extracted values
 
