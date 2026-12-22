@@ -975,6 +975,9 @@ class LibraryScanner(QObject):
     small_scan_result = Signal(dict)         # arrives before small_scan_finished
     small_scan_failed = Signal(str)          # arrives before small_scan_finished
     small_scan_finished = Signal(int, bool)
+    # Emitted when a small scan actually starts, so a caller that asked for one can tell its
+    # own scan from an older one that was already running (OpenRetry).
+    small_scan_started = Signal()
 
     def __init__(self, db_path):
         super().__init__()
@@ -1049,6 +1052,7 @@ class LibraryScanner(QObject):
             self.worker.finished.connect(self._relay_full_finished)
         else:
             self._worker_thread.started.connect(self.worker.run_small_scan)
+            self.small_scan_started.emit()
             self.worker.result.connect(self.small_scan_result.emit)
             self.worker.failed.connect(self.small_scan_failed.emit)
             self.worker.finished.connect(self.small_scan_finished.emit)

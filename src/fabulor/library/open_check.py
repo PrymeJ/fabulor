@@ -1,0 +1,64 @@
+"""Can this book be opened? One shared check (review/Spec_261222_folder_watch.md section 5,
+retry detail 3 and 5.0).
+
+Not ``os.path.exists`` on the folder: on Pryme's FUSE NTFS drive a folder deleted while a book
+played stays behind, holding only ``.fuse_hidden…`` files (live check, 2026-12-22), so a folder
+that exists proves nothing.
+
+``check_openable`` returns:
+  OK          — the folder can be listed and holds audio (and, with ``files=True``, every stored
+                ``book_files`` path of a multi-file book exists);
+  MISSING     — it can't be listed, holds no audio, or a stored file is gone;
+  UNREACHABLE — the book's location can't be reached (root gone, unlistable, or empty on a
+                different filesystem than recorded — the scanner's empty-location rule). Its
+                books must never be flagged missing.
+
+No Qt; safe to call off the main thread with its own LibraryDB.
+"""
+import os
+from pathlib import Path
+
+from .relink import is_under
+
+OK = "ok"
+MISSING = "missing"
+UNREACHABLE = "unreachable"
+
+AUDIO_EXTS = {'.m4b', '.mp3', '.flac', '.m4a'}   # same set as ScannerWorker.AUDIO_EXTS
+
+
+def location_of(path, locations):
+    """The scan location ``path`` lies under (the deepest one), or None."""
+    under = [loc for loc in locations if is_under(path, loc)]
+    return max(under, key=len) if under else None
+
+
+def location_reachable(db, loc):
+    """Exists, can be listed, and if it holds no folders it is the same filesystem as
+    recorded at its last walk that found folders (scanner.py's empty-location rule)."""
+    from .scanner import _fs_identity, _same_filesystem
+    root = Path(loc)
+    try:
+        if not root.exists():
+            return False
+        has_dirs = any(e.is_dir() for e in root.iterdir())
+    except OSError:
+        return False
+    return has_dirs or _same_filesystem(db.get_location_identity(loc), _fs_identity(loc))
+
+
+def check_openable(db, path, files=True):
+    loc = location_of(path, db.get_scan_locations())
+    if loc is not None and not location_reachable(db, loc):
+        return UNREACHABLE
+    try:
+        names = [f for f in Path(path).iterdir() if f.is_file()]
+    except OSError:
+        return MISSING
+    if not any(f.suffix.lower() in AUDIO_EXTS for f in names):
+        return MISSING
+    if files:
+        for row in db.get_book_files(path):
+            if not os.path.exists(row["file_path"]):
+                return MISSING
+    return OK
