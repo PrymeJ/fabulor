@@ -56,6 +56,10 @@ def _main_window(current_file, current_book):
     mw.library_panel = _Recorder()
     mw.book_detail_panel = _Recorder()
     mw.db = SimpleNamespace(get_book_by_id=lambda i: SimpleNamespace(id=i, path="/lib/New"))
+    # Read since 2026-12-22 (folder-watch spec 5.0): the path last given to the player
+    # follows the relink, and the relink is noted for the failed-open check.
+    mw._player_book = current_file
+    mw._relinked_since_load = set()
     return mw
 
 
@@ -68,6 +72,7 @@ def test_loaded_book_relinked_swaps_everything_in_memory():
     assert mw.player._virtual_timeline[0]["file_path"] == "/lib/New/01.mp3"
     assert ("set_playing_path", ("/lib/New",)) in mw.library_panel.calls
     assert ("on_book_relinked", ("/lib/Old", "/lib/New")) in mw.book_detail_panel.calls
+    assert mw._player_book == "/lib/New" and mw._relinked_since_load == {7}
 
 
 def test_other_book_relinked_leaves_the_loaded_book_alone():

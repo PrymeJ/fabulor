@@ -200,8 +200,13 @@ class LibraryController(QObject):
         # session (preserving stats), terminates the player, clears UI, and runs
         # apply_current_state itself — so return early to skip the now-moot cover
         # refresh below.
+        # Spec 5.1 (Pryme, 2026-12-22): a scan never unloads the loaded book for being
+        # MISSING. mpv still has its file open (a deleted file stays readable while open;
+        # Pryme's live check on the FUSE NTFS drive), so it plays on until its next file
+        # open fails, which runs the failed-open retry. Its cover reload below is skipped.
+        # An EXCLUDED loaded book still unloads (the user trashed it).
         current = self.app.get_current_file()
-        if current and (self.db.is_book_missing(current) or self.db.is_book_excluded(current)):
+        if current and self.db.is_book_excluded(current):
             self.app.on_book_removed()
             self.ui.refresh_panel(force=True)
             self.app.refresh_tag_manager()
@@ -219,7 +224,7 @@ class LibraryController(QObject):
 
         # Refresh player cover after scan — ensures the active book_covers entry
         # is used, not a stale cache entry from before the scan.
-        if current:
+        if current and not self.db.is_book_missing(current):
             self.app.load_cover_art(current)
 
     def compute_library_state(self):
@@ -229,7 +234,9 @@ class LibraryController(QObject):
         has_indexed_books = self.db.get_visible_book_count() > 0
         has_book = bool(self.app.get_current_file())
 
-        if not has_locations or not has_indexed_books:
+        # A loaded book keeps the player: flagging the only visible book missing (it plays
+        # on, spec 5.1) must not turn the screen into the empty-library prompt.
+        if not has_locations or (not has_indexed_books and not has_book):
             mode = "empty"
         elif self.scanner.is_full_scan_running():
             mode = "scanning"
@@ -253,7 +260,7 @@ class LibraryController(QObject):
         # Note: compute_library_state already collapses both into mode == "empty",
         # so the `not has_indexed_books` clause is currently redundant but kept as a
         # guard against future mode-logic changes.
-        if state["mode"] == "empty" or not state["has_indexed_books"]:
+        if state["mode"] == "empty":
             self.ui.set_visible(False)  # empty state never coexists with player chrome
             self.ui.set_library_btn_visible(False)  # nothing to browse — hide Library
             self.ui.hide_carousel()

@@ -113,8 +113,23 @@ Rescan requested from a finished handler runs instead of being dropped. The gap-
 calls `thread.quit()` before `wait()` (it could block the main thread that delivers the queued
 quit). `tests/test_scanner_queue.py` passed 20 runs in a row. Step 2 done.
 
-**Next session starts here:** step 3 (failed-open retry and 5.1), after Pryme's live check that a
-deleted playing book's file keeps playing through the FUSE mount. Then step 3 (failed-open retry
+**Step 3 (built, awaiting review):** Pryme's live check passed (a deleted playing book plays on;
+the drive leaves the folder behind with `.fuse_hidden…` files). Spec 5.0 holds the approved design
+with Pryme's changes. `c3a431d`: `library/open_check.py` (`ok`/`missing`/`unreachable`) and
+`library/open_retry.py` (`OpenRetry`, `run_check_async`), `LibraryScanner.small_scan_started`.
+The wiring commit: every `_mark_book_missing` caller goes through the check; a failure of the
+loaded book guards its position (keyed to its id, released on every exit), pauses its session and
+retries; a relink reloads it once, counted done only when mpv has loaded the file; a Library pick
+that can't be opened leaves the previous book playing and switches when found; an unreachable drive
+unloads without flagging or clearing `last_book_id`; a Rescan no longer unloads a missing loaded
+book; resume never unloads; a loaded book keeps its controls; small-scan refreshes wait for
+animations. One deviation, in the spec: a Library pick and `_on_file_ready` run the cheap check on
+the main thread (a pick can't wait for a thread before `_on_book_play_requested` queues
+`ungate_play`). Three existing test stand-ins gained the new fields/return value. Restart's missing
+`session_recorder.open()` confirmed in code and logged in TODO, not fixed.
+
+**Next session starts here:** Pryme reviews step 3 and runs the live checks (see the chat; also
+TESTING.md's changed Rescan entries). Then step 3 (failed-open retry
 and 5.1), after Pryme's live check that a deleted playing book's file keeps playing through the
 FUSE mount. Pryme's live check before step 3: a deleted playing book's file keeps
 playing through the FUSE NTFS mount. Still untested from the identity list: Rescan with the drive

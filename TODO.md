@@ -743,6 +743,12 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
   small scan with last-book restore, then the watcher. Blocked on Pryme's live check that a deleted
   file keeps playing through the FUSE NTFS mount (before the retry step). Replaces the earlier
   "folder watch ditched" decision (CLAUDE_CHAT_INDEX.md).
+- [2026-12-22] BUG, confirmed in code, not yet seen live: listening after a Restart isn't recorded
+  until the next pause and play. The Restart branch of `toggle_play_pause` closes the session and
+  reloads the book playing (`load_book(start_paused=False)` + `ungate_play`), but nothing on that
+  path calls `session_recorder.open()`; the only opens are in the resume branch, the sleep and
+  sprint starts, slider release and a forced-play chapter pick. Fix: open the session once the
+  restarted book plays. Found by the folder-watch spec review (step 3), not fixed then by request.
 - [2026-12-22] Low priority: full support for non-UTF-8 (e.g. Latin-1) file and folder names on
   Linux. Python reads them as text with surrogate characters and SQLite rejects those. Since
   2026-12-22 such books are skipped with a `[SCAN-SKIP]` warning instead of failing: a book folder

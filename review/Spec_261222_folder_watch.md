@@ -243,6 +243,68 @@ the retry stays out of the player's seek code:
      `toggle_play_pause` (there, before the saved position is set to 0). Multi-file checks run off
      the main thread where they could be slow.
 
+### 5.0 Step 3 design (plan approved by Pryme 2026-12-22, with the changes marked *Pryme*)
+
+**The check** (`library/open_check.py`): `check_openable(db, path, files=True)` returns `ok`,
+`missing` or `unreachable`. `unreachable`: the book's location root is gone, can't be listed, or is
+empty on a different filesystem than recorded (the scanner's empty-location rule). `missing`: the
+folder can't be listed, holds no audio (a `.fuse_hidden…` file has no audio extension), or, with
+`files=True`, a stored `book_files` path is gone. Off the main thread for the load-failed, Restart
+and resume callers. **On the main thread, without the per-file part, for a Library pick and in
+`_on_file_ready`:** `_on_book_play_requested` queues `ungate_play` right behind the selection, so a
+pick can't wait for a thread; a missing part of a multi-file book is caught when that file opens,
+through the retry.
+
+**The retry** (`library/open_retry.py`, `OpenRetry`): asks for a small scan and resolves to
+`relinked(new path)` or `not relinked`. It counts only a small scan that started after its own
+request (`LibraryScanner.small_scan_started`), so an older one still running can't answer for it.
+A cancelled small scan with a full scan active or queued waits for that scan's `finished`; any
+scan's `books_relinked` for the book ends the wait at once. Cancelled with no full scan, or never
+run (Cancel drops the queue), or no answer within the timeout: not relinked. Each retry has a token;
+a late answer for an older one is ignored.
+
+**Intents.** A Library pick (*Pryme*): the previous book keeps playing, the panel closes, the
+banner shows, and it switches when the book is found. A failure of the loaded book (load failed,
+`_on_file_ready`, Restart): reload at the new path, once; Restart reloads from 0.
+
+**Play state** (*Pryme*): `player.pause` can't be trusted at the failure: `_mp3_stop_and_load` sets
+mpv's pause before its `loadfile`, so a failed long MP3 seek reads as paused. While
+`mp3_seek_reload_pending` is still set (the player clears it only on a successful load), the play
+state is `_mp3_seek_was_playing`; otherwise `not player.pause`. Pressing Play/Pause during the
+wait flips that intent (and shows the banner again); the sleep timer firing during the wait
+(`player.sleep_fired`) makes it paused.
+
+**Position** (*Pryme*): the recorded position is `_last_saved_pos`, what the 200 ms tick last
+saved. Both slider-release handlers write their seek target straight to config, and
+`_restore_position` prefers config, so before any reload, and whenever the guard comes off without
+a reload, the recorded position is written to config and the DB. **Corrected limit:** the tick can
+also store a target while a seek is in flight, so a reload may land on either side of a failed
+seek, but never at 0 because of the failure. Restart writes 0 only after the check passes.
+
+**The guard** (*Pryme*): keyed to the book id, so it never affects another book. While it is on,
+`_save_current_progress` and `_sync_persistence` write nothing for that book and
+`_get_current_position` returns the recorded position. It always comes off: relinked and loaded,
+not relinked, cancelled, timed out, another book picked, the book removed. **"Once" survives
+`_on_file_ready`** (*Pryme*): a multi-file book's `book_ready` fires before mpv opens the file, so
+the reload counts as successful only when mpv has loaded it (`book_ready` for a single-file book,
+the first `file_switched` for a multi-file one), and the guard stays on until then. A failure
+before that shows the error and stops; after a success, a later failure gets its own retry.
+
+**Listening session** (*Pryme*): not closed when the open fails (sessions under 60 s are
+discarded, and nothing would open a new one). Paused during the wait, resumed if the book reloads
+playing, closed at the guarded position if it isn't relinked.
+
+**Late results** (*Pryme*): every open check and retry carries a token; a result for anything the
+user has moved on from is ignored. A queued `load_failed` from the previous book is ignored too:
+it arrives while the player hasn't yet been given the current book (`_player_book` ≠
+`current_file`).
+
+**Screen state** (*Pryme*): a loaded book keeps its player controls when it was the only visible
+book and gets flagged (`compute_library_state` no longer returns "empty" while a book is loaded).
+Refreshes after a small scan wait until animations and panels have settled
+(`LibraryPanel._preload_paused`); the path swap doesn't wait. A drive that isn't available unloads
+the book without clearing `last_book_id`.
+
 **Last-played book relinked at launch (*Pryme*):** if the launch small scan relinks
 `last_book_id`, load that book paused at its saved position once the scan has finished and the UI
 has settled, and only if no book has been loaded or selected since launch. This reverses the
@@ -322,7 +384,11 @@ ordering/deferral for book-switch flow stutter", 2026-08-02).
    old row is never flagged missing"; the unload itself is step 3's (5.1). Not connected to anything
    yet. Before it: every scan finishes even when it raises (`failed` signal, "Scan failed."
    banner), and folders whose names SQLite can't store are skipped (`69c3a69`).
-3. The failed-open retry and section 5.1 (needs 7.1 first).
+3. The failed-open retry and section 5.1 (needs 7.1 first). **Done 2026-12-22, awaiting review:**
+   `c3a431d` (the check and `OpenRetry`, `tests/test_open_check.py`, `tests/test_open_retry.py`)
+   and the app wiring commit after it (`tests/test_open_recovery.py`,
+   `tests/test_open_recovery_scans.py`). Quitting during a wait also writes the guarded position
+   (`closeEvent`), over any seek target a slider wrote.
 4. The launch small scan, including the last-played-book restore.
 5. The location watcher, plus a follow-up small scan whenever a small scan reports `unsettled`
    folders: a long copy sends no further events once its folder exists, so without it a book
