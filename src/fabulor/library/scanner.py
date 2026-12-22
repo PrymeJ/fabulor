@@ -122,19 +122,64 @@ class ScannerWorker(QObject):
             self.failed.emit(f"{type(e).__name__}: {e}")
             self._finish(self._processed, True)
 
+    AUDIO_EXTS = {'.m4b', '.mp3', '.flac', '.m4a'}
+
     def _run_scan(self):
+        """The full scan: discover, flag missing, extract, write. Split into steps on
+        2026-12-22 so the small scan (folder-watch spec section 3) can reuse them; the
+        order and every decision below are unchanged."""
         db = LibraryDB(self.db_path)
         locations = self._locations if self._locations is not None else db.get_scan_locations()
-        
-        audio_exts = {'.m4b', '.mp3', '.flac', '.m4a'}
-        book_dirs = []
-        # Function-scoped accumulators for the missing-book detection below. MUST be
-        # initialized here, once, and only mutated (never reassigned) inside the Phase 1
-        # loop — see the missing-detection block for why.
-        walked_locations = []   # locations that exist AND are reachable (actually scanned)
-        skipped_dirs = set()    # folders skipped due to a transient I/O error, not absence
 
-        # Phase 1: Discovery (Folder = Book)
+        found = self._discover(db, locations)
+        if found is None:
+            # Must still emit finished (cancelled=True) — the only thing that
+            # tells the QThread to quit is worker.finished.connect(thread.quit)
+            # in LibraryScanner.start(). Skipping the emit here left the thread
+            # running forever, blocking any new scan from starting.
+            self._finish(0, True)
+            return
+        book_dirs, skipped_dirs, walked_locations = found
+
+        # Optimization: Get all known paths first to avoid re-extracting tags
+        known_paths = db.get_all_book_paths()
+        reread = self._flag_missing(db, book_dirs, skipped_dirs, walked_locations)
+
+        pending, processed, stopped = self._extract(db, book_dirs, known_paths, reread)
+        if stopped:
+            # A cancelled scan must still emit finished (cancelled=True), not just
+            # `return` bare — the only thing that tells the QThread to quit is
+            # worker.finished.connect(thread.quit) in LibraryScanner.start(). Skipping
+            # the emit here left the thread running forever, blocking any new scan
+            # from starting (found live: cancel a scan, then try to start another —
+            # it silently no-oped because is_running() stayed True). The cancelled
+            # flag itself is what lets _on_scan_finished skip overwriting the "Scan
+            # cancelled." banner with "Library updated: N books." — flush any pending
+            # batch first so cancelling mid-scan doesn't lose books already extracted.
+            # This also covers a stop inside the LAST book, where the loop ran out
+            # before its top-of-loop check could see it (relinks held back either way).
+            self._write_results(db, pending, known_paths, cancelled=True)
+            self._finish(processed, True)
+            return
+
+        self._write_results(db, pending, known_paths, cancelled=False)
+
+        self._finish(processed, False)
+
+    def _discover(self, db, locations):
+        """Phase 1: Discovery (Folder = Book). Returns (book_dirs, skipped_dirs,
+        walked_locations), or None if the scan was stopped while listing.
+
+        book_dirs: folders holding audio. skipped_dirs: folders that couldn't be read or
+        whose name can't be stored — never "gone". walked_locations: locations that exist
+        AND are reachable (actually scanned); only their books can be flagged missing."""
+        audio_exts = self.AUDIO_EXTS
+        book_dirs = []
+        # Accumulators for the missing-book detection in _flag_missing. Initialized here,
+        # once, and only mutated (never reassigned) inside the loop.
+        walked_locations = []
+        skipped_dirs = set()
+
         for loc in locations:
             root = Path(loc)
             if not root.exists(): continue
@@ -143,12 +188,7 @@ class ScannerWorker(QObject):
             try:
                 for entry in root.iterdir():
                     if not self._running.is_set():
-                        # Must still emit finished (cancelled=True) — the only thing that
-                        # tells the QThread to quit is worker.finished.connect(thread.quit)
-                        # in LibraryScanner.start(). Skipping the emit here left the thread
-                        # running forever, blocking any new scan from starting.
-                        self._finish(0, True)
-                        return
+                        return None
                     if entry.is_dir():
                         # A path SQLite can't store (not valid UTF-8, e.g. a Latin-1 name)
                         # would fail the whole scan's write. Skip just this folder; as a
@@ -163,7 +203,7 @@ class ScannerWorker(QObject):
                         # Check for audio files inside. A per-folder I/O error
                         # (PermissionError / flaky mount) must NOT crash the whole
                         # scan, nor be mistaken for "folder gone" by the missing
-                        # detection below — record it in skipped_dirs and move on.
+                        # detection — record it in skipped_dirs and move on.
                         try:
                             if any(f.suffix.lower() in audio_exts for f in entry.iterdir() if f.is_file()):
                                 book_dirs.append(entry)
@@ -175,49 +215,51 @@ class ScannerWorker(QObject):
                 # be counted as walked, so a force rescan flagged all its books missing.)
                 continue
 
-            # Empty-location guard (2026-11-18, review/Spec_261118_book_identity.md 3.1/6).
-            # A location that yields no book folders is either emptied on purpose or an
-            # unplugged fixed mount point showing the empty directory underneath. Tell them
-            # apart by the filesystem recorded at its last walk that found folders.
-            current = _fs_identity(loc)
-            if len(book_dirs) + len(skipped_dirs) > found_before:
-                db.set_location_identity(loc, *current)
-            else:
-                recorded = db.get_location_identity(loc)
-                if not _same_filesystem(recorded, current):
-                    if db.get_non_deleted_book_paths_under(loc):
-                        logger.warning(f"[LOCATION-UNREACHABLE] {loc} recorded={recorded} "
-                                       f"current={current}: empty, treated as unplugged; "
-                                       f"its books are left alone")
-                    continue
-            walked_locations.append(loc)
+            if self._location_reachable(db, loc, len(book_dirs) + len(skipped_dirs) > found_before):
+                walked_locations.append(loc)
 
-        total = len(book_dirs)
-        processed = 0
+        return book_dirs, skipped_dirs, walked_locations
 
-        # Optimization: Get all known paths first to avoid re-extracting tags
-        known_paths = db.get_all_book_paths()
+    def _location_reachable(self, db, loc, found_folders):
+        """Empty-location guard (2026-11-18, review/Spec_261118_book_identity.md 3.1/6).
+        A location that yields no book folders is either emptied on purpose or an
+        unplugged fixed mount point showing the empty directory underneath. Tell them
+        apart by the filesystem recorded at its last walk that found folders."""
+        current = _fs_identity(loc)
+        if found_folders:
+            db.set_location_identity(loc, *current)
+            return True
+        recorded = db.get_location_identity(loc)
+        if not _same_filesystem(recorded, current):
+            if db.get_non_deleted_book_paths_under(loc):
+                logger.warning(f"[LOCATION-UNREACHABLE] {loc} recorded={recorded} "
+                               f"current={current}: empty, treated as unplugged; "
+                               f"its books are left alone")
+            return False
+        return True
 
-        # Missing-book detection (every scan since 2026-11-18 — it was force-rescan
-        # only, which left a moved book listed twice until a Rescan; the commit that
-        # made it force-only, 98def39, gave no reason, and the reasons it did record
-        # belong to the two guards below, which stay — see
-        # review/Spec_261118_book_identity.md section 6). A book whose folder was
-        # deleted from disk is never visited by Phase 1/2, so its row would sit
-        # untouched and stay visible forever. Flag any
-        # is_deleted=0 book under a SCANNED-and-REACHABLE location that wasn't
-        # rediscovered, setting is_missing=1 — same semantics as app.py's
-        # _mark_book_missing. Deliberately uses get_non_deleted_book_paths_under
-        # (is_deleted=0 only), NOT get_visible_book_paths_under (which also
-        # fences is_excluded=0/is_missing=0) — an EXCLUDED book's folder can
-        # still vanish, and if this check skipped excluded books, that case
-        # never got re-flagged is_missing at all (found 2026-06-28: this was a
-        # second path into the same ping-pong is_missing was added to kill —
-        # see CLAUDE.md). Scoped to walked_locations only: an offline/unmounted
-        # location (root doesn't exist, or empty on a different filesystem than
-        # recorded) is never in that list, so its books are never falsely flagged.
-        # skipped_dirs is folded into the discovered set so a transient per-folder
-        # error never reads as "gone".
+    def _flag_missing(self, db, book_dirs, skipped_dirs, walked_locations):
+        """Missing-book detection; returns the flagged books found again (to re-read).
+
+        Every scan since 2026-11-18 — it was force-rescan only, which left a moved book
+        listed twice until a Rescan; the commit that made it force-only, 98def39, gave no
+        reason, and the reasons it did record belong to the two guards below, which stay —
+        see review/Spec_261118_book_identity.md section 6. A book whose folder was
+        deleted from disk is never visited by Phase 1/2, so its row would sit
+        untouched and stay visible forever. Flag any
+        is_deleted=0 book under a SCANNED-and-REACHABLE location that wasn't
+        rediscovered, setting is_missing=1 — same semantics as app.py's
+        _mark_book_missing. Deliberately uses get_non_deleted_book_paths_under
+        (is_deleted=0 only), NOT get_visible_book_paths_under (which also
+        fences is_excluded=0/is_missing=0) — an EXCLUDED book's folder can
+        still vanish, and if this check skipped excluded books, that case
+        never got re-flagged is_missing at all (found 2026-06-28: this was a
+        second path into the same ping-pong is_missing was added to kill —
+        see CLAUDE.md). Scoped to walked_locations only: an offline/unmounted
+        location (root doesn't exist, or empty on a different filesystem than
+        recorded) is never in that list, so its books are never falsely flagged.
+        skipped_dirs is folded into the discovered set so a transient per-folder
+        error never reads as "gone"."""
         discovered = {str(d) for d in book_dirs} | skipped_dirs
         missing = set()
         for loc in walked_locations:
@@ -230,25 +272,21 @@ class ScannerWorker(QObject):
         # version, 2026-12-22) brought back a multi-file book that had lost one file
         # with the lost file still in book_files, so it failed at the same boundary
         # again. Folders with audio only; skipped_dirs couldn't be read.
-        reread = {str(d) for d in book_dirs} & db.get_missing_book_paths()
+        return {str(d) for d in book_dirs} & db.get_missing_book_paths()
 
-        # Phase 2: Metadata Extraction
+    def _extract(self, db, book_dirs, known_paths, reread):
+        """Phase 2: Metadata Extraction. Returns (pending, processed, stopped).
+
+        A known book is skipped unless this is a force scan or it's in ``reread``.
+        ``stopped``: the scan was stopped, at the top of an iteration or inside the last
+        book; the caller writes what was extracted as a cancelled scan."""
+        total = len(book_dirs)
+        processed = 0
         pending = []
 
         for book_dir in book_dirs:
             if not self._running.is_set():
-                # A cancelled scan must still emit finished (cancelled=True), not just
-                # `return` bare — the only thing that tells the QThread to quit is
-                # worker.finished.connect(thread.quit) in LibraryScanner.start(). Skipping
-                # the emit here left the thread running forever, blocking any new scan
-                # from starting (found live: cancel a scan, then try to start another —
-                # it silently no-oped because is_running() stayed True). The cancelled
-                # flag itself is what lets _on_scan_finished skip overwriting the "Scan
-                # cancelled." banner with "Library updated: N books." — flush any pending
-                # batch first so cancelling mid-scan doesn't lose books already extracted.
-                self._write_results(db, pending, known_paths, cancelled=True)
-                self._finish(processed, True)
-                return
+                return pending, processed, True
 
             book_path = str(book_dir)
             if not self.force_refresh and book_path in known_paths and book_path not in reread:
@@ -258,7 +296,7 @@ class ScannerWorker(QObject):
                 continue
 
             try:
-                metadata = self._extract_metadata(book_dir, audio_exts, db)
+                metadata = self._extract_metadata(book_dir, self.AUDIO_EXTS, db)
                 if metadata is None:
                     processed += 1
                     self._processed = processed
@@ -272,16 +310,7 @@ class ScannerWorker(QObject):
             self._processed = processed
             self.progress.emit(processed, total)
 
-        if not self._running.is_set():
-            # Stopped inside the last book: the loop ran out before its top-of-loop check
-            # could see the stop, so report it as cancelled (relinks held back) here.
-            self._write_results(db, pending, known_paths, cancelled=True)
-            self._finish(processed, True)
-            return
-
-        self._write_results(db, pending, known_paths, cancelled=False)
-
-        self._finish(processed, False)
+        return pending, processed, not self._running.is_set()
 
     def _gone_rows(self, db):
         """books rows (any flags) whose folder is gone and whose parent is reachable
