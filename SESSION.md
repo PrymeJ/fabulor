@@ -140,8 +140,13 @@ SQLite 3.51.0 deadlock at startup (1 in 6 runs of one scenario; the tests retry 
 signature). New permanent log lines: `[OPEN-CHECK]`, `[OPEN-RETRY] start/resolved/small scan
 finished`.
 
-**Next session starts here:** Pryme reviews round 9, then the live checks from the step 3 chat
-(also TESTING.md's changed Rescan entries). Then step 3 (failed-open retry
+**Round 10:** `a856182` approved. `b52d5cb`: the background open check no longer opens the
+database (its inputs are read on the main thread; a test fails if a pool thread connects). Venv
+rebuild planned in TODO.md, not done: both `LD_PRELOAD` and the libcaca shim look like conda
+artifacts (the system Python 3.13.18 loads libmpv with neither in a clean environment).
+
+**Next session starts here:** Pryme's live checks of step 3, then the venv rebuild (TODO.md),
+then step 4. Then step 3 (failed-open retry
 and 5.1), after Pryme's live check that a deleted playing book's file keeps playing through the
 FUSE mount. Pryme's live check before step 3: a deleted playing book's file keeps
 playing through the FUSE NTFS mount. Still untested from the identity list: Rescan with the drive
