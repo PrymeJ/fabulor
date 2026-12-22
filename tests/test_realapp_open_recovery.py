@@ -7,10 +7,9 @@ in its own process with HOME and every XDG folder pointed at a temp directory, s
 window, its timers, threads and mpv never leak into other tests, and the user's library and
 settings are never touched. Skipped when libmpv isn't installed.
 
-A run that stalls dumps every thread's stack (faulthandler). If the dump is the documented
-SQLite 3.51.0 deadlock of this dev venv (CLAUDE.md, "TEMPORARY: fabulorenv Python is
-conda-shadowed": two threads inside LibraryDB._get_conn, one opening and one closing a WAL
-connection), the run is retried, up to twice; any other stall fails the test.
+A run that stalls dumps every thread's stack (faulthandler) and fails the test. (Until the venv
+moved to the system Python on 2026-12-22, a stall with two threads inside LibraryDB._get_conn was
+the old conda venv's SQLite 3.51.0 deadlock and was retried; nothing is retried now.)
 """
 import ctypes.util
 import json
@@ -29,33 +28,23 @@ pytestmark = pytest.mark.skipif(ctypes.util.find_library("mpv") is None,
 _results = {}
 
 
-def _sqlite_deadlock(output):
-    return output.count("in _get_conn") >= 2
-
-
 def _run(scenario, tmp_path_factory):
     if scenario in _results:
         return _results[scenario]
-    last = ""
-    for attempt in range(3):
-        root = tmp_path_factory.mktemp(f"{scenario}-{attempt}")
-        env = dict(os.environ)
-        for name in ("config", "data", "cache", "state"):
-            os.makedirs(root / name)
-            env[f"XDG_{name.upper()}_HOME"] = str(root / name)
-        os.makedirs(root / "home")
-        env.update(HOME=str(root / "home"), QT_QPA_PLATFORM="offscreen",
-                   REALAPP_STALL_S="75")
-        proc = subprocess.run([sys.executable, DRIVER, scenario, str(root)], env=env,
-                              capture_output=True, text=True, timeout=150)
-        last = proc.stdout + proc.stderr
-        for line in proc.stdout.splitlines():
-            if line.startswith("RESULT "):
-                _results[scenario] = json.loads(line[len("RESULT "):])
-                return _results[scenario]
-        if not _sqlite_deadlock(last):
-            break
-    pytest.fail(f"{scenario}: no result\n{last[-4000:]}")
+    root = tmp_path_factory.mktemp(scenario)
+    env = dict(os.environ)
+    for name in ("config", "data", "cache", "state"):
+        os.makedirs(root / name)
+        env[f"XDG_{name.upper()}_HOME"] = str(root / name)
+    os.makedirs(root / "home")
+    env.update(HOME=str(root / "home"), QT_QPA_PLATFORM="offscreen", REALAPP_STALL_S="75")
+    proc = subprocess.run([sys.executable, DRIVER, scenario, str(root)], env=env,
+                          capture_output=True, text=True, timeout=150)
+    for line in proc.stdout.splitlines():
+        if line.startswith("RESULT "):
+            _results[scenario] = json.loads(line[len("RESULT "):])
+            return _results[scenario]
+    pytest.fail(f"{scenario}: no result\n{(proc.stdout + proc.stderr)[-4000:]}")
 
 
 @pytest.mark.parametrize("kind", ["leftover", "first_file_missing", "unreachable"])

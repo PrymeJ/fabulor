@@ -327,58 +327,32 @@ The real library used for day-to-day testing has been ~400 books. That is not re
 
 ## Running the app (Claude Code / Bash tool)
 
-## TEMPORARY: fabulorenv Python is conda-shadowed (2026-07-30)
-
-`fabulorenv/bin/python` symlinks into miniconda (`/home/pryme/miniconda3/bin/python`),
-so conda's `libstdc++.so.6` shadows the system one. Without a workaround:
-- `pytest` fails collection on 7 files
-- `python main.py` won't start at all — `GLIBCXX_3.4.35 not found (required by
-  /lib64/libopenal.so.1)`
-
-The documented `source fabulorenv/bin/activate && python main.py` does NOT
-currently work on its own. Workaround until the venv is rebuilt cleanly — the venv
-must be activated FIRST in both cases (its `LD_LIBRARY_PATH` shim, see "Running the
-app" below, is what resolves `libcaca.so.0`'s `_nc_curscr` symbol; `LD_PRELOAD`
-alone does not — a bare `LD_PRELOAD=... pytest` in an unactivated shell fails on
-that unrelated symbol instead of the GLIBCXX error this section is about):
-
-    source fabulorenv/bin/activate && LD_PRELOAD=/usr/lib64/libstdc++.so.6 python main.py
-    source fabulorenv/bin/activate && LD_PRELOAD=/usr/lib64/libstdc++.so.6 pytest tests/ -q
-
-Root fix (not yet done): rebuild fabulorenv without a conda-symlinked
-interpreter, or pin an explicit libstdc++ resolution in the venv activation
-script so this stops requiring a manual prefix every session.
-
-**Known consequence: a rare startup hang (2026-10-30).** The conda Python loads
-`miniconda3/lib/libsqlite3.so.3.51.0`, which has a unix-VFS lock-order deadlock (fixed in 3.51.2):
-one thread opening a WAL connection while another closes one can freeze the process, CPU idle,
-log stopped. Seen once: the main thread in `findReusableFd` (via `_get_conn`) and the playlist
-resolver in `unixLock`/`sqlite3WalClose`, captured with
-`sudo env "PATH=$PATH" py-spy dump --native --pid <pid>`. Dev-only (kill and relaunch). The venv
-rebuild fixes it (system SQLite is 3.54.1); the shipped build's version is a pre-release check in
-TODO.md.
-
-## END OF TEMPORARY
-
-
 **Always activate the venv before running** — do not invoke `fabulorenv/bin/python` directly:
 
 ```bash
 source fabulorenv/bin/activate && python main.py
 ```
 
-Activation sets `LD_LIBRARY_PATH=/home/pryme/Coding/Python/fabulor/fabulorenv/lib/stub`, which
-contains a `libcaca.so.0` shim that resolves a symbol-version conflict
-(`_nc_curscr@NCURSES6_TINFO_5.7.20081102`) between the system's `libcaca` package and its
-`libncursesw`/`libtinfo` packages — confirmed via `objdump -T` to be a genuine broken system
-package mismatch (`libncursesw.so.6` imports `_nc_curscr` but `libtinfow.so.6` doesn't export it;
-only the non-wide `libtinfo.so.6` does). Without the venv's `LD_LIBRARY_PATH`, `import mpv` raises
-`OSError: .../libcaca.so.0: undefined symbol: _nc_curscr, version NCURSES6_TINFO_5.7.20081102`,
-which `player.py`'s top-level `try/except` masks behind a generic "❌ libmpv not found" message —
-so the real cause looks like a missing-library problem when it is actually an `LD_LIBRARY_PATH`
-problem. Setting `LD_LIBRARY_PATH` to other values (e.g. `/usr/lib64`, or PySide6's bundled Qt lib
-dir) does not fix this and can break Qt loading instead — the venv's `lib/stub` shim is the only
-known-working path. This is unrelated to the MPV-init rule below; do not conflate the two.
+`fabulorenv` runs on the system Python (`/usr/bin/python3.13`, SQLite 3.55.0), rebuilt 2026-12-22.
+No `LD_PRELOAD` and no library-path shim are needed: `python main.py` and `pytest tests/ -q` run
+as is after activation. Its predecessor ran on miniconda's Python and needed both, because conda's
+own libraries were loaded in place of the system's (checked 2026-12-22 by loading libmpv in a clean
+environment and by `objdump -T`):
+- conda's `libstdc++.so.6` lacks the GLIBCXX version `/lib64/libopenal.so.1` needs, so `import mpv`
+  failed without `LD_PRELOAD=/usr/lib64/libstdc++.so.6`;
+- conda's `libncursesw.so.6` has no `_nc_curscr@NCURSES6_TINFO_5.7.20081102`, which libmpv's
+  `libcaca.so.0` imports; the system's `libtinfo.so.6` exports it. This was earlier documented here
+  as a broken *system* package pair, which it never was; the venv's `lib/stub/libcaca.so.0` shim
+  only papered over conda's copy;
+- conda's SQLite 3.51.0 has a WAL lock-order deadlock (fixed in 3.51.2): one thread opening a
+  connection while another closes one froze the app at launch about once in six real-app test runs.
+
+If `import mpv` ever fails again, note that `player.py`'s top-level `try/except` masks the real
+`OSError` behind a generic "❌ libmpv not found": read the actual exception before assuming the
+library is missing. The old venv is kept as `fabulorenv-conda/` (git-ignored) for rollback
+(`rm -rf fabulorenv && mv fabulorenv-conda fabulorenv`), to be deleted once the new one has run
+cleanly for a week (TODO.md). The shipped build's SQLite version is a separate pre-release check
+in TODO.md.
 
 To launch the app in the background and capture output without leaving stray processes:
 ```bash

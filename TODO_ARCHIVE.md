@@ -5,6 +5,41 @@ list scannable. Kept, not deleted, per the project's normal practice of not thro
 that isn't fully duplicated in NOTES.md/SESSION.md/a commit message. Order is the same relative
 order these entries had in TODO.md before the split (2026-07-30).
 
+- [2026-12-22, DONE 2026-12-22] **Rebuild fabulorenv on the system Python.** Done as planned below;
+  step 5's checks passed (SQLite 3.55.0, the app and the full suite with no `LD_PRELOAD` or stub),
+  and Pryme's live run passed, `fabulorentr` included. CLAUDE.md's TEMPORARY section is gone and its
+  libcaca paragraph corrected; the real-app tests no longer retry. `fabulorenv-conda/` kept for a
+  week (reminder in TODO.md). Why: the conda Python loads SQLite 3.51.0, whose
+  WAL lock-order deadlock (CLAUDE.md "TEMPORARY" section) hit 1 in 6 real-app test launches on
+  2026-12-22; step 4's launch scan adds background database work to every launch. The system
+  Python 3.13.18 has SQLite 3.55.0.
+  - **What changes:**
+    1. Move the old venv aside, don't delete it: `mv fabulorenv fabulorenv-conda`.
+    2. `/usr/bin/python3.13 -m venv fabulorenv`.
+    3. Fix `requirements.txt` line 1 first: it is `-e git+ssh://…/fabulor.git@954a3fe…`, an old
+       commit; use `-e .` (pyproject.toml exists). Then `pip install -r requirements.txt -r
+       requirements-dev.txt`. Pin what is unpinned to what runs today (old venv, 2026-12-22):
+       pillow 12.2.0, platformdirs 4.9.4; the rest is pinned (PySide6/Addons/Essentials and
+       shiboken6 6.11.0, python-mpv 1.0.8, mutagen 1.47.0, pytest 9.1.0). The old venv also has
+       a separate `mpv==1.0.8` package, which provides the same `mpv.py` as python-mpv: don't
+       carry it over.
+    4. No `lib/stub` shim and no `LD_LIBRARY_PATH` line in `bin/activate` (a fresh venv has neither).
+    5. Verify: `python -c "import sqlite3; print(sqlite3.sqlite_version)"` shows 3.55.0;
+       `python main.py` starts with no `LD_PRELOAD`; `pytest tests/ -q` with no `LD_PRELOAD`,
+       real-app tests included; then Pryme's live run.
+    6. Docs: remove CLAUDE.md's "TEMPORARY: fabulorenv Python is conda-shadowed" section, rewrite
+       the libcaca paragraph in "Running the app" (below), and drop the real-app tests' retry on
+       the SQLite deadlock signature so a stall fails loudly. Pryme's `fabulorentr` shell
+       function (outside the repo) should lose any `LD_PRELOAD`.
+  - **How to go back:** `rm -rf fabulorenv && mv fabulorenv-conda fabulorenv`. Nothing else is
+    tied to the venv: the library DB, settings and caches live in `~/.local`/`~/.config`.
+  - **The two workarounds, checked 2026-12-22** by loading libmpv with `ctypes` in a clean
+    environment (`env -i`): the conda Python fails without `LD_PRELOAD` (conda's libstdc++ lacks
+    GLIBCXX_3.4.36 for `/lib64/libopenal.so.1`) and, with it, still fails on libcaca's
+    `_nc_curscr` (conda ships its own `libncursesw`, the likely shadow). The system Python
+    3.13.18 loads libmpv with neither. So both look like conda artifacts, and CLAUDE.md's
+    attribution of the libcaca failure to a broken *system* package pair looks wrong. Checked at
+    the libmpv-load level only; the app launch and test suite in step 5 settle it.
 - **[2026-09-17, FIXED 2026-11-09] Restart button has jagged edges.** Pryme: it looked off next to
   the other transport buttons, worst with a black icon. Cause: `restart.svg` is an auto-traced path
   (715-unit viewBox) with an outline stroke over its fill (8.1 units, about 0.54px at button size),

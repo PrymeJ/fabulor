@@ -452,7 +452,8 @@ ordering/deferral for book-switch flow stutter", 2026-08-02).
    `tests/test_open_recovery_scans.py`). Quitting during a wait also writes the guarded position
    (`closeEvent`), over any seek target a slider wrote.
 4. The launch small scan, including the last-played-book restore. **Waits for** Pryme's live checks
-   of step 3 and for fabulorenv to be rebuilt on the system Python (SQLite 3.55.0; TODO.md): the
+   of step 3 (passed) and for fabulorenv to be rebuilt on the system Python (done 2026-12-22,
+   SQLite 3.55.0; TODO_ARCHIVE.md): the
    launch scan adds background database work to every launch, the pattern the dev venv's
    SQLite 3.51.0 deadlocks on. The open check's worker reads no database since `b52d5cb`.
 5. The location watcher, plus a follow-up small scan whenever a small scan reports `unsettled`
