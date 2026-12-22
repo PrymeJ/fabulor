@@ -230,7 +230,14 @@ ordering/deferral for book-switch flow stutter", 2026-08-02).
    nothing for that book (`_extract_metadata` returns None), and a stop inside the last book
    reports cancelled. Tests: `tests/test_content_sig.py`, `tests/test_scanner_stop.py`.
 2. Split `run_scan`; the small scan on top; tests, including that a renamed, playing book is
-   relinked and never unloaded.
+   relinked and never unloaded. **Done 2026-12-22, awaiting review:** `d2af1ed` splits `run_scan`
+   into `_discover` / `_location_reachable` / `_flag_missing` / `_extract` / `_write_results` with
+   no behaviour change; the small scan is `ScannerWorker.run_small_scan` (`_settle`,
+   `db.get_content_sig_map`), with `SETTLE_INTERVAL_S` 2.0 and `SETTLE_LIMIT_S` 30.0 as provisional
+   class constants. Tests: `tests/test_small_scan.py`. At the worker layer "never unloaded" is "the
+   old row is never flagged missing"; the unload itself is step 3's (5.1). Not connected to anything
+   yet. Before it: every scan finishes even when it raises (`failed` signal, "Scan failed."
+   banner), and folders whose names SQLite can't store are skipped (`69c3a69`).
 3. The failed-open retry and section 5.1 (needs 7.1 first).
 4. The launch small scan, including the last-played-book restore.
 5. The location watcher.

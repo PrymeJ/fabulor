@@ -69,7 +69,19 @@ name failing the whole scan's write) are older and logged in TODO, not fixed. `9
 stopped mid-book wrote partial data (older than this work); now that book writes nothing, and a stop
 in the last book reports cancelled. `tests/test_scanner_stop.py`, each stop at file 2 of 4.
 
-**Next session starts here:** Pryme reviews the two fixes, then step 2 (split `run_scan`). Pryme's live check before step 3: a deleted playing book's file keeps
+**Review round 4:** both fixes approved. Pryme confirmed the unchecked Latin-1 case: one such folder
+made `apply_scan_writes` raise, nothing was saved, `finished` never came and `is_running()` stayed
+True. `69c3a69`: `run_scan` always finishes (logged traceback, new `failed` signal, "Scan failed."
+banner, buttons re-enabled, a later scan can start; tested through `LibraryScanner`'s real thread),
+and a folder or multi-file book whose names SQLite can't store is skipped with `[SCAN-SKIP]`.
+
+**Step 2, awaiting review:** `d2af1ed` splits `run_scan` (no behaviour change, no test edits);
+the small-scan commit adds `run_small_scan`, 12 tests in `tests/test_small_scan.py`. Flagging gone
+rows before the settle wait (the bug the hold exists for) makes three of them fail. Not pushed:
+pushing wasn't asked for this round.
+
+**Next session starts here:** Pryme reviews step 2. Then step 3 (failed-open retry and 5.1),
+after Pryme's live check that a deleted playing book's file keeps playing through the FUSE mount. Pryme's live check before step 3: a deleted playing book's file keeps
 playing through the FUSE NTFS mount. Still untested from the identity list: Rescan with the drive
 unmounted.
 
