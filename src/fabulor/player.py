@@ -143,6 +143,11 @@ class Player(QObject):
         self._cached_pause: bool = True
         self._cached_speed: float = 1.0
         self._seek_target: float | None = None
+        # The target of a seek that failed to open its file (set where the two error paths
+        # clear _seek_target, cleared by load_book): the app finishes that seek after its
+        # failed-open retry reloads the book (folder-watch spec 5.0, 2026-12-22). Nothing in
+        # the player reads it.
+        self._failed_seek_target: float | None = None
         # Logical position tracking (drift fix). _logical_pos is the position the app
         # BELIEVES it's at — always GLOBAL (like _seek_target), decoupled from mpv's raw
         # per-seek landing imprecision. The time_pos getter returns it when set. Adopted
@@ -686,6 +691,7 @@ class Player(QObject):
         self._cached_time_pos = None
         self._cached_duration = None
         self._seek_target = None
+        self._failed_seek_target = None
         self._logical_pos = None          # new book — getter falls back to raw until first seek/sample
         self._last_raw_global = None
         self._just_settled = False
@@ -918,6 +924,7 @@ class Player(QObject):
             # nothing pending), so the check is made explicit here instead of assumed.
             if self._is_seeking:
                 self._is_seeking = False
+                self._failed_seek_target = self._seek_target
                 self._seek_target = None
                 self._logical_pos = None
                 self._last_raw_global = None
@@ -1056,6 +1063,7 @@ class Player(QObject):
         state" (2026-07-14).
         """
         self._is_seeking = False
+        self._failed_seek_target = self._seek_target
         self._seek_target = None
         self._logical_pos = None
         self._last_raw_global = None

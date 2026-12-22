@@ -1,3 +1,4 @@
+import os
 import sqlite3
 from pathlib import Path
 from datetime import datetime, timedelta
@@ -477,12 +478,15 @@ class LibraryDB:
 
         ``relinks``: [(meta, row)] — ``row`` is the gone books row (id, path), ``meta`` the
         new folder's extracted metadata. ``candidates``: [(new_path, old_id, reason)].
-        Returns the old scanner-thumbnail files the relinks orphaned (to delete after commit).
+        Returns (orphaned, cover_changes): the scanner-thumbnail files the relinks orphaned (to
+        delete after commit), and [(new_path, active_file_path)] for each relinked book whose
+        active cover file changed, so the Library can reload its picture.
         """
         from datetime import datetime
         from .library.relink import swap_prefix
         now = datetime.now().isoformat()
         orphaned_thumbs = []
+        cover_changes = []
         with self._get_conn() as conn:
             for meta, row in relinks:
                 old, new, book_id = row["path"], meta["path"], row["id"]
@@ -502,22 +506,41 @@ class LibraryDB:
                 #    the folder has art. The old row's covers are the ones to keep (active flag,
                 #    user covers); the extraction-made rows only donate their thumbnail path.
                 new_rows = [dict(r) for r in conn.execute(
-                    "SELECT id, file_path, is_locked FROM book_covers WHERE book_path = ?", (new,))]
+                    "SELECT id, file_path, is_locked, is_active FROM book_covers "
+                    "WHERE book_path = ?", (new,))]
                 old_rows = [dict(r) for r in conn.execute(
                     "SELECT id, file_path, is_locked, is_active FROM book_covers "
                     "WHERE book_path = ?", (old,))]
                 if old_rows:
                     new_thumb = next((r["file_path"] for r in new_rows if r["is_locked"]), None)
                     conn.execute("DELETE FROM book_covers WHERE book_path = ?", (new,))
+                    new_thumb_used = False
                     for r in old_rows:
-                        if r["is_locked"] and new_thumb:
-                            if r["file_path"] != new_thumb and "thumbnails_v2" in (r["file_path"] or ""):
-                                orphaned_thumbs.append(r["file_path"])
+                        old_fp = r["file_path"] or ""
+                        # A rename must not change the picture (Pryme, 2026-12-22: Doctor
+                        # Zhivago's locked cover went from thumbnails/<hash>.jpg, the art inside
+                        # the MP3s, to thumbnails_v2/<hash>.jpg, made from the folder's
+                        # cover.jpg). The new thumbnail replaces the locked one only when that
+                        # one is itself a current-scanner thumbnail (thumbnails_v2, made from
+                        # the same files in the same order) or its file is gone. A book added
+                        # before 89f0595 keeps its thumbnails/ file.
+                        take_new = (r["is_locked"] and new_thumb and new_thumb != old_fp
+                                    and ("thumbnails_v2" in old_fp or not os.path.exists(old_fp)))
+                        if take_new:
+                            if "thumbnails_v2" in old_fp:
+                                orphaned_thumbs.append(old_fp)
                             path_now = new_thumb
+                            new_thumb_used = True
                         else:
                             path_now = swap_prefix(r["file_path"], old, new)
+                        if r["is_active"] and path_now != r["file_path"]:
+                            cover_changes.append((new, path_now))
                         conn.execute("UPDATE book_covers SET book_path = ?, file_path = ? "
                                      "WHERE id = ?", (new, path_now, r["id"]))
+                    if new_thumb and not new_thumb_used:
+                        orphaned_thumbs.append(new_thumb)     # made by this scan, not taken
+                else:
+                    cover_changes += [(new, r["file_path"]) for r in new_rows if r["is_active"]]
                 # 5. The audit trail: a wrong relink can't be undone by a later scan.
                 conn.execute("INSERT INTO book_relinks (book_id, old_path, new_path, relinked_at) "
                              "VALUES (?, ?, ?, ?)", (book_id, old, new, now))
@@ -532,7 +555,7 @@ class LibraryDB:
                     "INSERT OR IGNORE INTO book_copy_candidates "
                     "(new_book_id, old_book_id, reason, created_at) VALUES (?, ?, ?, ?)",
                     (r[0], old_id, reason, now))
-        return orphaned_thumbs
+        return orphaned_thumbs, cover_changes
 
     def get_book(self, path):
         """Retrieves a single book's metadata by its path."""

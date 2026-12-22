@@ -593,3 +593,88 @@ def test_real_extraction_cover_thumbnail_follows_the_move(tmp_path, monkeypatch)
     assert os.path.exists(covers[0]["file_path"])
     assert not os.path.exists(old_thumb)
     assert db.get_covers_for_book(str(old)) == []
+
+
+# --- A rename must not change the picture (Pryme's live check, 2026-12-22) -------------------
+
+def _covered_book(tmp_path, monkeypatch):
+    from PIL import Image
+    cache = tmp_path / "cache"
+    monkeypatch.setattr(scanner_mod.platformdirs, "user_cache_dir", lambda *a, **k: str(cache))
+    db_path = str(tmp_path / "library.db")
+    db = LibraryDB(db_path)
+    loc = tmp_path / "books"
+    loc.mkdir()
+    db.add_scan_location(str(loc))
+    old = loc / "Boris Pasternak - Doctor Zhivago"
+    old.mkdir()
+    _write_mp3(old / "01.mp3", 40)
+    _write_mp3(old / "02.mp3", 40)
+    Image.new("RGB", (60, 90), (200, 30, 30)).save(old / "cover.jpg")   # the folder's art
+    ScannerWorker(db_path).run_scan()
+    return db, db_path, loc, old, cache
+
+
+def test_a_pre_89f0595_locked_cover_survives_a_rename(tmp_path, monkeypatch):
+    """Doctor Zhivago: its locked cover was thumbnails/<hash>.jpg (the art inside the MP3s);
+    a rename replaced it with thumbnails_v2/<hash>.jpg made from cover.jpg. The locked
+    cover, an added cover that isn't active, and the active choice must all be unchanged.
+    The scanner's order (cover.jpg before the art inside the files) is left as it is."""
+    from PIL import Image
+    db, db_path, loc, old, cache = _covered_book(tmp_path, monkeypatch)
+    legacy = cache / "thumbnails" / "a25b-legacy.jpg"
+    legacy.parent.mkdir(parents=True)
+    Image.new("RGB", (60, 90), (20, 20, 160)).save(legacy)                # different art
+    [locked] = db.get_covers_for_book(str(old))
+    v2_made_at_scan = locked["file_path"]
+    with db._get_conn() as c:
+        c.execute("UPDATE book_covers SET file_path = ? WHERE id = ?", (str(legacy), locked["id"]))
+    added = tmp_path / "covers" / "added_1.jpg"
+    added.parent.mkdir()
+    Image.new("RGB", (60, 90), (20, 160, 20)).save(added)
+    added_id = db.upsert_cover(book_path=str(old), file_path=str(added), is_locked=False,
+                               is_active=False, fit_mode="fit", sort_order=1)
+    os.remove(v2_made_at_scan)                       # as if made by the old scanner only
+
+    new = loc / "Boris Pasternak - Doctor Zhivago (Unabridged)"
+    shutil.move(str(old), str(new))
+    worker = ScannerWorker(db_path)
+    changes = []
+    worker.covers_changed.connect(changes.extend)
+    worker.run_scan()
+
+    covers = {c["id"]: c for c in db.get_covers_for_book(str(new))}
+    assert set(covers) == {locked["id"], added_id}
+    assert covers[locked["id"]]["file_path"] == str(legacy) and covers[locked["id"]]["is_active"]
+    assert covers[added_id]["file_path"] == str(added) and not covers[added_id]["is_active"]
+    assert os.path.exists(legacy)
+    assert changes == [], "the active cover didn't change"
+    made = [p for p in (cache / "thumbnails_v2").iterdir()] if (cache / "thumbnails_v2").exists() else []
+    assert made == [], "the thumbnail this scan made and didn't use is deleted"
+
+
+def test_a_current_thumbnail_is_replaced_and_the_library_told(tmp_path, monkeypatch):
+    db, db_path, loc, old, cache = _covered_book(tmp_path, monkeypatch)
+    [locked] = db.get_covers_for_book(str(old))
+    new = loc / "Boris Pasternak - Doctor Zhivago (Unabridged)"
+    shutil.move(str(old), str(new))
+    worker = ScannerWorker(db_path)
+    changes = []
+    worker.covers_changed.connect(changes.extend)
+    worker.run_scan()
+    [cover] = db.get_covers_for_book(str(new))
+    assert cover["file_path"] != locked["file_path"] and "thumbnails_v2" in cover["file_path"]
+    assert changes == [(str(new), cover["file_path"])]
+
+
+def test_a_locked_cover_whose_file_is_gone_takes_the_new_thumbnail(tmp_path, monkeypatch):
+    db, db_path, loc, old, cache = _covered_book(tmp_path, monkeypatch)
+    [locked] = db.get_covers_for_book(str(old))
+    with db._get_conn() as c:
+        c.execute("UPDATE book_covers SET file_path = ? WHERE id = ?",
+                  (str(cache / "thumbnails" / "gone.jpg"), locked["id"]))
+    new = loc / "Boris Pasternak - Doctor Zhivago (Unabridged)"
+    shutil.move(str(old), str(new))
+    ScannerWorker(db_path).run_scan()
+    [cover] = db.get_covers_for_book(str(new))
+    assert "thumbnails_v2" in cover["file_path"] and os.path.exists(cover["file_path"])

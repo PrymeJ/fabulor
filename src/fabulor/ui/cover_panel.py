@@ -642,9 +642,9 @@ class CoverPanel(QWidget):
         book_hash = _book_hash(self._book_path)
 
         # Save as JPEG
-        from ..library.cover_manager import get_covers_dir
+        from ..library.cover_manager import unused_cover_path
         try:
-            dest_path_obj = get_covers_dir() / f"{book_hash}_{slot_index}.jpg"
+            dest_path_obj = unused_cover_path(book_hash, slot_index)
             saved = img.save(str(dest_path_obj), "JPEG")
             dest_path = str(dest_path_obj) if saved else None
         except Exception:

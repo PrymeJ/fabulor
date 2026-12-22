@@ -25,6 +25,7 @@ REAL = [
     "_open_state_init", "_guard_on_for", "_set_open_guard", "_write_position",
     "_release_open_guard", "_end_failed_open", "_playing_at_failure", "_stored_position",
     "_waiting_state_for", "_on_sleep_timer_expired", "_resume_session_when_playing",
+    "_finish_failed_seek", "_drop_failed_seek", "_on_relinked_covers_changed",
     "_show_looking_banner", "_cancel_open_wait", "_begin_current_retry", "_begin_select_retry",
     "_on_open_retry_resolved", "_reload_current", "_reload_succeeded", "_open_not_relinked",
     "_drive_unavailable", "_on_failed_open_checked", "_get_current_position",
@@ -479,3 +480,70 @@ def test_a_second_missing_pick_not_found_unloads_the_dead_loaded_book(tmp_path, 
     assert mw.marked_missing == [other.path], "only the pick is flagged"
     assert mw.current_file == "" and not mw.config.last_book_cleared
     assert ("close", 1234.5) in mw.session_recorder.events
+
+
+# --- Review round 11 (2026-12-22) -------------------------------------------------------------
+
+def _seeking_player(mw, target):
+    mw.player._failed_seek_target = target
+    mw.player.seeks = []
+    mw.player.seek_async = lambda pos: mw.player.seeks.append(pos)
+    mw.player._vt_restore_pending = None
+
+
+def test_a_failed_seek_is_finished_once_the_reload_has_settled(tmp_path, monkeypatch):
+    db, loc, book = _library(tmp_path, "gone")
+    mw = _mw(db, book, monkeypatch)
+    _seeking_player(mw, 2500.0)
+    mw._on_load_failed("Failed to open")
+    assert mw.player._failed_seek_target is None, "taken by the app"
+    mw._on_open_retry_resolved(mw._open_intent["token"], _book_id(mw), str(book))
+    assert mw.config.positions[_book_id(mw)] == 1234.5, "reloads at the guarded position"
+    mw.player.is_seeking = True                      # the restore's own seek in flight
+    mw._reload_succeeded()
+    assert mw.player.seeks == [], "waits for the restore to settle"
+    mw.player.is_seeking = False
+    mw._finish_failed_seek()
+    assert mw.player.seeks == [2500.0]
+
+
+def test_a_failed_boundary_has_no_seek_to_finish(tmp_path, monkeypatch):
+    db, loc, book = _library(tmp_path, "gone")
+    mw = _mw(db, book, monkeypatch)
+    _seeking_player(mw, None)
+    mw._on_load_failed("Failed to open")
+    mw._on_open_retry_resolved(mw._open_intent["token"], _book_id(mw), str(book))
+    mw._reload_succeeded()
+    assert mw.player.seeks == []
+
+
+def test_a_seek_control_during_the_wait_drops_the_failed_seek(tmp_path, monkeypatch):
+    db, loc, book = _library(tmp_path, "gone")
+    mw = _mw(db, book, monkeypatch)
+    _seeking_player(mw, 2500.0)
+    mw._on_load_failed("Failed to open")
+    mw.player.save_seek_position = lambda *a, **k: False
+    mw.config.get_undo_duration = lambda: 3
+    mw.player.speed = 1.0
+    MainWindow._trigger_undo(mw, 100.0, 130.0)       # every seek control calls this
+    mw._on_open_retry_resolved(mw._open_intent["token"], _book_id(mw), str(book))
+    mw._reload_succeeded()
+    assert mw.player.seeks == []
+
+
+def test_picking_another_book_drops_the_failed_seek(tmp_path, monkeypatch):
+    db, loc, book = _library(tmp_path, "gone")
+    mw = _mw(db, book, monkeypatch)
+    _seeking_player(mw, 2500.0)
+    mw._on_load_failed("Failed to open")
+    mw._cancel_open_wait()
+    assert mw._open_intent is None and mw._finish_seek is None
+
+
+def test_a_relink_that_changes_the_cover_refreshes_the_library_not_the_main_cover(
+        tmp_path, monkeypatch):
+    db, loc, book = _library(tmp_path)
+    mw = _mw(db, book, monkeypatch)
+    mw._on_relinked_covers_changed([(str(book), "/cache/thumbnails_v2/new.jpg")])
+    mw.library_panel.refresh_book_cover.assert_called_once_with(str(book))
+    assert not mw._on_active_cover_changed.called, "no main-cover reload, no theme fade"

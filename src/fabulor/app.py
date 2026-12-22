@@ -632,6 +632,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
 
         self.scanner.progress.connect(self.library_controller._on_scan_progress)
         self.scanner.books_relinked.connect(self._on_books_relinked)
+        self.scanner.covers_changed.connect(self._on_relinked_covers_changed)
         self.scanner.failed.connect(self.library_controller._on_scan_failed)
         self.scanner.finished.connect(self.library_controller._on_scan_finished)
         # Failed-open retry (review/Spec_261222_folder_watch.md 5.0). Created after the
@@ -2438,7 +2439,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             self.config.set_last_book_id(self.db.get_book_id(path)),
             self.library_panel.set_playing_path(path),
             self.library_panel.set_is_playing(False),
-            self._load_cover_art(path),
+            self._load_cover_art_for_switch(path, reload),
             self._note_player_load(path),
             self.player.load_book(path, start_paused=start_paused),
             # Re-run the chrome gate now that current_file is set: with has_book=True,
@@ -2733,8 +2734,13 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             self.session_recorder.pause()
         self._failed_check_token += 1
         token = self._failed_check_token
+        # The target of a user seek whose file failed to open (the player keeps it where
+        # its error paths clear _seek_target). None for a failed file boundary.
+        seek_target = getattr(self.player, "_failed_seek_target", None)
+        self.player._failed_seek_target = None
         self._pending_failed_check = {"token": token, "book_id": book_id,
-                                      "playing": self._playing_at_failure()}
+                                      "playing": self._playing_at_failure(),
+                                      "seek_target": seek_target}
         run_check_async(self.db, self.current_file, token,
                         lambda t, r: self._on_failed_open_checked(t, r, reason, book_id))
 
@@ -2823,6 +2829,9 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         # True once this load's position is known (restored, or saved by the tick). Until
         # then _last_saved_pos may be a default, so the guard takes the stored position.
         self._load_pos_known = False
+        # {"book_id", "target"}: a user seek that failed with the file open, issued after
+        # the retry's reload has restored and settled (spec 5.0, 2026-12-22).
+        self._finish_seek = None
 
     def _guard_on_for(self, book_id):
         g = getattr(self, "_open_guard", None)
@@ -2921,11 +2930,12 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             self._dismiss_status_banner()
         self._reload_pending = None
         self._pending_failed_check = None
+        self._finish_seek = None
         self._failed_check_token += 1
         self._restart_check_token += 1
         self._resume_check_token += 1
 
-    def _begin_current_retry(self, kind, playing):
+    def _begin_current_retry(self, kind, playing, seek_target=None):
         """The loaded book can't be opened: guard its position, pause its session, and
         ask for a small scan."""
         book_id = self._current_book_id()
@@ -2940,7 +2950,8 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         self._show_looking_banner()
         token = self._open_retry.start(book_id)
         self._open_intent = {"token": token, "kind": kind, "book_id": book_id,
-                             "path": self.current_file, "playing": playing}
+                             "path": self.current_file, "playing": playing,
+                             "seek_target": seek_target}
 
     def _begin_select_retry(self, path):
         """A Library pick of a book that can't be opened (Pryme): the previous book keeps
@@ -2977,16 +2988,18 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         playing = intent["playing"]
         restart = intent["kind"] == "restart"
         pos = 0.0 if restart else self._open_guard["pos"]
-        self._reload_current(new_path, playing, pos, restart=restart)
+        self._reload_current(new_path, playing, pos, restart=restart,
+                             seek_target=intent.get("seek_target"))
 
-    def _reload_current(self, path, playing, pos, restart=False):
+    def _reload_current(self, path, playing, pos, restart=False, seek_target=None):
         """Reload the loaded book at ``pos`` (written to config and the DB first), once. The
         guard stays on until mpv has loaded the file (_reload_succeeded)."""
         book_id = self._current_book_id()
         if self._open_guard is not None:
             self._open_guard["pos"] = pos
         self._write_position(book_id, pos, allow_zero=restart)
-        self._reload_pending = {"book_id": book_id, "playing": playing}
+        self._reload_pending = {"book_id": book_id, "playing": playing,
+                                "seek_target": seek_target}
         logger.warning(f"[OPEN-RELOAD] book_id={book_id} path={path!r} pos={pos:.1f} "
                        f"playing={playing}")
         self._on_book_selected_from_library(path, reload=True, start_paused=not playing)
@@ -3010,6 +3023,35 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             self._resume_session_when_playing(pending["book_id"])
         else:
             self.library_panel.set_is_playing(False)
+        if pending.get("seek_target") is not None:
+            # Finish the user's seek: reloaded at the guarded position first, so a failure
+            # of this seek's own file still leaves that position standing.
+            self._finish_seek = {"book_id": pending["book_id"], "target": pending["seek_target"],
+                                 "playing": pending["playing"]}
+            self._finish_failed_seek()
+
+    def _finish_failed_seek(self, tries=50):
+        """Issue the seek that failed, once the reload's restore has settled (no seek in
+        flight, no multi-file restore pending) and, for a book coming back playing, once the
+        player reports playing: a long MP3 seek's stop-and-load keeps whatever pause state it
+        reads, so issued before the unpause reached player.pause it landed paused (found by
+        the real-app test, 2026-12-22). Polled for up to ~5 s; dropped if the user seeks or
+        picks another book meanwhile."""
+        fs = self._finish_seek
+        if fs is None or fs["book_id"] != self._current_book_id():
+            self._finish_seek = None
+            return
+        settled = (not self.player.is_seeking
+                   and getattr(self.player, "_vt_restore_pending", None) is None
+                   and (not fs.get("playing") or not self.player.pause))
+        if settled:
+            self._finish_seek = None
+            logger.warning(f"[OPEN-RELOAD] finishing the user's seek to {fs['target']:.1f}")
+            self.player.seek_async(fs["target"])
+        elif tries > 0:
+            QTimer.singleShot(100, lambda: self._finish_failed_seek(tries - 1))
+        else:
+            self._finish_seek = None
 
     def _resume_session_when_playing(self, book_id, tries=30):
         """Resume the listening session only once playback has really started: the pause
@@ -3064,17 +3106,19 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             return                                   # moved on since: ignore
         self._pending_failed_check = None
         playing = pending["playing"]
+        seek_target = pending.get("seek_target")
         logger.warning(f"[OPEN-CHECK] book_id={book_id} result={result} reason={reason!r} "
                        f"path={self.current_file!r} relinked_since_load="
                        f"{book_id in self._relinked_since_load}")
         if result == open_check.UNREACHABLE:
             self._drive_unavailable(book_id, self.current_file)
         elif result == open_check.MISSING:
-            self._begin_current_retry("reload", playing)
+            self._begin_current_retry("reload", playing, seek_target)
         elif book_id in self._relinked_since_load:
             # The check passes because a relink landed first: reload once, don't flag.
             self._relinked_since_load.discard(book_id)
-            self._reload_current(self.current_file, playing, self._open_guard["pos"])
+            self._reload_current(self.current_file, playing, self._open_guard["pos"],
+                                 seek_target=seek_target)
         else:
             self._end_failed_open()
             self._update_status_banner_ui(text=f"Failed to load: {reason.rstrip('.')}.",
@@ -3100,6 +3144,17 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         self.stats_panel.refresh_current_tab()
         self._reload_excluded_books()
         self.library_controller.apply_current_state()
+
+    def _on_relinked_covers_changed(self, changes):
+        """A relink changed books' active cover files: reload them like any active-cover
+        change (Pryme, 2026-12-22: the Library kept the old picture until a restart while
+        the main window and Book Detail showed the new one)."""
+        # Not _on_active_cover_changed: for the loaded book that re-applies the main cover,
+        # and so the cover-art theme with fresh jitter, a fade in the middle of playback.
+        for book_path, file_path in changes:
+            self.library_panel.refresh_book_cover(book_path)
+            self.stats_panel.on_cover_changed(book_path, file_path)
+        self.tags_panel.refresh_books()
 
     def _current_book_id(self):
         """books.id of the loaded book, or None when nothing is loaded. Per-book settings are
@@ -4400,6 +4455,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         book = self.db.get_book(file_path)
         active = self.db.get_active_cover(file_path)
         self._cover_fit_mode = active['fit_mode'] if active else 'fit'
+        self._shown_cover_identity = self._cover_identity(file_path)
 
         active_path   = active['file_path'] if active else None
         fallback_path = book.cover_path if book else None
@@ -4429,6 +4485,30 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             self._apply_main_cover(pixmap)
         else:
             self._show_no_cover_state(book)
+
+    def _cover_identity(self, file_path):
+        """What the main window's cover shows for this book: (book id, fit mode, an md5 of
+        the picture file's bytes). By content, not path: a relink usually renames the
+        scanner thumbnail while the picture stays the same."""
+        import hashlib
+        book = self.db.get_book(file_path)
+        active = self.db.get_active_cover(file_path)
+        source = (active['file_path'] if active else None) or (book.cover_path if book else None)
+        try:
+            with open(source, 'rb') as fh:
+                digest = hashlib.md5(fh.read()).hexdigest()
+        except (OSError, TypeError):
+            digest = source
+        return (book.id if book else None, active['fit_mode'] if active else 'fit', digest)
+
+    def _load_cover_art_for_switch(self, path, reload):
+        """A reload after a failed open (spec 5.0) skips the cover when the picture is the
+        one already shown: reloading it re-applies the cover-art theme, which is built with
+        random jitter, so it would start a theme fade for nothing (Pryme, 2026-12-22)."""
+        if reload and self._cover_identity(path) == getattr(self, "_shown_cover_identity", None):
+            logger.warning("[OPEN-RELOAD] cover unchanged: not reloaded, no theme fade")
+            return
+        self._load_cover_art(path)
 
     def _show_no_cover_state(self, book) -> None:
         """Clear cover state and show the placeholder + text metadata for a
@@ -4828,6 +4908,14 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
                     self.session_recorder.resume()
         self._trigger_undo(old_pos, self.player.time_pos or 0)
 
+    def _drop_failed_seek(self):
+        """The user pressed a seek control: a failed seek still waiting to be finished
+        (spec 5.0) is dropped, theirs wins."""
+        self._finish_seek = None
+        waiting = self._waiting_state_for(self._current_book_id())
+        if waiting is not None:
+            waiting["seek_target"] = None
+
     def _trigger_undo(self, old_pos, new_pos, threshold=None):
         """Slides in the floating undo button.
 
@@ -4849,7 +4937,11 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         distance" (the long-skip buttons) — passing 0.0 here still routes
         through save_seek_position so the anchor-capture/coalescing behavior
         stays identical, it just never suppresses the overlay.
+
+        Every seek control calls this, so it is also where a failed seek still waiting to
+        be finished after a retry is dropped (_drop_failed_seek, spec 5.0).
         """
+        self._drop_failed_seek()
         duration = self.config.get_undo_duration()
         if threshold is None:
             speed = self.player.speed or 1.0

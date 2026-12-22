@@ -79,10 +79,10 @@ def test_a_failed_long_mp3_seek_comes_back_playing_and_counts_listening(tmp_path
 
 def test_a_failed_long_mp3_seek_never_costs_the_position(tmp_path_factory):
     r = _run("mp3_long_seek", tmp_path_factory)
-    before = r["before"]
+    # Either side of the failed seek (and, once it is finished, where it went plus playback),
+    # never 0 because of the failure.
     for where in ("config", "db"):
-        assert 0 < r["stored"][where] <= before + 121, \
-            "either side of the failed seek, never 0 because of the failure"
+        assert 0 < r["stored"][where] <= r["target"] + 15
 
 
 def test_play_during_the_failed_open_check_flips_how_it_comes_back(tmp_path_factory):
@@ -116,3 +116,32 @@ def test_quitting_during_the_banner_writes_the_guarded_position(tmp_path_factory
     assert r["guard_pos"] == pytest.approx(r["saved_before"]) and r["guard_pos"] > 0
     assert r["stored"]["config"] == pytest.approx(r["guard_pos"])
     assert r["stored"]["db"] == pytest.approx(r["guard_pos"])
+
+
+# --- Review round 11 (2026-12-22, Pryme's live checks) -----------------------------------------
+
+def test_the_users_failed_seek_is_finished_after_the_retry(tmp_path_factory):
+    """Pryme had to skip again after each retry. The reload restores the guarded position,
+    then the original seek is issued."""
+    r = _run("mp3_long_seek", tmp_path_factory)
+    assert r["recovered"] and r["seek_landed"]
+    assert r["target"] - 1 <= r["after_seek"] <= r["target"] + 10
+
+
+def test_a_same_cover_reload_starts_no_theme_fade(tmp_path_factory):
+    """The cover-art theme is built with random jitter, so re-applying the same cover on a
+    reload faded the whole window for nothing."""
+    r = _run("reload_no_fade", tmp_path_factory)
+    assert r["played"] and r["recovered"]
+    assert r["fades"] == 0
+
+
+def test_a_fade_never_snapshots_the_banner(tmp_path_factory):
+    """The snapshot's copy of a sliding banner faded while the live one slid out under the
+    overlay, seen only through the cut-outs. The snapshot now matches the screen without
+    the banner, and the live banner is above the overlay."""
+    r = _run("banner_snapshot", tmp_path_factory)
+    assert r["banner_on_screen"], "the banner was still sliding out at the snapshot"
+    assert r["equal_without_banner"] == r["pixels"]
+    assert r["equal_with_banner"] < r["pixels"]
+    assert r["banner_above_overlay"]

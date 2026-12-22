@@ -144,10 +144,97 @@ def main():
             and mw._reload_pending is None and mw._open_intent is None, 30)
         settle(1.5)
         out["before"] = before
+        out["target"] = before + 120
+        # The finished seek is itself a long MP3 seek (stop-and-load, which pauses for the
+        # reload): wait until it has landed and is playing before measuring.
+        out["seek_landed"] = wait_until(
+            lambda: (mw.player.time_pos or 0) > out["target"] - 1 and not mw.player.pause
+            and not mw.player.mp3_seek_reload_pending, 15)
+        settle(1)
+        out["after_seek"] = mw.player.time_pos
         out["paused"] = bool(mw.player.pause)
         out["segment_running"] = mw.session_recorder._session_segment_start is not None
         out["time_pos"] = mw.player.time_pos
         out["stored"] = stored(book_id)
+
+    elif scenario == "reload_no_fade":
+        # The cover-art theme on and a cover.jpg: a reload of the same book after a retry
+        # must not start a theme fade (the cover theme has random jitter), and no fade may
+        # snapshot the banner.
+        from PIL import Image
+        book = make_book("A - Single", 1, 240)
+        Image.new("RGB", (300, 450), (30, 140, 200)).save(os.path.join(book, "cover.jpg"))
+        ScannerWorker(str(db.db_path)).run_scan()
+        book_id = save_position(book, 20.0)
+        config.set_cover_art_theme_mode("with_pool")
+        mw = start()
+        wait_until(lambda: mw.player.time_pos is not None, 10)
+        settle(2)
+        tm = mw.theme_manager
+        fades = []
+        real_fade = tm._do_fade_with_slider_animation
+
+        def counting_fade(*a, **kw):
+            fades.append(mw.status_banner.isVisible())
+            return real_fade(*a, **kw)
+
+        tm._do_fade_with_slider_animation = counting_fade
+        mw.toggle_play_pause()
+        out["played"] = wait_playing(mw)
+        settle(1.5)
+        fades.clear()
+        renamed = book + " (Unabridged)"
+        os.rename(book, renamed)
+        mw.player.seek_async(mw.player.time_pos + 120)
+        out["recovered"] = wait_until(
+            lambda: mw.current_file == renamed and mw._open_guard is None
+            and mw._reload_pending is None and mw._open_intent is None, 30)
+        settle(2)
+        out["fades"] = len(fades)
+
+    elif scenario == "banner_snapshot":
+        # A Library pick found by its retry: the banner is dismissed, then the switch's cover
+        # theme fades while the banner still slides out. Compare the fade's snapshot with
+        # the screen just before, with and without the banner.
+        from PIL import Image
+        from PySide6.QtCore import QRect
+        from PySide6.QtGui import QPixmap
+        book = make_book("A - Single", 1, 240)
+        Image.new("RGB", (300, 450), (30, 140, 200)).save(os.path.join(book, "cover.jpg"))
+        ScannerWorker(str(db.db_path)).run_scan()
+        save_position(book, 20.0)
+        config.set_cover_art_theme_mode("with_pool")
+        mw = start()
+        wait_until(lambda: mw.player.time_pos is not None, 10)
+        settle(2)
+        tm, b = mw.theme_manager, mw.status_banner
+        real_fade = tm._do_fade_with_slider_animation
+        rec = {}
+
+        def probe(*a, **kw):
+            part = QRect(b.pos(), b.size()).intersected(mw.rect())
+            rec["banner_on_screen"] = b.isVisible() and not part.isEmpty()
+            with_b = mw.grab(part).toImage()
+            b.hide()
+            without_b = mw.grab(part).toImage()
+            b.show()
+            real_fade(*a, **kw)
+            snap = tm._fade_overlay.pixmap().copy(part).toImage()
+            px = [(x, y) for x in range(snap.width()) for y in range(snap.height())]
+            rec["equal_with_banner"] = sum(snap.pixel(x, y) == with_b.pixel(x, y) for x, y in px)
+            rec["equal_without_banner"] = sum(snap.pixel(x, y) == without_b.pixel(x, y)
+                                              for x, y in px)
+            rec["pixels"] = len(px)
+            kids = mw.children()
+            rec["banner_above_overlay"] = kids.index(b) > kids.index(tm._fade_overlay)
+
+        tm._do_fade_with_slider_animation = probe
+        mw._show_looking_banner()
+        settle(1.5)
+        mw._dismiss_status_banner()
+        tm.apply_cover_theme(QPixmap(os.path.join(book, "cover.jpg")))
+        settle(1)
+        out.update(rec)
 
     elif scenario == "play_during_check":
         book = make_book("A - Single", 1, 240)

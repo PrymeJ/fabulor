@@ -1719,7 +1719,18 @@ class ThemeManager(QObject):
                     'notch': QColor(s.notch_color),
                 }
 
+        # The status banner is kept out of the snapshot and raised above the overlay below:
+        # caught mid-slide (a retry's "Looking for the moved book…" dismissed right before a
+        # switch's cover theme), the snapshot's copy faded while the live banner slid out
+        # underneath, seen only through the cut-outs (Pryme, 2026-12-22; confirmed on the
+        # real app: the snapshot matched the screen with the banner, 10800/10800 pixels).
+        banner = getattr(mw, 'status_banner', None)
+        banner_shown = banner is not None and banner.isVisible()
+        if banner_shown:
+            banner.hide()
         pix = mw.grab()
+        if banner_shown:
+            banner.show()
         self._fade_overlay.setPixmap(pix)
         self._fade_overlay.setGeometry(mw.rect())
 
@@ -1773,6 +1784,10 @@ class ThemeManager(QObject):
         self._mark_theme_applied(theme_name, hover)
         # New background under vol_stack, now that the new stylesheet is in place.
         self._grab_vol_backing_new()
+        if banner_shown:
+            # The live banner moves on top of the fading snapshot. After the vol backing
+            # grab, which re-raises the overlay.
+            banner.raise_()
 
         # Track the in-flight fade so it can be completed cleanly if a panel
         # opens before it finishes (see complete_main_fade). _fade_in_flight

@@ -87,6 +87,9 @@ class ScannerWorker(QObject):
     # finished(processed, True), so the main thread can report a failure rather than a
     # success or a user cancel. finished is still emitted exactly once.
     failed = Signal(str)
+    # [(book_path, active_cover_file)] for relinked books whose active cover file changed,
+    # after books_relinked: the Library caches pictures by book id and must reload them.
+    covers_changed = Signal(list)
     # The small scan's report, emitted just before finished: lists of what it relinked
     # ((book_id, old_path, new_path)), inserted, re-read, flagged missing, held back
     # (spec 4.2) and left unsettled. Launch uses it to skip a refresh when nothing
@@ -655,7 +658,7 @@ class ScannerWorker(QObject):
 
         pairs, candidates = relink.match(new_folders, gone)
         relinked = {meta["path"] for meta, _ in pairs}
-        orphaned = db.apply_scan_writes(
+        orphaned, cover_changes = db.apply_scan_writes(
             [m for m in pending if m["path"] not in relinked],
             pairs,
             [(meta["path"], row["id"], reason) for meta, row, reason in candidates],
@@ -669,6 +672,8 @@ class ScannerWorker(QObject):
             for meta, row in pairs:
                 logger.warning(f"[RELINK] book_id={row['id']} {row['path']!r} -> {meta['path']!r}")
             self.books_relinked.emit([(row["id"], row["path"], meta["path"]) for meta, row in pairs])
+        if cover_changes:
+            self.covers_changed.emit(cover_changes)
         return [(row["id"], row["path"], meta["path"]) for meta, row in pairs]
 
     @staticmethod
@@ -971,6 +976,7 @@ class LibraryScanner(QObject):
     progress = Signal(int, int)
     finished = Signal(int, bool)  # total_processed, cancelled
     books_relinked = Signal(list)  # relayed from ScannerWorker; arrives before finished
+    covers_changed = Signal(list)  # relayed from ScannerWorker; after books_relinked
     failed = Signal(str)           # relayed from ScannerWorker; arrives before finished
     small_scan_result = Signal(dict)         # arrives before small_scan_finished
     small_scan_failed = Signal(str)          # arrives before small_scan_finished
@@ -1045,6 +1051,7 @@ class LibraryScanner(QObject):
         self.worker = ScannerWorker(self.db_path, force_refresh=force_refresh, locations=locations)
         self.worker.moveToThread(self._worker_thread)
         self.worker.books_relinked.connect(self.books_relinked.emit)
+        self.worker.covers_changed.connect(self.covers_changed.emit)
         if mode == "full":
             self._worker_thread.started.connect(self.worker.run_scan)
             self.worker.progress.connect(self.progress.emit)
