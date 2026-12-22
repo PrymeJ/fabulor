@@ -172,6 +172,9 @@ class _FakeScanner:
     def is_running(self):
         return False
 
+    def is_full_scan_running(self):
+        return False
+
 
 class _FakeAnimation:
     """Stands in for library_panel_animation — records calls, never actually ticks.

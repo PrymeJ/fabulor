@@ -87,6 +87,12 @@ class ScannerWorker(QObject):
     # finished(processed, True), so the main thread can report a failure rather than a
     # success or a user cancel. finished is still emitted exactly once.
     failed = Signal(str)
+    # The small scan's report, emitted just before finished: lists of what it relinked
+    # ((book_id, old_path, new_path)), inserted, re-read, flagged missing, held back
+    # (spec 4.2) and left unsettled. Launch uses it to skip a refresh when nothing
+    # changed; the watcher uses "unsettled" to schedule another scan (a long copy sends
+    # no further events).
+    result = Signal(dict)
 
     def __init__(self, db_path, force_refresh=False, locations=None):
         super().__init__()
@@ -186,7 +192,74 @@ class ScannerWorker(QObject):
         locations = self._locations if self._locations is not None else db.get_scan_locations()
         known_paths = db.get_all_book_paths()
         flagged = db.get_missing_book_paths()
+        result = {"relinked": [], "inserted": [], "reread": [], "flagged": [],
+                  "held": [], "unsettled": []}
 
+        listed, skipped, new_dirs, reread_dirs, walked = self._list_locations(
+            db, locations, known_paths, flagged)
+        gone = set()
+        for loc in walked:
+            gone |= db.get_non_deleted_book_paths_under(loc) - listed - skipped
+
+        # First pass: a new folder whose fingerprint equals a gone row's (a rename, nothing
+        # being written) goes into a first batch with the flagged books to re-read, and is
+        # written before waiting for anything else, so a rename never waits on an unrelated
+        # copy. Folders sharing that fingerprint stay in the same batch, so the matcher's
+        # uniqueness rule still sees all of them.
+        gone_sigs = set(db.get_content_sig_map(gone).values())
+        first, rest, previous = [], [], {}
+        for folder in new_dirs:
+            state = self._folder_state(folder)
+            if state is None:
+                continue
+            has_audio, sig = state
+            if has_audio and sig in gone_sigs:
+                first.append(folder)
+            else:
+                rest.append(folder)
+                previous[str(folder)] = sig
+
+        processed = 0
+        reread = {str(d) for d in reread_dirs}
+        done, n = self._small_batch(db, first + reread_dirs, known_paths, reread, result)
+        processed += n
+        if not done:
+            return self._small_end(result, processed, True)
+
+        settled, unsettled, stopped = self._settle(rest, previous)
+        result["unsettled"] = unsettled
+        if stopped:
+            return self._small_end(result, processed, True)
+        done, n = self._small_batch(db, settled, known_paths, set(), result)
+        processed += n
+        if not done:
+            return self._small_end(result, processed, True)
+
+        # Flagged only now, after the new folders settled (or the limit passed): flagging
+        # a renamed folder's old row first would unload the playing book before the
+        # relink could land. A row flagged here can still relink on a later scan. The
+        # list is re-checked first, since the wait can be long: a path that exists again
+        # isn't gone, a location that went away leaves its books alone, and a row that
+        # is already flagged isn't rewritten (it stays a relink candidate regardless).
+        relinked_old = {old for _, old, _ in result["relinked"]}
+        reachable = {loc for loc in walked if self._still_reachable(db, loc)}
+        flagged_now = db.get_missing_book_paths()
+        to_flag = sorted(
+            p for p in gone - relinked_old - flagged_now
+            if not os.path.exists(p) and any(relink.is_under(p, loc) for loc in reachable))
+        if to_flag:
+            db.mark_books_missing(to_flag)
+        result["flagged"] = to_flag
+        return self._small_end(result, processed, False)
+
+    def _small_end(self, result, processed, cancelled):
+        """Report what the small scan did (result, before finished), then finish."""
+        self.result.emit(result)
+        self._finish(processed, cancelled)
+
+    def _list_locations(self, db, locations, known_paths, flagged):
+        """List each location root; open only unknown folders and flagged books' folders.
+        Returns (listed, skipped, new_dirs, reread_dirs, walked)."""
         listed, skipped = set(), set()
         new_dirs, reread_dirs, walked = [], [], []
         for loc in locations:
@@ -195,7 +268,7 @@ class ScannerWorker(QObject):
                 continue
             try:
                 entries = [e for e in root.iterdir() if e.is_dir()]
-            except PermissionError:
+            except OSError:
                 continue          # unreachable, not empty (same rule as the full scan)
             found = False
             loc_new, loc_reread = [], []
@@ -214,7 +287,14 @@ class ScannerWorker(QObject):
                     # folder emptied of audio waits for a Rescan; spec section 3 step 1.)
                     found = True
                     if path in flagged:
-                        loc_reread.append(entry)
+                        # Re-read only if it holds audio again, as the full scan does;
+                        # otherwise it stays flagged and unchanged (a re-read would clear
+                        # the flag and zero its duration, so it could never relink).
+                        try:
+                            if self._has_audio(entry):
+                                loc_reread.append(entry)
+                        except OSError:
+                            skipped.add(path)
                 else:
                     loc_new.append(entry)     # tracked even while empty (spec 4.1)
                     try:
@@ -226,77 +306,127 @@ class ScannerWorker(QObject):
                 walked.append(loc)
                 new_dirs += loc_new
                 reread_dirs += loc_reread
+        return listed, skipped, new_dirs, reread_dirs, walked
 
-        gone = set()
-        for loc in walked:
-            gone |= db.get_non_deleted_book_paths_under(loc) - listed - skipped
+    def _still_reachable(self, db, loc):
+        """Re-check, without recording anything, that a location walked earlier in this
+        scan is still reachable: it exists, can be listed, and if it has no folders it is
+        the same filesystem as recorded (the empty-location rule)."""
+        root = Path(loc)
+        try:
+            if not root.exists():
+                return False
+            has_dirs = any(e.is_dir() for e in root.iterdir())
+        except OSError:
+            return False
+        return has_dirs or _same_filesystem(db.get_location_identity(loc), _fs_identity(loc))
 
-        settled, stopped = self._settle(new_dirs, db.get_content_sig_map(gone))
+    def _small_batch(self, db, dirs, known_paths, reread, result):
+        """Extract, hold back, write and record one batch. Returns (done, processed);
+        done is False if the scan was stopped, and then nothing of this batch is written
+        (the next scan does it)."""
+        if not dirs:
+            return True, 0
+        pending, processed, stopped = self._extract(db, dirs, known_paths, reread)
         if stopped:
-            self._finish(0, True)
-            return
+            return False, processed
+        new = [m for m in pending if m["path"] not in known_paths]
+        held = self._held_back(db, new)
+        if held:
+            pending = [m for m in pending if m["path"] not in held]
+        triples = self._write_results(db, pending, known_paths, cancelled=False)
+        relinked_new = {new_path for _, _, new_path in triples}
+        result["relinked"] += triples
+        result["inserted"] += [m["path"] for m in new
+                               if m["path"] not in held and m["path"] not in relinked_new]
+        result["reread"] += [m["path"] for m in pending if m["path"] in known_paths]
+        result["held"] += sorted(held)
+        return True, processed
 
-        reread = {str(d) for d in reread_dirs}
-        pending, processed, stopped = self._extract(db, settled + reread_dirs, known_paths, reread)
-        if stopped:
-            self._write_results(db, pending, known_paths, cancelled=True)
-            self._finish(processed, True)
-            return
-        relinked_old = self._write_results(db, pending, known_paths, cancelled=False)
-
-        # Flagged only now, after the new folders settled (or the limit passed): flagging
-        # a renamed folder's old row first would unload the playing book before the
-        # relink could land. A row flagged here can still relink on a later scan.
-        still_gone = gone - relinked_old
-        if still_gone:
-            db.mark_books_missing(sorted(still_gone))
-        self._finish(processed, False)
+    def _held_back(self, db, new):
+        """Spec 4.2: a new folder that is the same book as a row whose folder still exists
+        is held back, not inserted: a move across filesystems copies first and deletes the
+        old folder only at the end, and an inserted copy is never matched again, so the
+        history would stay split. The next small scan after the old folder goes relinks
+        it; a full Rescan inserts it (the full scan holds nothing back)."""
+        if not new:
+            return set()
+        new_paths = {m["path"] for m in new}
+        present = [r for r in db.get_relink_candidate_rows()
+                   if r["path"] not in new_paths and os.path.exists(r["path"])]
+        held = relink.matched_paths(new, present)
+        for path in sorted(held):
+            logger.warning(f"[SMALL-HOLD] {path!r} is the same book as one whose folder still "
+                           f"exists; held back until that folder goes or a Rescan runs")
+        return held
 
     def _has_audio(self, folder):
         return any(f.suffix.lower() in self.AUDIO_EXTS for f in folder.iterdir() if f.is_file())
 
-    def _settle(self, new_dirs, gone_sigs):
-        """Wait until each new folder has settled (spec 4.1), up to SETTLE_LIMIT_S.
+    def _folder_state(self, folder):
+        """(has_audio, fingerprint) of a folder, or None if it can't be listed (gone)."""
+        try:
+            files = [f for f in folder.iterdir() if f.is_file()]
+        except OSError:
+            return None
+        return (any(f.suffix.lower() in self.AUDIO_EXTS for f in files),
+                content_sig(files, self.AUDIO_EXTS))
 
-        A folder holding audio is settled when its fingerprint is unchanged between two
-        checks SETTLE_INTERVAL_S apart, or at once when it equals a gone row's stored
-        content_sig (a rename: nothing is being written). That skips only the wait; the
-        matcher and its uniqueness rule still decide. "" never matches. A folder without
-        audio never settles; a folder that disappears is dropped. Returns (settled
-        folders, stopped)."""
+    def _recently_changed(self, folder):
+        """A folder without audio is waited for only if its own mtime is within
+        SETTLE_LIMIT_S: files may still be arriving. An older one is ignored this scan."""
         import time
-        sigs = {s for s in gone_sigs.values() if s}
-        tracked = {str(d): d for d in new_dirs}
-        previous, settled = {}, []
+        try:
+            return time.time() - folder.stat().st_mtime < self.SETTLE_LIMIT_S
+        except OSError:
+            return False
+
+    def _settle(self, folders, previous):
+        """Wait until each folder has settled (spec 4.1), up to SETTLE_LIMIT_S.
+
+        ``previous`` holds each folder's fingerprint from the first pass. A folder holding
+        audio is settled when its fingerprint is unchanged between two checks
+        SETTLE_INTERVAL_S apart. A folder without audio is waited for only while it is
+        recent (_recently_changed); a folder that disappears is dropped. Returns
+        (settled folders, unsettled paths, stopped)."""
+        import time
+        tracked = {str(d): d for d in folders}
+        settled = []
         deadline = time.monotonic() + self.SETTLE_LIMIT_S
+        first = True
         while tracked:
             if not self._running.is_set():
-                return settled, True
+                return settled, [], True
+            if not first:
+                for path, folder in list(tracked.items()):
+                    state = self._folder_state(folder)
+                    if state is None:
+                        del tracked[path]
+                        continue
+                    has_audio, sig = state
+                    if has_audio and sig and previous.get(path) == sig:
+                        settled.append(folder)
+                        del tracked[path]
+                    else:
+                        previous[path] = sig
             for path, folder in list(tracked.items()):
-                try:
-                    files = [f for f in folder.iterdir() if f.is_file()]
-                except OSError:
-                    del tracked[path]
-                    continue
-                has_audio = any(f.suffix.lower() in self.AUDIO_EXTS for f in files)
-                sig = content_sig(files, self.AUDIO_EXTS)
-                if has_audio and sig and (sig in sigs or previous.get(path) == sig):
-                    settled.append(folder)
-                    del tracked[path]
-                else:
-                    previous[path] = sig
+                state = self._folder_state(folder)
+                if state is not None and not state[0] and not self._recently_changed(folder):
+                    del tracked[path]      # no audio and not recent: not a book arriving
+            first = False
             remaining = deadline - time.monotonic()
             if not tracked or remaining <= 0:
                 break
             end = time.monotonic() + min(self.SETTLE_INTERVAL_S, remaining)
             while time.monotonic() < end:
                 if not self._running.is_set():
-                    return settled, True
+                    return settled, [], True
                 time.sleep(min(0.05, max(0.0, end - time.monotonic())))
-        for path in tracked:
+        unsettled = sorted(tracked)
+        for path in unsettled:
             logger.warning(f"[SMALL-SCAN] {path!r} still settling after "
                            f"{self.SETTLE_LIMIT_S:.0f}s; left for the next scan")
-        return settled, False
+        return settled, unsettled, False
 
     def _discover(self, db, locations):
         """Phase 1: Discovery (Folder = Book). Returns (book_dirs, skipped_dirs,
@@ -342,9 +472,11 @@ class ScannerWorker(QObject):
                         except (PermissionError, OSError):
                             skipped_dirs.add(str(entry))
                             continue
-            except PermissionError:
-                # The location itself can't be listed: unreachable, not empty. (It used to
-                # be counted as walked, so a force rescan flagged all its books missing.)
+            except OSError:
+                # The location itself can't be listed (PermissionError, or any OSError from
+                # a failing drive): unreachable, not empty. (It used to be counted as walked,
+                # so a force rescan flagged all its books missing; and a non-permission
+                # OSError failed the whole scan.)
                 continue
 
             if self._location_reachable(db, loc, len(book_dirs) + len(skipped_dirs) > found_before):
@@ -481,9 +613,9 @@ class ScannerWorker(QObject):
         A new folder is one with no books row. Only those can be relinks; a known path is
         never re-matched. A cancelled scan holds back every new folder that matches any gone
         row (uniqueness can't be judged on a partial set) and records no candidates.
-        Returns the old paths of the rows it relinked."""
+        Returns the relinks it made as (book_id, old_path, new_path)."""
         if not pending:
-            return set()
+            return []
         new_folders = [m for m in pending if m["path"] not in known_paths]
         gone = self._gone_rows(db) if new_folders else []
         if cancelled:
@@ -492,7 +624,7 @@ class ScannerWorker(QObject):
                 logger.warning(f"[RELINK-HELD] {path} matches a gone book; scan cancelled, "
                                f"held back until the next scan completes")
             db.apply_scan_writes([m for m in pending if m["path"] not in held], [], [])
-            return set()
+            return []
 
         pairs, candidates = relink.match(new_folders, gone)
         relinked = {meta["path"] for meta, _ in pairs}
@@ -510,7 +642,7 @@ class ScannerWorker(QObject):
             for meta, row in pairs:
                 logger.warning(f"[RELINK] book_id={row['id']} {row['path']!r} -> {meta['path']!r}")
             self.books_relinked.emit([(row["id"], row["path"], meta["path"]) for meta, row in pairs])
-        return {row["path"] for _, row in pairs}
+        return [(row["id"], row["path"], meta["path"]) for meta, row in pairs]
 
     @staticmethod
     def _parse_year(val):
@@ -800,38 +932,91 @@ class ScannerWorker(QObject):
         }
 
 class LibraryScanner(QObject):
+    """Runs one scan at a time on a worker thread: the full scan (start) or the small scan
+    (start_small). Small scans report through their own signals, so the controller's
+    full-scan banner and refresh never see them.
+
+    Overlap (folder-watch spec section 3): a small scan requested while any scan runs
+    happens afterwards, and several requests become one. A full scan requested during a
+    small scan is queued, and the small scan is stopped so it starts promptly (the small
+    scan's settle wait ends; what it had not written yet, the full scan does). A full scan
+    requested during a full scan is dropped, as before."""
     progress = Signal(int, int)
     finished = Signal(int, bool)  # total_processed, cancelled
     books_relinked = Signal(list)  # relayed from ScannerWorker; arrives before finished
     failed = Signal(str)           # relayed from ScannerWorker; arrives before finished
+    small_scan_result = Signal(dict)         # arrives before small_scan_finished
+    small_scan_failed = Signal(str)          # arrives before small_scan_finished
+    small_scan_finished = Signal(int, bool)
 
     def __init__(self, db_path):
         super().__init__()
         self.db_path = db_path
         self._worker_thread = None
         self.worker = None
+        self._mode = None             # "full" / "small" for the scan that is running
+        self._queued_full = None      # (force_refresh, locations) waiting to start
+        self._queued_small = False
 
     def stop(self):
         """Signals the worker to stop and prevents new starts."""
+        self._queued_full = None
+        self._queued_small = False
         if self.worker:
             self.worker.stop()
 
     def is_running(self):
-        """Returns True if the scanner's worker thread is currently active."""
+        """True while any scan (full or small) is running."""
         return self._worker_thread is not None and self._worker_thread.isRunning()
 
-    def start(self, force_refresh=False, locations=None):
-        # Prevent multiple overlapping threads
-        if self._worker_thread and self._worker_thread.isRunning():
-            return
+    def is_full_scan_running(self):
+        """True while a full scan runs, or one is queued behind a small scan. This, not
+        is_running, is the library's "scanning" state and what disables the scan
+        buttons, so a small scan never blocks a Rescan or shows "Scanning…"."""
+        return (self.is_running() and self._mode == "full") or self._queued_full is not None
 
+    def start(self, force_refresh=False, locations=None):
+        if self.is_running():
+            if self._mode == "small":
+                self._queued_full = (force_refresh, locations)
+                self.worker.stop()
+            return
+        self._launch("full", force_refresh, locations)
+
+    def start_small(self, locations=None):
+        if self.is_running():
+            self._queued_small = True
+            return
+        self._launch("small", False, locations)
+
+    def _launch(self, mode, force_refresh, locations):
+        self._mode = mode
         self._worker_thread = QThread()
         self.worker = ScannerWorker(self.db_path, force_refresh=force_refresh, locations=locations)
         self.worker.moveToThread(self._worker_thread)
-        self._worker_thread.started.connect(self.worker.run_scan)
-        self.worker.progress.connect(self.progress.emit)
         self.worker.books_relinked.connect(self.books_relinked.emit)
-        self.worker.failed.connect(self.failed.emit)  # before finished, so it arrives first
-        self.worker.finished.connect(self.finished.emit)
+        if mode == "full":
+            self._worker_thread.started.connect(self.worker.run_scan)
+            self.worker.progress.connect(self.progress.emit)
+            self.worker.failed.connect(self.failed.emit)  # before finished, so it arrives first
+            self.worker.finished.connect(self.finished.emit)
+        else:
+            self._worker_thread.started.connect(self.worker.run_small_scan)
+            self.worker.result.connect(self.small_scan_result.emit)
+            self.worker.failed.connect(self.small_scan_failed.emit)
+            self.worker.finished.connect(self.small_scan_finished.emit)
         self.worker.finished.connect(self._worker_thread.quit)
+        self._worker_thread.finished.connect(self._start_queued)
         self._worker_thread.start()
+
+    def _start_queued(self):
+        """After a scan's thread ends: start a queued full scan, else a queued small one."""
+        if self._worker_thread is not None:
+            self._worker_thread.wait()
+        if self._queued_full is not None:
+            force_refresh, locations = self._queued_full
+            self._queued_full = None
+            self._launch("full", force_refresh, locations)
+        elif self._queued_small:
+            self._queued_small = False
+            self._launch("small", False, None)

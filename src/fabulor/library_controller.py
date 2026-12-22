@@ -231,7 +231,7 @@ class LibraryController(QObject):
 
         if not has_locations or not has_indexed_books:
             mode = "empty"
-        elif self.scanner.is_running():
+        elif self.scanner.is_full_scan_running():
             mode = "scanning"
         else:
             mode = "ready"
@@ -261,7 +261,7 @@ class LibraryController(QObject):
             # Discriminate by has_locations: no paths vs. paths-with-no-books.
             if not state["has_locations"]:
                 self.ui.set_prompt_text("No library folders.")
-            elif self.scanner.is_running():
+            elif self.scanner.is_full_scan_running():
                 self.ui.set_prompt_text("Scanning for audiobooks...")
             else:
                 self.ui.set_prompt_text("No audiobooks in the folders added.")

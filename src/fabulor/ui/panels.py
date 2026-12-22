@@ -2101,7 +2101,7 @@ class PanelManager:
         # Sync folder-button state to the live scan status — a scan may already be
         # running when the panel opens, in which case the buttons open disabled.
         self.main_window._set_scan_buttons_enabled(
-            not self.main_window.scanner.is_running()
+            not self.main_window.scanner.is_full_scan_running()
         )
         panel_w = self.main_window.width()
         sidebar_y = 32 # Start right under the TitleBar, covering the progress bar
