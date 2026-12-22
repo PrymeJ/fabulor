@@ -80,8 +80,24 @@ the small-scan commit adds `run_small_scan`, 12 tests in `tests/test_small_scan.
 rows before the settle wait (the bug the hold exists for) makes three of them fail. Not pushed:
 pushing wasn't asked for this round.
 
-**Next session starts here:** Pryme reviews step 2. Then step 3 (failed-open retry and 5.1),
-after Pryme's live check that a deleted playing book's file keeps playing through the FUSE mount. Pryme's live check before step 3: a deleted playing book's file keeps
+**Review round 5:** `69c3a69` and `d2af1ed` approved; the small scan (`dd917fc`) revised, each item
+reproduced by Pryme and given a test that fails when its bug is put back:
+- `LibraryScanner.start_small()` with a queue: small scans coalesce and run after the current
+  scan; a Rescan during a small scan is queued and stops it (ends the settle wait). Small scans
+  report on their own signals. `is_full_scan_running()` now drives the "scanning" state and the
+  scan buttons (`library_controller.py`, `panels.py`), so a small scan never blocks a Rescan; one
+  test fake (`test_library_list_slide_paint_suppression.py`'s `_FakeScanner`) gained that method.
+- Hold-back (spec 4.2): a copy of a book whose folder still exists is held (`[SMALL-HOLD]`) until
+  that folder goes; a full Rescan inserts it. Consequence: a deliberate second copy (raw +
+  processed) added while the first exists only appears after a full Rescan.
+- Renames are written in a first batch before any waiting; a no-audio folder is waited for only if
+  recent; a flagged book is re-read only if its folder holds audio; gone rows are re-checked before
+  flagging; already-missing rows aren't rewritten; a `result` dict is emitted before finished.
+- Both scans treat any `OSError` when listing a location as unreachable.
+
+**Next session starts here:** Pryme reviews the revised small scan. Then step 3 (failed-open retry
+and 5.1), after Pryme's live check that a deleted playing book's file keeps playing through the
+FUSE mount. Pryme's live check before step 3: a deleted playing book's file keeps
 playing through the FUSE NTFS mount. Still untested from the identity list: Rescan with the drive
 unmounted.
 

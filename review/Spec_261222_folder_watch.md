@@ -57,9 +57,13 @@ One routine, used by the failed-open retry, at launch, and by the watcher:
    of books flagged missing. Phase 1 today opens every book folder, so "one directory read per
    location" was wrong: at 5000 books that is ~5000 listings. Tradeoff: a known folder emptied of
    audio isn't noticed until a Rescan.
+   Listing a location that raises any `OSError` (not only `PermissionError`) makes it
+   unreachable for this scan, in both scans, so one failing drive can't fail the whole scan.
 2. Compare with `books`: **new folders** (path not in `books`) and **gone rows** (a non-deleted row
    under the location whose folder wasn't listed).
-3. Re-read books flagged missing whose folder is listed again (built 2026-12-22, see 3.1).
+3. Re-read books flagged missing whose folder is listed again **and holds audio** (see 3.1). A
+   flagged book whose folder has no audio stays flagged and unchanged: re-reading it would clear
+   the flag and set its duration to 0, which also stops it ever relinking.
 4. Settle the new folders (4.1). **While any new folder is unsettled, flag nothing missing**, for
    up to about 30 seconds (final value from the section 7 measurements): flagging the old row of a
    renamed folder first would unload the playing book (the old `_on_scan_finished` check) before
@@ -67,7 +71,17 @@ One routine, used by the failed-open retry, at launch, and by the watcher:
    settling; a flagged row can still relink later (gone rows include `is_missing` ones). Test: one
    folder still being written and another book deleted; the deleted one is flagged after the limit.
 5. Extract tags for settled new folders, run the matcher against gone rows, write with
-   `apply_scan_writes` (one transaction), emit `books_relinked`. Then flag the remaining gone rows.
+   `apply_scan_writes` (one transaction), emit `books_relinked`. **In two batches:** first the new
+   folders whose fingerprint equals a gone row's (renames) together with the flagged books to
+   re-read, written before any waiting, so a rename never waits on an unrelated copy; folders
+   sharing that fingerprint stay in the same batch, so the uniqueness rule still sees all of them.
+   Then the rest, once settled. Then flag the remaining gone rows, after re-checking them: a path
+   that exists again is dropped, a location no longer reachable leaves its books alone, and a row
+   already flagged missing isn't rewritten (it stays a relink candidate).
+6. **Report** (`ScannerWorker.result`, relayed as `LibraryScanner.small_scan_result`, emitted
+   before finished): lists of what was relinked `(book_id, old, new)`, inserted, re-read, flagged,
+   held back (4.2) and left unsettled. Launch uses it to skip the refresh when nothing changed; the
+   watcher uses `unsettled` to schedule a follow-up scan (section 8, step 5).
 
 **When a small scan is finished** (for its callers): every new folder has settled and been
 matched, or the same ~30 s limit has passed. The failed-open retry and the launch restore wait for
@@ -81,8 +95,18 @@ which ran the whole scan and always finished through `_on_scan_finished`.
 **Refactor:** Phase 1 and Phase 2 live in `ScannerWorker.run_scan`. Split them into list / diff /
 extract / write steps that both the full and the small scan call, rather than a second copy.
 
-**Overlap:** `LibraryScanner.start()` silently returns while a scan runs. The small scan needs a
-"run again when done" flag, and a Rescan pressed during a small scan must be queued, not dropped.
+**Refactor (built, `d2af1ed`):** `_discover` / `_location_reachable` / `_flag_missing` /
+`_extract` / `_write_results`, shared by both scans.
+
+**Overlap (built):** `LibraryScanner.start_small()` runs a small scan on the scanner thread. A small
+scan requested while any scan runs happens afterwards, and several requests become one. A Rescan
+pressed during a small scan is queued, not dropped, and stops the small scan, which ends its settle
+wait so the Rescan starts promptly (anything the small scan hadn't written, the Rescan does). A full
+scan requested during a full scan is dropped, as before. Small scans report on their own signals
+(`small_scan_result`, `small_scan_failed`, `small_scan_finished`), so the controller's full-scan
+banner and refresh never see them. `is_full_scan_running()` (a full scan running or queued) is
+the library's "scanning" state and drives the scan buttons; `is_running()` (any scan) still pauses
+the cover preloader.
 
 ### 3.1 A flagged book found again is re-read (built 2026-12-22)
 
@@ -115,7 +139,9 @@ a short duration, and a new row with bad metadata is never matched again.
 
 - **Track every unknown folder, including empty ones.** Creating a folder fires one event on the
   location; files arriving later fire none there, and Phase 1 ignores a folder with no audio. While
-  a tracked folder is still empty, watch it temporarily so its first files are seen.
+  a tracked folder is still empty, watch it temporarily so its first files are seen. A folder
+  without audio is waited for only if its own mtime is within `SETTLE_LIMIT_S`; an older one
+  (a folder of scans, say) is ignored for this scan instead of using up the whole limit.
 - A folder is settled when its fingerprint (file names, sizes, mtimes) is unchanged across two
   checks a few seconds apart.
 - **A rename skips the settle wait**: if the new folder's fingerprint equals a gone row's stored
@@ -136,6 +162,12 @@ a still-present row under the identity spec's 3.2 rule, until the old folder goe
 Once inserted, the new row is never matched again and the history stays split; a batch move may
 delete its sources only at the end, so one debounce is not enough. (Both of Pryme's locations are on
 one NTFS partition, where a move is a rename.)
+
+Built in the small scan (`_held_back`, logged `[SMALL-HOLD]`, listed as `held` in the result): the
+next small scan after the old folder goes relinks it to the same id; a full Rescan holds nothing
+back and inserts it as a new book. **Consequence to know:** a deliberate second copy of a book
+(Pryme keeps raw and processed copies of some books in the two locations) added while the first
+copy exists is held back by every small scan, and appears only after a full Rescan.
 
 ### 4.3 A location that goes away
 
@@ -230,7 +262,10 @@ ordering/deferral for book-switch flow stutter", 2026-08-02).
    nothing for that book (`_extract_metadata` returns None), and a stop inside the last book
    reports cancelled. Tests: `tests/test_content_sig.py`, `tests/test_scanner_stop.py`.
 2. Split `run_scan`; the small scan on top; tests, including that a renamed, playing book is
-   relinked and never unloaded. **Done 2026-12-22, awaiting review:** `d2af1ed` splits `run_scan`
+   relinked and never unloaded. **Done 2026-12-22; the split (`d2af1ed`) approved, the small scan
+   revised after review round 5 and awaiting review** (queue through `LibraryScanner`, hold-back,
+   two batches, the no-audio mtime rule, the re-check before flagging, the result signal; tests in
+   `tests/test_small_scan.py` and `tests/test_scanner_queue.py`). `d2af1ed` splits `run_scan`
    into `_discover` / `_location_reachable` / `_flag_missing` / `_extract` / `_write_results` with
    no behaviour change; the small scan is `ScannerWorker.run_small_scan` (`_settle`,
    `db.get_content_sig_map`), with `SETTLE_INTERVAL_S` 2.0 and `SETTLE_LIMIT_S` 30.0 as provisional
@@ -240,4 +275,6 @@ ordering/deferral for book-switch flow stutter", 2026-08-02).
    banner), and folders whose names SQLite can't store are skipped (`69c3a69`).
 3. The failed-open retry and section 5.1 (needs 7.1 first).
 4. The launch small scan, including the last-played-book restore.
-5. The location watcher.
+5. The location watcher, plus a follow-up small scan whenever a small scan reports `unsettled`
+   folders: a long copy sends no further events once its folder exists, so without it a book
+   still being copied at the limit would wait for the next unrelated change or a Rescan.
