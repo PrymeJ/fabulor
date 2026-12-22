@@ -248,14 +248,49 @@ def test_a_raising_small_scan_still_finishes_once(tmp_path, monkeypatch):
 
 # --- Review round 5 (2026-12-22) -------------------------------------------------------
 
-def test_hold_back_while_the_old_folder_still_exists(tmp_path, caplog):
-    """Spec 4.2: a copy of a book whose folder still exists is held back (a move across
-    filesystems copies first); once the old folder goes, the next small scan relinks it.
-    A full Rescan inserts it instead."""
+def _other_drive(monkeypatch, root):
+    """Make every path under ``root`` report a different st_dev from everything else."""
+    real = ScannerWorker._st_dev
+
+    def fake(path):
+        dev = real(path)
+        if dev is not None and str(path).startswith(str(root)):
+            return dev + 1000
+        return dev
+
+    monkeypatch.setattr(ScannerWorker, "_st_dev", staticmethod(fake))
+
+
+def _two_locations(tmp_path):
     db, loc, books = _library(tmp_path)
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    db.add_scan_location(str(raw))
+    return db, loc, books, raw
+
+
+def test_a_same_drive_copy_is_inserted(tmp_path):
+    """Pryme: a deliberate second copy must not wait for a Rescan. On the same
+    filesystem a move is a rename, never a copy, so a copy there is inserted."""
+    db, loc, books, raw = _two_locations(tmp_path)
+    copy = raw / books[0].name
+    shutil.copytree(str(books[0]), str(copy))
+    worker = _small(db)
+    worker.results = []
+    worker.result.connect(worker.results.append)
+    worker.run_small_scan()
+    assert db.get_book_id(str(copy)) is not None
+    assert db.get_book_id(str(copy)) != db.get_book_id(str(books[0]))
+    assert worker.results[-1]["held"] == []
+
+
+def test_a_copy_on_another_drive_is_held_then_relinks(tmp_path, monkeypatch, caplog):
+    """Spec 4.2: the copy half of a move across drives is held while the old folder still
+    exists; once it goes, the next small scan relinks it to the same id."""
+    db, loc, books, raw = _two_locations(tmp_path)
+    _other_drive(monkeypatch, raw)
     book_id = db.get_book_id(str(books[0]))
-    copy = tmp_path / "raw" / books[0].name
-    db.add_scan_location(str(copy.parent))
+    copy = raw / books[0].name
     shutil.copytree(str(books[0]), str(copy))
 
     worker = _small(db)
@@ -271,16 +306,56 @@ def test_hold_back_while_the_old_folder_still_exists(tmp_path, caplog):
     assert db.get_book_id(str(copy)) == book_id
 
 
-def test_a_full_rescan_inserts_a_held_copy(tmp_path):
-    db, loc, books = _library(tmp_path)
-    copy = tmp_path / "raw" / books[0].name
-    db.add_scan_location(str(copy.parent))
+def test_a_full_rescan_inserts_a_held_copy(tmp_path, monkeypatch):
+    db, loc, books, raw = _two_locations(tmp_path)
+    _other_drive(monkeypatch, raw)
+    copy = raw / books[0].name
     shutil.copytree(str(books[0]), str(copy))
     _small(db).run_small_scan()
     assert db.get_book_id(str(copy)) is None
     ScannerWorker(str(db.db_path), force_refresh=True).run_scan()
     assert db.get_book_id(str(copy)) is not None
     assert db.get_book_id(str(copy)) != db.get_book_id(str(books[0]))
+
+
+def _same_book_in_both_locations(tmp_path, monkeypatch, other_drive):
+    """The same book known in both locations; the raw copy is then renamed."""
+    db, loc, books, raw = _two_locations(tmp_path)
+    if other_drive:
+        _other_drive(monkeypatch, raw)
+    twin = raw / books[0].name
+    shutil.copytree(str(books[0]), str(twin))
+    ScannerWorker(str(db.db_path), force_refresh=True).run_scan()
+    twin_id = db.get_book_id(str(twin))
+    assert twin_id is not None and twin_id != db.get_book_id(str(books[0]))
+    renamed = raw / (books[0].name + " (Unabridged)")
+    shutil.move(str(twin), str(renamed))
+    return db, books, twin, twin_id, renamed
+
+
+import pytest
+
+
+@pytest.mark.parametrize("fingerprint", [True, False])
+@pytest.mark.parametrize("other_drive", [False, True])
+def test_a_gone_match_comes_before_the_hold(tmp_path, monkeypatch, fingerprint, other_drive):
+    """Found 2026-12-22 (Pryme): the renamed folder also matches the present copy in the
+    other location. The small scan held it and flagged its old row missing; a full scan
+    relinks it. A match with a gone row comes first. With the present copy on another
+    drive, the same-drive rule can't hide the bug."""
+    db, books, twin, twin_id, renamed = _same_book_in_both_locations(
+        tmp_path, monkeypatch, other_drive)
+    if not fingerprint:
+        with db._get_conn() as c:
+            c.execute("UPDATE books SET content_sig = '' WHERE id = ?", (twin_id,))
+    worker = _small(db)
+    worker.results = []
+    worker.result.connect(worker.results.append)
+    worker.run_small_scan()
+    assert db.get_book_id(str(renamed)) == twin_id
+    assert worker.results[-1]["held"] == []
+    assert not db.is_book_missing(str(renamed))
+    assert db.get_book_id(str(books[0])) not in (None, twin_id), "the other copy is untouched"
 
 
 def test_an_old_folder_without_audio_is_ignored(tmp_path):

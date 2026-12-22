@@ -344,21 +344,48 @@ class ScannerWorker(QObject):
         return True, processed
 
     def _held_back(self, db, new):
-        """Spec 4.2: a new folder that is the same book as a row whose folder still exists
-        is held back, not inserted: a move across filesystems copies first and deletes the
-        old folder only at the end, and an inserted copy is never matched again, so the
-        history would stay split. The next small scan after the old folder goes relinks
-        it; a full Rescan inserts it (the full scan holds nothing back)."""
+        """Spec 4.2: hold back a new folder that may be the copy half of a move across
+        drives: the same book as a row whose folder still exists **on a different
+        filesystem** (st_dev). Such a move copies first and deletes the old folder only at
+        the end, and an inserted copy is never matched again, so the history would stay
+        split. The next small scan after the old folder goes relinks it; a full Rescan
+        inserts it (the full scan holds nothing back).
+
+        Not held: a copy on the same filesystem (a deliberate second copy, Pryme: it must not
+        wait for a Rescan; a same-filesystem move is a rename, never a copy), and any folder
+        that also matches a GONE row: that match comes first and the matcher decides, as in
+        the full scan. (Found 2026-12-22: the same book known in two locations, one renamed;
+        the renamed folder was held and its old row flagged missing, where a full scan
+        relinks it.)"""
         if not new:
+            return set()
+        matches_gone = relink.matched_paths(new, self._gone_rows(db))
+        candidates = [m for m in new if m["path"] not in matches_gone]
+        if not candidates:
             return set()
         new_paths = {m["path"] for m in new}
         present = [r for r in db.get_relink_candidate_rows()
                    if r["path"] not in new_paths and os.path.exists(r["path"])]
-        held = relink.matched_paths(new, present)
+        rows_by_id = {r["id"]: r for r in present}
+        held = set()
+        for path, ids in relink.same_book_hits(candidates, present).items():
+            dev = self._st_dev(path)
+            if dev is None:
+                continue
+            if any(self._st_dev(rows_by_id[i]["path"]) not in (None, dev) for i in ids):
+                held.add(path)
         for path in sorted(held):
             logger.warning(f"[SMALL-HOLD] {path!r} is the same book as one whose folder still "
-                           f"exists; held back until that folder goes or a Rescan runs")
+                           f"exists on another drive; held back until that folder goes or a "
+                           f"Rescan runs")
         return held
+
+    @staticmethod
+    def _st_dev(path):
+        try:
+            return os.stat(path).st_dev
+        except OSError:
+            return None
 
     def _has_audio(self, folder):
         return any(f.suffix.lower() in self.AUDIO_EXTS for f in folder.iterdir() if f.is_file())
@@ -957,6 +984,12 @@ class LibraryScanner(QObject):
         self._mode = None             # "full" / "small" for the scan that is running
         self._queued_full = None      # (force_refresh, locations) waiting to start
         self._queued_small = False
+        # True from _launch until _start_queued has handled that scan's thread. The thread
+        # can end before its finished signal reaches the main thread; a start in that gap
+        # used to replace _worker_thread, and _start_queued then waited, on the main thread,
+        # for the NEW thread, whose quit needs the main thread: a deadlock (found
+        # 2026-12-22, stack dump at wait()). Requests in the gap are queued instead.
+        self._busy = False
 
     def stop(self):
         """Signals the worker to stop and prevents new starts."""
@@ -966,30 +999,37 @@ class LibraryScanner(QObject):
             self.worker.stop()
 
     def is_running(self):
-        """True while any scan (full or small) is running."""
-        return self._worker_thread is not None and self._worker_thread.isRunning()
+        """True while any scan (full or small) is running, until its end is handled."""
+        return self._busy
 
     def is_full_scan_running(self):
         """True while a full scan runs, or one is queued behind a small scan. This, not
         is_running, is the library's "scanning" state and what disables the scan
         buttons, so a small scan never blocks a Rescan or shows "Scanning…"."""
-        return (self.is_running() and self._mode == "full") or self._queued_full is not None
+        return (self._busy and self._mode == "full") or self._queued_full is not None
 
     def start(self, force_refresh=False, locations=None):
-        if self.is_running():
+        if self._busy:
+            thread_alive = self._worker_thread is not None and self._worker_thread.isRunning()
             if self._mode == "small":
                 self._queued_full = (force_refresh, locations)
                 self.worker.stop()
+            elif not thread_alive:
+                # A full scan has ended but its end isn't handled yet: this is a new
+                # request, not a duplicate of the running one, so it runs next.
+                self._queued_full = (force_refresh, locations)
+            # A full scan requested while a full scan runs is dropped, as before.
             return
         self._launch("full", force_refresh, locations)
 
     def start_small(self, locations=None):
-        if self.is_running():
+        if self._busy:
             self._queued_small = True
             return
         self._launch("small", False, locations)
 
     def _launch(self, mode, force_refresh, locations):
+        self._busy = True
         self._mode = mode
         self._worker_thread = QThread()
         self.worker = ScannerWorker(self.db_path, force_refresh=force_refresh, locations=locations)
@@ -1006,13 +1046,20 @@ class LibraryScanner(QObject):
             self.worker.failed.connect(self.small_scan_failed.emit)
             self.worker.finished.connect(self.small_scan_finished.emit)
         self.worker.finished.connect(self._worker_thread.quit)
+        # A bound method of this QObject (not a lambda): the call is queued to the main
+        # thread, where sender() names the thread that ended.
         self._worker_thread.finished.connect(self._start_queued)
         self._worker_thread.start()
 
     def _start_queued(self):
-        """After a scan's thread ends: start a queued full scan, else a queued small one."""
-        if self._worker_thread is not None:
-            self._worker_thread.wait()
+        """After a scan's thread ends: start a queued full scan, else a queued small one.
+        Acts only on the thread that emitted finished, which has ended, so its wait()
+        returns at once."""
+        thread = self.sender()
+        if thread is None or thread is not self._worker_thread:
+            return
+        thread.wait()
+        self._busy = False
         if self._queued_full is not None:
             force_refresh, locations = self._queued_full
             self._queued_full = None

@@ -225,6 +225,12 @@ def match(new_folders, gone_rows):
     return relinks, candidates
 
 
+def same_book_hits(new_folders, rows):
+    """{new path: [row ids]} for every (new folder, row) pair that is the same book by the
+    rule, unique or not. Same index as match()."""
+    return _same_book_hits(new_folders, rows)
+
+
 def matched_paths(new_folders, gone_rows):
     """Paths of new folders that match ANY gone row, unique or not. A cancelled scan holds
     these back: uniqueness can't be judged on a partial set (spec 3.5)."""

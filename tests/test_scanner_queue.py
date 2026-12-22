@@ -103,3 +103,44 @@ def test_a_full_scan_requested_during_a_full_scan_is_dropped(tmp_path, monkeypat
     assert _wait_for(lambda: events and not scanner.is_running())
     _wait_for(lambda: False, ms=300)
     assert events == [("full", False)]
+
+
+def _end_thread_without_handling_it(scanner, kind):
+    """Let the scan run and its thread end, but leave the thread's finished signal (which
+    calls _start_queued) unprocessed: the gap in which the deadlock happened. The event
+    loop is left the moment the scan's own finished arrives (the thread's quit is handled
+    in the same pass), then the main thread waits for the thread to end, so the thread's
+    finished is posted and not yet handled."""
+    loop = QEventLoop()
+    signal = scanner.finished if kind == "full" else scanner.small_scan_finished
+    signal.connect(loop.quit)
+    QTimer.singleShot(15000, loop.quit)
+    loop.exec()
+    signal.disconnect(loop.quit)
+    thread = scanner._worker_thread
+    assert thread.wait(10000), "the thread ended"
+    assert scanner.is_running(), "its end isn't handled yet: the gap"
+
+
+def test_a_start_in_the_gap_after_a_scan_runs_and_finishes(tmp_path):
+    """Found 2026-12-22 (Pryme, stack dump at _start_queued's wait()): a start() after a
+    thread had ended but before its finished was handled replaced _worker_thread, and
+    _start_queued then waited on the NEW thread from the main thread, which that thread's
+    quit needs. Here the second scan must run and finish."""
+    db, _ = _library(tmp_path)
+    scanner = LibraryScanner(str(db.db_path))
+    events = _events(scanner)
+    scanner.start()
+    _end_thread_without_handling_it(scanner, "full")
+    scanner.start(force_refresh=True)          # a full scan after a full scan has ended
+    assert _wait_for(lambda: events.count(("full", False)) == 2 and not scanner.is_running())
+
+
+def test_a_small_start_in_the_gap_runs_and_finishes(tmp_path):
+    db, _ = _library(tmp_path)
+    scanner = LibraryScanner(str(db.db_path))
+    events = _events(scanner)
+    scanner.start_small()
+    _end_thread_without_handling_it(scanner, "small")
+    scanner.start_small()
+    assert _wait_for(lambda: events.count(("small", False)) == 2 and not scanner.is_running())
