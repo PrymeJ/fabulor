@@ -128,8 +128,20 @@ the main thread (a pick can't wait for a thread before `_on_book_play_requested`
 `ungate_play`). Three existing test stand-ins gained the new fields/return value. Restart's missing
 `session_recorder.open()` confirmed in code and logged in TODO, not fixed.
 
-**Next session starts here:** Pryme reviews step 3 and runs the live checks (see the chat; also
-TESTING.md's changed Rescan entries). Then step 3 (failed-open retry
+**Review round 9:** step 3 not approved yet. Pryme ran the real `MainWindow` offscreen with real
+mpv and found seven problems; all fixed (spec 5.0, "Review round 9 fixes"). The worst: a failed
+launch load wrote 0 over a saved position (the launch restore never seeded `_last_saved_pos`).
+New `tests/test_realapp_open_recovery.py` + `tests/realapp_driver.py` run the real window per
+scenario in its own process (temp HOME and XDG folders, ao=null, skipped without libmpv); the
+launch, play-state, play-during-check and stale-rows scenarios fail on `9ba36a1` and pass now.
+Building it turned up the session resume reading mpv's pause before its observer updated (fixed),
+two driver setup mistakes (a 59.9 s book can't relink; no `setup_logging()`), and the dev venv's
+SQLite 3.51.0 deadlock at startup (1 in 6 runs of one scenario; the tests retry only on that stack
+signature). New permanent log lines: `[OPEN-CHECK]`, `[OPEN-RETRY] start/resolved/small scan
+finished`.
+
+**Next session starts here:** Pryme reviews round 9, then the live checks from the step 3 chat
+(also TESTING.md's changed Rescan entries). Then step 3 (failed-open retry
 and 5.1), after Pryme's live check that a deleted playing book's file keeps playing through the
 FUSE mount. Pryme's live check before step 3: a deleted playing book's file keeps
 playing through the FUSE NTFS mount. Still untested from the identity list: Rescan with the drive

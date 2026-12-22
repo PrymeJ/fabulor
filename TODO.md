@@ -749,6 +749,10 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
   path calls `session_recorder.open()`; the only opens are in the resume branch, the sleep and
   sprint starts, slider release and a forced-play chapter pick. Fix: open the session once the
   restarted book plays. Found by the folder-watch spec review (step 3), not fixed then by request.
+  Related, seen in the real-app test driver (2026-12-22), unverified at a real end of book: a
+  Restart pressed on a paused book (not at EOF) came back paused, since `load_book(start_paused=
+  False)` doesn't clear mpv's pause (Pryme's finding in the step 3 review). Check whether a
+  Restart at EOF plays before fixing both together.
 - [2026-12-22] Low priority: full support for non-UTF-8 (e.g. Latin-1) file and folder names on
   Linux. Python reads them as text with surrogate characters and SQLite rejects those. Since
   2026-12-22 such books are skipped with a `[SCAN-SKIP]` warning instead of failing: a book folder

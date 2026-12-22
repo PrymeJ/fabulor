@@ -299,6 +299,31 @@ user has moved on from is ignored. A queued `load_failed` from the previous book
 it arrives while the player hasn't yet been given the current book (`_player_book` ≠
 `current_file`).
 
+**Review round 9 fixes** (*Pryme*, found by running the real `MainWindow` offscreen with real mpv;
+pinned by `tests/test_realapp_open_recovery.py`, which runs each scenario in its own process with
+`HOME` and every XDG folder in a temp directory):
+- **Never 0 over a saved position.** The launch restore now seeds `_last_saved_pos` (config, then
+  the DB). The guard takes the stored position when this load's position isn't known yet
+  (`_load_pos_known`: set by `_restore_position` and by a tick that saves), and
+  `_write_position` never writes 0 over a stored position except for a Restart whose check
+  passed. (A failed launch load wrote 0 over a saved 150 with a `.fuse_hidden…` leftover, a
+  missing first file, and an unreachable drive.)
+- **Play state on success.** `load_book(start_paused=False)` doesn't clear mpv's pause, so the app
+  sets `player.pause` itself when the reload has loaded. The session resumes only once the player
+  reports it is playing (its pause reaches `player.pause` through mpv's observer, a moment later),
+  polled for up to ~3 s.
+- **One token per kind of check** (failed open, Restart, resume), and a running failed-open check
+  counts as waiting: Play/Pause flips its "playing" (a resume used to cancel it, leaving the
+  guard on with no retry).
+- **The sleep timer** is recorded when it fires during a wait (`_on_sleep_timer_expired`), not read
+  from `player.sleep_fired`, which stays True after the user resumes.
+- **Stored `book_files` rows are checked only when the folder has more than one audio file**, as
+  `_resolve_playlist` does: a book reduced to one file keeps stale rows and plays.
+- **No timeout while a full scan runs**: it starts again once that scan has finished and the small
+  scan can run.
+- **A second missing pick while the loaded book waits** keeps the dead loaded book guarded; if the
+  pick isn't found, the dead book is unloaded (unflagged, `last_book_id` kept).
+
 **Screen state** (*Pryme*): a loaded book keeps its player controls when it was the only visible
 book and gets flagged (`compute_library_state` no longer returns "empty" while a book is loaded).
 Refreshes after a small scan wait until animations and panels have settled
