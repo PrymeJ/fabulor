@@ -102,12 +102,20 @@ extract / write steps that both the full and the small scan call, rather than a 
 scan requested while any scan runs happens afterwards, and several requests become one. A Rescan
 pressed during a small scan is queued, not dropped, and stops the small scan, which ends its settle
 wait so the Rescan starts promptly (anything the small scan hadn't written, the Rescan does). A full
-scan requested during a full scan is dropped, as before. **Busy until handled:** the scanner counts
-as running from launch until `_start_queued` has handled that scan's thread, and requests in that
-gap are queued (including a full scan after a full scan has ended): a start in the gap used to
-replace the thread, and `_start_queued` then waited on the new thread from the main thread, which
-that thread's quit needs, a deadlock (found 2026-12-22). `_start_queued` acts only on the thread
-that emitted `finished` (`sender()`). Small scans report on their own signals
+scan requested while a full scan is active is a duplicate and dropped. **Two states:**
+- *Busy* (`is_running()`, the queue): from launch until `_start_queued` has handled that scan's
+  thread. Requests in that gap are queued: a start in the gap used to replace the thread, and
+  `_start_queued` then waited on the new thread from the main thread, which that thread's quit
+  needs, a deadlock (found 2026-12-22). `_start_queued` acts only on the thread that emitted
+  `finished` (`sender()`).
+- *Full scan active* (`is_full_scan_running()`, the library's "scanning" state and the scan
+  buttons): from a full scan's launch until just before `LibraryScanner` relays its `finished`, on
+  the main thread; a queued full scan also counts. Not *busy*: `_on_scan_finished` queues
+  `apply_current_state` with `singleShot(0)`, which runs before `_start_queued`, so with *busy* the
+  empty library kept "Scanning for audiobooks…" on screen (found 2026-12-22, 20 of 20). The same
+  state tells a duplicate full-scan request (dropped) from a new one: a start from a `finished`
+  handler arrives after the scan stopped being active, so it is queued and runs. (Such a start was
+  dropped before the queue existed too.) Small scans report on their own signals
 (`small_scan_result`, `small_scan_failed`, `small_scan_finished`), so the controller's full-scan
 banner and refresh never see them. `is_full_scan_running()` (a full scan running or queued) is
 the library's "scanning" state and drives the scan buttons; `is_running()` (any scan) still pauses

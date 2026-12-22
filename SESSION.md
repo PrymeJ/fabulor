@@ -104,7 +104,17 @@ its finished was handled (busy until `_start_queued` runs, requests in that gap 
 `_start_queued` acts only on its `sender()`). The gap tests hang on the old scanner and pass now.
 Spec: section 5 says the retry must handle a cancelled or dropped small scan.
 
-**Next session starts here:** Pryme reviews the revised small scan. Then step 3 (failed-open retry
+**Review round 7:** `205a4b2` confirmed. Regression found by Pryme: with no indexed books and a
+location without audio, "Scanning for audiobooks…" stayed on screen (20 of 20), because
+`_on_scan_finished`'s `singleShot(0)` refresh ran before `_start_queued` while
+`is_full_scan_running()` read the busy flag. Now a separate "full scan active" flag is cleared on the
+main thread just before `finished` is relayed; it also decides duplicate vs new in `start()`, so a
+Rescan requested from a finished handler runs instead of being dropped. The gap-test helper now
+calls `thread.quit()` before `wait()` (it could block the main thread that delivers the queued
+quit). `tests/test_scanner_queue.py` passed 20 runs in a row. Step 2 done.
+
+**Next session starts here:** step 3 (failed-open retry and 5.1), after Pryme's live check that a
+deleted playing book's file keeps playing through the FUSE mount. Then step 3 (failed-open retry
 and 5.1), after Pryme's live check that a deleted playing book's file keeps playing through the
 FUSE mount. Pryme's live check before step 3: a deleted playing book's file keeps
 playing through the FUSE NTFS mount. Still untested from the identity list: Rescan with the drive
