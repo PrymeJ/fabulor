@@ -232,6 +232,13 @@ class ScannerWorker(QObject):
             processed += 1
             self.progress.emit(processed, total)
 
+        if not self._running.is_set():
+            # Stopped inside the last book: the loop ran out before its top-of-loop check
+            # could see the stop, so report it as cancelled (relinks held back) here.
+            self._write_results(db, pending, known_paths, cancelled=True)
+            self.finished.emit(processed, True)
+            return
+
         self._write_results(db, pending, known_paths, cancelled=False)
 
         self.finished.emit(processed, False)
@@ -362,8 +369,10 @@ class ScannerWorker(QObject):
         audio_files = sorted([f for f in all_files if f.suffix.lower() in extensions])
         book_files = []
         cumulative_start_ms = 0
+        stopped = False
         for idx, af in enumerate(audio_files):
             if not self._running.is_set():
+                stopped = True
                 break
             try:
                 m = mutagen.File(af)
@@ -469,8 +478,12 @@ class ScannerWorker(QObject):
                 all_read = False
                 continue
 
-        if not self._running.is_set():
-            all_read = False      # cancelled mid-book: not every file was read
+        if stopped:
+            # The scan was stopped before every file was read. Write nothing for this book,
+            # not even book_files, the thumbnail or the cover row: a partial read would
+            # leave a known book with a short duration and a cut file list, and insert a
+            # renamed one as a new book that is then never relinked.
+            return None
 
         if len(audio_files) > 1 and book_files:
             db.upsert_book_files(str(book_dir), book_files)
