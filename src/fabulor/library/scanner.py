@@ -50,6 +50,27 @@ def _same_filesystem(recorded, current):
     return rec_dev is not None and cur_dev is not None and rec_dev == cur_dev
 
 
+_IMAGE_EXTS = {'.jpg', '.jpeg', '.png'}
+
+
+def content_sig(files, audio_exts):
+    """Fingerprint of a book folder's audio and image files: a hash of the sorted
+    (name, size, mtime_ns) triples. Names, not paths, so moving the folder on the same
+    filesystem keeps it. Used to tell "unchanged" from "changed" (spec 2026-11-18 section 8,
+    folder-watch spec 4.1); not used for identity. Returns None if a file can't be stat'ed
+    (it vanished mid-scan)."""
+    wanted = audio_exts | _IMAGE_EXTS
+    entries = []
+    try:
+        for f in files:
+            if f.suffix.lower() in wanted:
+                st = f.stat()
+                entries.append(f"{f.name}\0{st.st_size}\0{st.st_mtime_ns}")
+    except OSError:
+        return None
+    return hashlib.sha1("\n".join(sorted(entries)).encode()).hexdigest()
+
+
 class ScannerWorker(QObject):
     progress = Signal(int, int)  # processed, total
     finished = Signal(int, bool) # total_processed, cancelled
@@ -303,6 +324,11 @@ class ScannerWorker(QObject):
         except PermissionError:
             return None
 
+        # The fingerprint is taken from file stats BEFORE the tags are read, so a file that
+        # changes during the read differs from the stored value next time (it is re-read).
+        sig = content_sig(all_files, extensions)
+        all_read = True
+
         duration = 0.0
         narrator = ""
         tag_title = None
@@ -363,6 +389,7 @@ class ScannerWorker(QObject):
                     })
                     cumulative_start_ms += file_duration_ms
                 else:
+                    all_read = False
                     # Genuinely rare now that the `if m` truthiness bug above is fixed (see that
                     # branch's own comment) — this fires only for mutagen's actual failure case,
                     # `m is None` (file genuinely unopenable/unidentifiable), or the rarer case of
@@ -434,7 +461,11 @@ class ScannerWorker(QObject):
                 logger.exception(
                     "[SCAN-DURATION] exception extracting metadata from %s — this file will "
                     "not contribute to the book's duration or be added to book_files", af)
+                all_read = False
                 continue
+
+        if not self._running.is_set():
+            all_read = False      # cancelled mid-book: not every file was read
 
         if len(audio_files) > 1 and book_files:
             db.upsert_book_files(str(book_dir), book_files)
@@ -518,6 +549,9 @@ class ScannerWorker(QObject):
             "title": title, "author": author,
             "narrator": narrator, "duration": duration, "cover_path": cover_path,
             "year": tag_year,
+            # "" (not None) when a file couldn't be read, so the stored value is cleared
+            # rather than kept: an unreadable book must not look up to date.
+            "content_sig": sig if (sig and all_read) else "",
         }
 
 class LibraryScanner(QObject):

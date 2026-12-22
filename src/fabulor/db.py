@@ -396,6 +396,8 @@ class LibraryDB:
             "progress": book_data.get("progress"),
             "cover_path": book_data.get("cover_path"),
             "year": book_data.get("year"),
+            # None keeps the stored fingerprint; "" clears it (a file couldn't be read).
+            "content_sig": book_data.get("content_sig"),
         }
 
         cleaned = {
@@ -405,8 +407,8 @@ class LibraryDB:
         # COALESCE(:progress, 0) ensures new records start at 0 if no progress is supplied.
         # COALESCE(excluded.progress, books.progress) ensures updates don't overwrite saved progress with NULL.
         query = """
-            INSERT INTO books (path, folder_name_raw, title, author, narrator, duration, progress, cover_path, year)
-            VALUES (:path, :folder_name_raw, :title, :author, :narrator, :duration, COALESCE(:progress, 0), :cover_path, :year)
+            INSERT INTO books (path, folder_name_raw, title, author, narrator, duration, progress, cover_path, year, content_sig)
+            VALUES (:path, :folder_name_raw, :title, :author, :narrator, :duration, COALESCE(:progress, 0), :cover_path, :year, :content_sig)
             ON CONFLICT(path) DO UPDATE SET
                 folder_name_raw=COALESCE(excluded.folder_name_raw, books.folder_name_raw),
                 title=CASE WHEN books.title_locked THEN books.title ELSE excluded.title END,
@@ -416,6 +418,7 @@ class LibraryDB:
                 progress=COALESCE(NULLIF(excluded.progress, 0.0), books.progress),
                 cover_path=excluded.cover_path,
                 year=CASE WHEN books.year_locked THEN books.year ELSE COALESCE(excluded.year, books.year) END,
+                content_sig=COALESCE(excluded.content_sig, books.content_sig),
                 is_deleted=0,
                 is_excluded=CASE WHEN books.is_excluded THEN 1 ELSE 0 END,
                 is_missing=0
@@ -429,8 +432,8 @@ class LibraryDB:
         if not book_data_list:
             return
         query = """
-            INSERT INTO books (path, folder_name_raw, title, author, narrator, duration, progress, cover_path, year)
-            VALUES (:path, :folder_name_raw, :title, :author, :narrator, :duration, COALESCE(:progress, 0), :cover_path, :year)
+            INSERT INTO books (path, folder_name_raw, title, author, narrator, duration, progress, cover_path, year, content_sig)
+            VALUES (:path, :folder_name_raw, :title, :author, :narrator, :duration, COALESCE(:progress, 0), :cover_path, :year, :content_sig)
             ON CONFLICT(path) DO UPDATE SET
                 folder_name_raw=COALESCE(excluded.folder_name_raw, books.folder_name_raw),
                 title=CASE WHEN books.title_locked THEN books.title ELSE excluded.title END,
@@ -440,6 +443,7 @@ class LibraryDB:
                 progress=COALESCE(NULLIF(excluded.progress, 0.0), books.progress),
                 cover_path=excluded.cover_path,
                 year=CASE WHEN books.year_locked THEN books.year ELSE COALESCE(excluded.year, books.year) END,
+                content_sig=COALESCE(excluded.content_sig, books.content_sig),
                 is_deleted=0,
                 is_excluded=CASE WHEN books.is_excluded THEN 1 ELSE 0 END,
                 is_missing=0
@@ -450,7 +454,7 @@ class LibraryDB:
                 "title": d.get("title"), "author": d.get("author"),
                 "narrator": d.get("narrator"), "duration": d.get("duration"),
                 "progress": d.get("progress"), "cover_path": d.get("cover_path"),
-                "year": d.get("year"),
+                "year": d.get("year"), "content_sig": d.get("content_sig"),
             }.items()}
             for d in book_data_list
         ]
