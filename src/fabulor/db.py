@@ -2011,6 +2011,17 @@ class LibraryDB:
                 [(p,) for p in paths]
             )
 
+    def get_content_sig_map(self, paths) -> dict:
+        """path -> content_sig for the given paths that have a non-empty one ("" and NULL
+        both mean no fingerprint). Used by the small scan to spot a renamed folder."""
+        wanted = set(paths)
+        if not wanted:
+            return {}
+        with self._get_conn() as conn:
+            rows = conn.execute("SELECT path, content_sig FROM books "
+                                "WHERE content_sig IS NOT NULL AND content_sig <> ''").fetchall()
+        return {p: s for p, s in rows if p in wanted}
+
     def get_missing_book_paths(self) -> set:
         """Paths of books flagged is_missing=1, regardless of the other flags.
         The scanner re-reads any of these whose folder it finds again (a normal

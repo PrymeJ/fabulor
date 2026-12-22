@@ -113,16 +113,31 @@ class ScannerWorker(QObject):
         with its traceback and reported through failed, then finished(processed, True).
         Found 2026-12-22: one book folder with a non-UTF-8 name made apply_scan_writes
         raise, nothing was saved, finished was never emitted and is_running() stayed True."""
+        self._guarded(self._run_scan)
+
+    def run_small_scan(self):
+        """The small scan (review/Spec_261222_folder_watch.md section 3): list the location
+        roots, open only unknown folders and folders of books flagged missing, settle the
+        new folders, relink or insert them, then flag what is still gone. Finishes like
+        run_scan, always, exactly once; finished arrives when the scan is "finished" in
+        the spec's sense (every new folder settled and matched, or the limit passed)."""
+        self._guarded(self._run_small_scan)
+
+    def _guarded(self, body):
         self._finished_sent = False
         self._processed = 0
         try:
-            self._run_scan()
+            body()
         except Exception as e:
             logger.exception("[SCAN-FAILED] the scan raised; nothing after the failure was written")
             self.failed.emit(f"{type(e).__name__}: {e}")
             self._finish(self._processed, True)
 
     AUDIO_EXTS = {'.m4b', '.mp3', '.flac', '.m4a'}
+    # Small scan settling (spec 4.1 and section 3 step 4). Provisional: the final values
+    # come from the spec's section 7 measurements on Pryme's drive.
+    SETTLE_INTERVAL_S = 2.0   # a folder is settled when unchanged across two checks this far apart
+    SETTLE_LIMIT_S = 30.0     # after this, gone rows are flagged even if a folder is still settling
 
     def _run_scan(self):
         """The full scan: discover, flag missing, extract, write. Split into steps on
@@ -165,6 +180,123 @@ class ScannerWorker(QObject):
         self._write_results(db, pending, known_paths, cancelled=False)
 
         self._finish(processed, False)
+
+    def _run_small_scan(self):
+        db = LibraryDB(self.db_path)
+        locations = self._locations if self._locations is not None else db.get_scan_locations()
+        known_paths = db.get_all_book_paths()
+        flagged = db.get_missing_book_paths()
+
+        listed, skipped = set(), set()
+        new_dirs, reread_dirs, walked = [], [], []
+        for loc in locations:
+            root = Path(loc)
+            if not root.exists():
+                continue
+            try:
+                entries = [e for e in root.iterdir() if e.is_dir()]
+            except PermissionError:
+                continue          # unreachable, not empty (same rule as the full scan)
+            found = False
+            loc_new, loc_reread = [], []
+            for entry in entries:
+                path = str(entry)
+                try:
+                    path.encode('utf-8')
+                except UnicodeEncodeError:
+                    logger.warning("[SCAN-SKIP] %r: folder name isn't valid UTF-8; skipped", path)
+                    skipped.add(path)
+                    found = True
+                    continue
+                listed.add(path)
+                if path in known_paths:
+                    # A known folder is never opened: assumed still a book. (A known
+                    # folder emptied of audio waits for a Rescan; spec section 3 step 1.)
+                    found = True
+                    if path in flagged:
+                        loc_reread.append(entry)
+                else:
+                    loc_new.append(entry)     # tracked even while empty (spec 4.1)
+                    try:
+                        found = found or self._has_audio(entry)
+                    except OSError:
+                        skipped.add(path)
+                        found = True
+            if self._location_reachable(db, loc, found):
+                walked.append(loc)
+                new_dirs += loc_new
+                reread_dirs += loc_reread
+
+        gone = set()
+        for loc in walked:
+            gone |= db.get_non_deleted_book_paths_under(loc) - listed - skipped
+
+        settled, stopped = self._settle(new_dirs, db.get_content_sig_map(gone))
+        if stopped:
+            self._finish(0, True)
+            return
+
+        reread = {str(d) for d in reread_dirs}
+        pending, processed, stopped = self._extract(db, settled + reread_dirs, known_paths, reread)
+        if stopped:
+            self._write_results(db, pending, known_paths, cancelled=True)
+            self._finish(processed, True)
+            return
+        relinked_old = self._write_results(db, pending, known_paths, cancelled=False)
+
+        # Flagged only now, after the new folders settled (or the limit passed): flagging
+        # a renamed folder's old row first would unload the playing book before the
+        # relink could land. A row flagged here can still relink on a later scan.
+        still_gone = gone - relinked_old
+        if still_gone:
+            db.mark_books_missing(sorted(still_gone))
+        self._finish(processed, False)
+
+    def _has_audio(self, folder):
+        return any(f.suffix.lower() in self.AUDIO_EXTS for f in folder.iterdir() if f.is_file())
+
+    def _settle(self, new_dirs, gone_sigs):
+        """Wait until each new folder has settled (spec 4.1), up to SETTLE_LIMIT_S.
+
+        A folder holding audio is settled when its fingerprint is unchanged between two
+        checks SETTLE_INTERVAL_S apart, or at once when it equals a gone row's stored
+        content_sig (a rename: nothing is being written). That skips only the wait; the
+        matcher and its uniqueness rule still decide. "" never matches. A folder without
+        audio never settles; a folder that disappears is dropped. Returns (settled
+        folders, stopped)."""
+        import time
+        sigs = {s for s in gone_sigs.values() if s}
+        tracked = {str(d): d for d in new_dirs}
+        previous, settled = {}, []
+        deadline = time.monotonic() + self.SETTLE_LIMIT_S
+        while tracked:
+            if not self._running.is_set():
+                return settled, True
+            for path, folder in list(tracked.items()):
+                try:
+                    files = [f for f in folder.iterdir() if f.is_file()]
+                except OSError:
+                    del tracked[path]
+                    continue
+                has_audio = any(f.suffix.lower() in self.AUDIO_EXTS for f in files)
+                sig = content_sig(files, self.AUDIO_EXTS)
+                if has_audio and sig and (sig in sigs or previous.get(path) == sig):
+                    settled.append(folder)
+                    del tracked[path]
+                else:
+                    previous[path] = sig
+            remaining = deadline - time.monotonic()
+            if not tracked or remaining <= 0:
+                break
+            end = time.monotonic() + min(self.SETTLE_INTERVAL_S, remaining)
+            while time.monotonic() < end:
+                if not self._running.is_set():
+                    return settled, True
+                time.sleep(min(0.05, max(0.0, end - time.monotonic())))
+        for path in tracked:
+            logger.warning(f"[SMALL-SCAN] {path!r} still settling after "
+                           f"{self.SETTLE_LIMIT_S:.0f}s; left for the next scan")
+        return settled, False
 
     def _discover(self, db, locations):
         """Phase 1: Discovery (Folder = Book). Returns (book_dirs, skipped_dirs,
@@ -348,9 +480,10 @@ class ScannerWorker(QObject):
 
         A new folder is one with no books row. Only those can be relinks; a known path is
         never re-matched. A cancelled scan holds back every new folder that matches any gone
-        row (uniqueness can't be judged on a partial set) and records no candidates."""
+        row (uniqueness can't be judged on a partial set) and records no candidates.
+        Returns the old paths of the rows it relinked."""
         if not pending:
-            return
+            return set()
         new_folders = [m for m in pending if m["path"] not in known_paths]
         gone = self._gone_rows(db) if new_folders else []
         if cancelled:
@@ -359,7 +492,7 @@ class ScannerWorker(QObject):
                 logger.warning(f"[RELINK-HELD] {path} matches a gone book; scan cancelled, "
                                f"held back until the next scan completes")
             db.apply_scan_writes([m for m in pending if m["path"] not in held], [], [])
-            return
+            return set()
 
         pairs, candidates = relink.match(new_folders, gone)
         relinked = {meta["path"] for meta, _ in pairs}
@@ -377,6 +510,7 @@ class ScannerWorker(QObject):
             for meta, row in pairs:
                 logger.warning(f"[RELINK] book_id={row['id']} {row['path']!r} -> {meta['path']!r}")
             self.books_relinked.emit([(row["id"], row["path"], meta["path"]) for meta, row in pairs])
+        return {row["path"] for _, row in pairs}
 
     @staticmethod
     def _parse_year(val):
