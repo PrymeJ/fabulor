@@ -990,6 +990,12 @@ class LibraryScanner(QObject):
         # for the NEW thread, whose quit needs the main thread: a deadlock (found
         # 2026-12-22, stack dump at wait()). Requests in the gap are queued instead.
         self._busy = False
+        # True from a full scan's launch until just before its finished is relayed (on the
+        # main thread). The library's "scanning" state reads this, not _busy: a finished
+        # handler that queues apply_current_state with singleShot(0) runs before
+        # _start_queued clears _busy, so with _busy the empty library kept showing
+        # "Scanning for audiobooks…" (found 2026-12-22, 20 of 20 runs).
+        self._full_active = False
 
     def stop(self):
         """Signals the worker to stop and prevents new starts."""
@@ -1006,19 +1012,19 @@ class LibraryScanner(QObject):
         """True while a full scan runs, or one is queued behind a small scan. This, not
         is_running, is the library's "scanning" state and what disables the scan
         buttons, so a small scan never blocks a Rescan or shows "Scanning…"."""
-        return (self._busy and self._mode == "full") or self._queued_full is not None
+        return self._full_active or self._queued_full is not None
 
     def start(self, force_refresh=False, locations=None):
         if self._busy:
-            thread_alive = self._worker_thread is not None and self._worker_thread.isRunning()
             if self._mode == "small":
                 self._queued_full = (force_refresh, locations)
                 self.worker.stop()
-            elif not thread_alive:
-                # A full scan has ended but its end isn't handled yet: this is a new
-                # request, not a duplicate of the running one, so it runs next.
+            elif not self._full_active:
+                # The full scan has relayed finished but its thread isn't handled yet (a
+                # start from a finished handler lands here): a new request, so it runs
+                # next. Such a start used to be dropped, before the queue existed too.
                 self._queued_full = (force_refresh, locations)
-            # A full scan requested while a full scan runs is dropped, as before.
+            # A full scan requested while a full scan is active is a duplicate: dropped.
             return
         self._launch("full", force_refresh, locations)
 
@@ -1031,6 +1037,7 @@ class LibraryScanner(QObject):
     def _launch(self, mode, force_refresh, locations):
         self._busy = True
         self._mode = mode
+        self._full_active = mode == "full"
         self._worker_thread = QThread()
         self.worker = ScannerWorker(self.db_path, force_refresh=force_refresh, locations=locations)
         self.worker.moveToThread(self._worker_thread)
@@ -1039,7 +1046,7 @@ class LibraryScanner(QObject):
             self._worker_thread.started.connect(self.worker.run_scan)
             self.worker.progress.connect(self.progress.emit)
             self.worker.failed.connect(self.failed.emit)  # before finished, so it arrives first
-            self.worker.finished.connect(self.finished.emit)
+            self.worker.finished.connect(self._relay_full_finished)
         else:
             self._worker_thread.started.connect(self.worker.run_small_scan)
             self.worker.result.connect(self.small_scan_result.emit)
@@ -1050,6 +1057,12 @@ class LibraryScanner(QObject):
         # thread, where sender() names the thread that ended.
         self._worker_thread.finished.connect(self._start_queued)
         self._worker_thread.start()
+
+    def _relay_full_finished(self, processed, cancelled):
+        """On the main thread: the full scan is no longer active, then relay finished, so
+        whatever the finished handlers run already sees the library as not scanning."""
+        self._full_active = False
+        self.finished.emit(processed, cancelled)
 
     def _start_queued(self):
         """After a scan's thread ends: start a queued full scan, else a queued small one.

@@ -118,6 +118,9 @@ def _end_thread_without_handling_it(scanner, kind):
     loop.exec()
     signal.disconnect(loop.quit)
     thread = scanner._worker_thread
+    # The loop can exit before the queued quit is delivered, and wait() then blocks the
+    # main thread that has to deliver it: quit directly (thread-safe) before waiting.
+    thread.quit()
     assert thread.wait(10000), "the thread ended"
     assert scanner.is_running(), "its end isn't handled yet: the gap"
 
@@ -144,3 +147,51 @@ def test_a_small_start_in_the_gap_runs_and_finishes(tmp_path):
     _end_thread_without_handling_it(scanner, "small")
     scanner.start_small()
     assert _wait_for(lambda: events.count(("small", False)) == 2 and not scanner.is_running())
+
+
+def test_a_start_from_a_finished_handler_runs(tmp_path):
+    """A full scan requested from a finished handler used to be dropped (older than the
+    queue): its thread was still busy. It is a new request, so it runs next."""
+    db, _ = _library(tmp_path)
+    scanner = LibraryScanner(str(db.db_path))
+    events = _events(scanner)
+    again = []
+
+    def on_finished(n, cancelled):
+        if not again:
+            again.append(True)
+            scanner.start(force_refresh=True)
+
+    scanner.finished.connect(on_finished)
+    scanner.start()
+    assert _wait_for(lambda: events.count(("full", False)) == 2 and not scanner.is_running())
+
+
+def test_the_empty_library_prompt_ends_as_no_audiobooks(tmp_path):
+    """Found 2026-12-22 (20 of 20 runs): with no indexed books and a location without audio,
+    _on_scan_finished queues apply_current_state with singleShot(0), which ran before
+    _start_queued; is_full_scan_running() was still True, so "Scanning for audiobooks…"
+    stayed on screen. Real LibraryController and LibraryScanner."""
+    from unittest.mock import MagicMock
+    from fabulor.library_controller import LibraryController
+
+    QApplication.instance() or QApplication([])
+    db = LibraryDB(str(tmp_path / "library.db"))
+    loc = tmp_path / "books"
+    loc.mkdir()
+    (loc / "Not A Book").mkdir()
+    db.add_scan_location(str(loc))
+    scanner = LibraryScanner(str(db.db_path))
+    ui, app = MagicMock(), MagicMock()
+    app.get_current_file.return_value = ""
+    controller = LibraryController(db, MagicMock(), scanner, ui, app, MagicMock())
+    scanner.failed.connect(controller._on_scan_failed)
+    scanner.finished.connect(controller._on_scan_finished)
+    done = []
+    scanner.finished.connect(lambda *_: done.append(True))
+
+    controller._check_library_status(manual=True)
+    assert _wait_for(lambda: done and not scanner.is_running())
+    _wait_for(lambda: False, ms=200)                 # let the queued refresh run
+    prompts = [c.args[0] for c in ui.set_prompt_text.call_args_list]
+    assert prompts[-1] == "No audiobooks in the folders added."
