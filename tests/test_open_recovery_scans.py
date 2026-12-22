@@ -106,9 +106,11 @@ def test_a_small_scan_refresh_waits_for_animations_and_panels(monkeypatch):
     monkeypatch.setattr(app_mod, "QTimer",
                         SimpleNamespace(singleShot=lambda ms, fn: queued.append(fn)))
     mw = MagicMock()
-    for name in ("_on_small_scan_result", "_refresh_when_settled"):
+    for name in ("_on_small_scan_result", "_refresh_when_settled", "_restore_flow_pending"):
         setattr(mw, name, types.MethodType(getattr(MainWindow, name), mw))
     mw._settled_refresh_pending = False
+    mw._restored_path = None                 # no launch restore waiting (spec 5.2)
+    mw._launch_restore_path = None
     busy = [True]
     mw.library_panel._preload_paused = lambda: busy[0]
 

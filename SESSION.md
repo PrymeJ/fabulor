@@ -1,3 +1,32 @@
+## Session Summary — 2026-12-23 Session 1 — Failed-seek bar, relinked cover, launch small scan
+
+Branch `feature/book-identity`. Commits: `34d0917` (step 4 plan), `aaacedd`, `6fd8ce1`, and the
+step 4 commit.
+
+**Chapter bar jumping back after a failed open** (`aaacedd`, Pryme's patch reviewed and applied):
+`_pending_seek_display` also holds the bars at `player._failed_seek_target` for the moment before
+the queued `load_failed` is handled. `_drop_failed_seek` no longer clears that field, because
+`load_failed` is queued and the chapter release handler reads the position again after
+`seek_async`. Real-app test clicks the real bars with `QTest.mouseClick` while the open check and
+the small scan are each slowed by 0.5 s; the bar never leaves the clicked point, playing and
+paused, chapter and progress bar.
+
+**A relinked book's Library cover** (`6fd8ce1`): the relink deletes the old thumbnail, and the
+Library model kept the old path until the refresh, so a cover load in between found nothing.
+`_on_books_relinked` now updates that book's path and cover path in the model at once, without a
+reset. Cover loads log `[COVER-MISSING]` when the file is gone.
+
+**Launch small scan (spec 5.2, Pryme's changes applied).** At launch a small scan runs once the UI
+settles; a last-played book whose folder moved while the app was closed is restored on
+`books_relinked`, after every panel is closed, with the list refresh held until its flow animation
+finishes. A pick, a Rescan, the scan ending without relinking it, a cancel or a failure clears the
+restore. `_location_reachable` writes the location identity only when it changed. Measurements are
+in the spec: the scan adds no frame gap; a restore costs about what a hand-picked load at the same
+moment does, plus the held refresh. Nothing was tuned.
+
+**Open:** `test_realapp_open_recovery.py`'s `no_flow[multi]` failed once in a full run earlier in
+the session, the message wasn't captured, and it didn't reproduce in 16 runs.
+
 ## Session Summary — 2026-12-22 Session 1 — Book identity live test, missing-flag fix, folder-watch spec
 
 Branch `feature/book-identity`. Commits: `3f2fd29`, `e124831`, `a82f6db`, plus the review-response

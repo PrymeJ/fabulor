@@ -689,6 +689,8 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             self.player.load_book(self.current_file)
             self.player.ungate_play()
             self.library_panel.set_playing_path(self.current_file)
+        else:
+            self._launch_restore = self._moved_last_book_id()
         self.chapter_list_widget.set_player(self.player)
         self.chapter_list_widget.set_config(self.config)
 
@@ -861,6 +863,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         # Pause the carousel timer during theme fades to prevent freeze/ghost artifacts.
         # stateChanged covers Running (stop), Stopped (resume), and abort paths.
         self.theme_manager._fade_anim.stateChanged.connect(self._on_fade_state_changed)
+        self._arm_launch_scan()
 
     def _on_fade_state_changed(self, new_state, old_state):
         from PySide6.QtCore import QAbstractAnimation
@@ -2356,6 +2359,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         logger.debug(f"[BOOKSWITCH-TRACE] _on_book_selected_from_library: entry path={path!r} "
                      f"current_file={self.current_file!r} reload={reload}")
         if not reload:
+            self._clear_launch_restore()        # a pick: the user has moved on
             if path == self.current_file:
                 self.panel_manager.hide_all_panels()
                 return False
@@ -2463,6 +2467,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         isn't current_file belongs to the previous book (spec 5.0, late results)."""
         self._player_book = path
         self._relinked_since_load = set()
+        self._clear_launch_restore()            # any load: the user has a book now
         self._load_pos_known = False
         self._vt_loaded_index = None
 
@@ -2815,6 +2820,13 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         from the scan's finished signal, which arrives after this one."""
         from .library.relink import is_under, swap_prefix
         for book_id, old_path, new_path in pairs:
+            if self._launch_scan_active and book_id == self._launch_restore:
+                # The launch scan found the last-played book's moved folder: load it now,
+                # not at the scan's final result, which waits for any other folder still
+                # settling (up to 30 s).
+                self._launch_restore = None
+                self._launch_restore_path = new_path
+                QTimer.singleShot(0, self._try_launch_restore)
             # Every relinked book, loaded or not: the Library model gets its new path and
             # cover path now, not at the post-scan refresh (a cover load in between found
             # nothing: LibraryPanel.on_book_relinked).
@@ -2860,6 +2872,16 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         self._player_book = None
         self._relinked_since_load = set()
         self._settled_refresh_pending = False
+        # The small scan at launch (folder-watch spec 5.2). _launch_restore: the id of a
+        # last-played book whose folder moved while the app was closed, to load if the launch
+        # scan relinks it; _launch_restore_path: its new path, waiting for open panels to
+        # close; _restored_path: a restored book whose flow the list refresh waits for.
+        self._launch_restore = None
+        self._launch_restore_path = None
+        self._launch_scan_active = False
+        self._launch_scan_ready_at = None
+        self._restored_path = None
+        self._restored_deadline = None
         # True once this load's position is known (restored, or saved by the tick). Until
         # then _last_saved_pos may be a default, so the guard takes the stored position.
         self._load_pos_known = False
@@ -3231,6 +3253,9 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         self._refresh_when_settled()
 
     def _refresh_when_settled(self):
+        if self._restore_flow_pending():
+            QTimer.singleShot(100, self._refresh_when_settled)
+            return
         if self.library_panel._preload_paused():
             QTimer.singleShot(100, self._refresh_when_settled)
             return
@@ -3240,6 +3265,100 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         self.stats_panel.refresh_current_tab()
         self._reload_excluded_books()
         self.library_controller.apply_current_state()
+
+    # --- The small scan at launch (folder-watch spec 5.2) --------------------------------
+
+    def _moved_last_book_id(self):
+        """The last-played book's id if its folder moved while the app was closed: the row
+        exists and isn't deleted or excluded, its location is reachable, and its folder is
+        gone. Anything else (no last book, a removed location, an unmounted drive) gets no
+        launch restore."""
+        book = self.db.get_book_by_id(self.config.get_last_book_id())
+        if book is None or not book.path or os.path.exists(book.path):
+            return None
+        row = self.db.get_book_dict(book.path) or {}
+        if row.get("is_deleted") or row.get("is_excluded"):
+            return None
+        loc = open_check.location_of(book.path, self.db.get_scan_locations())
+        if loc is None or not open_check._reachable(loc, self.db.get_location_identity(loc)):
+            return None
+        logger.warning(f"[LAUNCH-SCAN] last-played book {book.id} moved: restore armed")
+        return book.id
+
+    def _clear_launch_restore(self):
+        if self._launch_restore is not None or self._launch_restore_path is not None:
+            logger.warning("[LAUNCH-SCAN] restore cleared")
+        self._launch_restore = None
+        self._launch_restore_path = None
+
+    def _arm_launch_scan(self):
+        """Start the small scan once startup is done: at least 1.5 s after it, with no flow
+        animation, theme fade or panel slide running (LibraryPanel._ui_busy). The idle cover
+        preloader pauses while any scan runs and only starts after 5 s idle anyway."""
+        self._launch_scan_ready_at = time.monotonic() + 1.5
+        QTimer.singleShot(100, self._maybe_start_launch_scan)
+
+    def _maybe_start_launch_scan(self):
+        if not self.db.get_scan_locations() or self.scanner.is_full_scan_running():
+            # No library, or a first launch already running its full scan: nothing to do.
+            self._clear_launch_restore()
+            return
+        if (time.monotonic() < self._launch_scan_ready_at or self.library_panel._ui_busy()
+                or self.scanner.is_running()):
+            QTimer.singleShot(100, self._maybe_start_launch_scan)
+            return
+        self._launch_scan_active = True
+        self.scanner.small_scan_finished.connect(self._on_launch_scan_finished)
+        logger.warning(f"[LAUNCH-SCAN] start (restore armed: {self._launch_restore})")
+        self.scanner.start_small()
+
+    def _on_launch_scan_finished(self, _processed, cancelled):
+        """The launch scan ended (finished, cancelled by a Rescan, or failed: failed still
+        ends in finished). A restore it didn't trigger is dropped."""
+        self.scanner.small_scan_finished.disconnect(self._on_launch_scan_finished)
+        self._launch_scan_active = False
+        self._launch_restore = None              # a relink would already have moved it on
+        logger.warning(f"[LAUNCH-SCAN] finished cancelled={cancelled}")
+
+    def _try_launch_restore(self):
+        """Load the relinked last-played book, paused at its saved position, the way Book
+        Detail's play does. Never closes a panel the user opened: while any panel or the
+        sidebar is open or sliding, it waits. A book pick meanwhile clears it."""
+        path = self._launch_restore_path
+        if path is None:
+            return
+        pm = self.panel_manager
+        if pm.is_any_panel_visible() or pm.is_any_panel_animating() or self.library_panel._ui_busy():
+            QTimer.singleShot(200, self._try_launch_restore)
+            return
+        self._launch_restore_path = None
+        self._restored_path = path
+        self._restored_deadline = time.monotonic() + 10
+        logger.warning(f"[LAUNCH-SCAN] restoring the last-played book at {path!r}")
+        self._on_book_play_requested(path)
+
+    def _restore_flow_pending(self):
+        """True while the restore is waiting for panels to close, and then until the restored
+        book has loaded and its flow animation has finished: the lists refresh after the book
+        is in, not during its flow (spec 5.2). Gives up 10 s after the load starts. A book
+        pick clears the waiting restore, and the refresh goes ahead."""
+        if self._launch_restore_path is not None:
+            return True          # the restore is still waiting for the user's panels to close
+        path = self._restored_path
+        if path is None:
+            return False
+        if time.monotonic() > self._restored_deadline:
+            self._restored_path = None
+            return False
+        loaded = (self.current_file == path and self._current_book is not None
+                  and self._current_book.path == path)
+        flowing = (self.progress_slider._flow_anim.state() == QAbstractAnimation.State.Running
+                   or self.chapter_progress_slider._flow_anim.state()
+                   == QAbstractAnimation.State.Running)
+        if loaded and not flowing and not self._switch.flow_pending_progress:
+            self._restored_path = None
+            return False
+        return True
 
     def _on_relinked_covers_changed(self, changes):
         """A relink changed books' active cover files: reload them like any active-cover

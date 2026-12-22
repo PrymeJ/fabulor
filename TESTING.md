@@ -1,3 +1,25 @@
+## Launch small scan, relinked cover, failed-seek bar — 2026-12-23 Session 1
+
+### Launch small scan (folder-watch step 4)
+- [ ] Close the app, rename the last-played book's folder, relaunch: no-book screen for a moment,
+      then the book flows in paused at its saved position. No banner; the Library shows the new
+      name and its cover.
+- [ ] The same with a multi-file book saved in a later file: same file, same position.
+- [ ] The same, opening the Library during the launch: it stays open; the book loads only after
+      you close it. Then with Settings.
+- [ ] The same, picking another book during the launch: the picked book stays.
+- [ ] Nothing renamed: a normal launch, no visible difference, no banner.
+- [ ] Drive unmounted at launch: nothing flagged, the book comes back once the drive is mounted and
+      the app relaunched.
+- [ ] Startup animation looks the same as before.
+
+### Relinked book's cover in the Library
+- [ ] Rename a book while the app runs, Rescan, open the Library at once: its cover shows.
+
+### Failed-seek bar
+- [ ] Rename a playing VT book without a Rescan, click far along the chapter bar: the bar stays at
+      the clicked point until playback resumes there. Playing and paused; then the progress bar.
+
 ## In-window tooltips and tag list hover — 2026-11-16 Session 1
 
 ### Tooltips

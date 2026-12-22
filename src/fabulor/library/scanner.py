@@ -520,10 +520,13 @@ class ScannerWorker(QObject):
         unplugged fixed mount point showing the empty directory underneath. Tell them
         apart by the filesystem recorded at its last walk that found folders."""
         current = _fs_identity(loc)
-        if found_folders:
-            db.set_location_identity(loc, *current)
-            return True
         recorded = db.get_location_identity(loc)
+        if found_folders:
+            # Written only when it changed: a scan that changes nothing must write nothing
+            # (the launch small scan, folder-watch spec 5.2, runs on every launch).
+            if tuple(recorded) != tuple(current):
+                db.set_location_identity(loc, *current)
+            return True
         if not _same_filesystem(recorded, current):
             if db.get_non_deleted_book_paths_under(loc):
                 logger.warning(f"[LOCATION-UNREACHABLE] {loc} recorded={recorded} "

@@ -188,3 +188,79 @@ def test_a_clicked_bar_never_leaves_the_clicked_point(tmp_path_factory, kind):
     assert r["chapter_ui"] and r["recovered"]
     assert r["clicked"] - 2 <= r["min"] and r["max"] <= r["clicked"] + 3
     assert r["paused"] is kind.endswith("_paused")
+
+
+# --- Folder-watch spec 5.2: the small scan at launch (2026-12-23) -------------------------------
+
+SAVED = {"config": 100.0, "db": 100.0}      # a multi-file book saved in part 3 (two 45 s parts
+                                            # before it), so the restore has to cross files
+
+
+def _positions_held(r, stages):
+    for stage in stages:
+        assert r[stage] == SAVED, f"{stage}: config and the DB disagree or moved: {r[stage]}"
+
+
+def test_a_last_played_book_moved_while_closed_is_restored(tmp_path_factory):
+    r = _run("launch_moved", tmp_path_factory)
+    assert r["restore_armed"] and r["no_book_at_launch"]
+    assert r["restored"] and r["current_file_is"] == "moved"
+    assert r["paused"] is True and r["time_pos"] == 100.0
+    assert r["missing"] is False and r["banners"] == []
+    assert r["flow_done_before_refresh"], "the lists refresh after the book's flow"
+    _positions_held(r, ("before_close", "after_launch", "after_restore", "after_quit"))
+
+
+def test_a_launch_with_nothing_changed_writes_refreshes_and_shows_nothing(tmp_path_factory):
+    r = _run("launch_nothing_changed", tmp_path_factory)
+    assert "scan_finished" in r["events"], "the launch scan ran"
+    assert r["scanner_writes"] == []
+    assert r["refreshes_after_scan"] == [] and r["banners"] == []
+    assert r["restore_armed"] is False and r["current_file_is"] == "a"
+    _positions_held(r, ("before_close", "after_launch", "after_restore", "after_quit"))
+
+
+def test_a_missing_location_is_left_alone(tmp_path_factory):
+    r = _run("launch_location_missing", tmp_path_factory)
+    assert r["raw_flagged"] is False
+    assert r["current_file_is"] == "c" and r["restored"], "the other location's book as usual"
+    assert r["scanner_writes"] == []
+
+
+@pytest.mark.parametrize("panel", ["library", "settings"])
+def test_the_restore_never_closes_a_panel_the_user_opened(tmp_path_factory, panel):
+    r = _run(f"launch_panel_{panel}", tmp_path_factory)
+    assert r["panel_still_open"] and r["loaded_while_open"] is False
+    assert r["restored"] and r["current_file_is"] == "moved" and r["paused"] is True
+    assert r["flow_done_before_refresh"]
+    _positions_held(r, ("after_launch", "after_restore", "after_quit"))
+
+
+def test_a_book_picked_during_the_launch_scan_is_not_replaced(tmp_path_factory):
+    r = _run("launch_pick_during", tmp_path_factory)
+    assert r["scanning_at_pick"] and "relinked" in r["events"]
+    assert r["current_file_is"] == "c"
+
+
+def test_a_rescan_during_the_launch_scan_drops_the_restore(tmp_path_factory):
+    r = _run("launch_rescan_during", tmp_path_factory)
+    assert r["scanning_at_rescan"]
+    assert r["events"]["scan_finished"] <= r["events"]["relinked"], "the Rescan relinked it"
+    assert r["current_file_is"] == ""
+    _positions_held(r, ("after_launch", "after_restore", "after_quit"))
+
+
+def test_quitting_during_the_launch_scan_keeps_the_book_and_its_position(tmp_path_factory):
+    r = _run("launch_quit_during", tmp_path_factory)
+    assert r["scanning_at_quit"] and r["last_book_kept"]
+    _positions_held(r, ("before_close", "after_launch", "after_quit"))
+
+
+def test_the_restore_does_not_wait_for_another_folder_still_settling(tmp_path_factory):
+    """Restored on books_relinked, not on the final result (6 s settle limit here)."""
+    r = _run("launch_other_settling", tmp_path_factory)
+    assert r["restored"] and r["current_file_is"] == "moved"
+    assert r["restored_at"] < r["events"]["relinked"] + 2
+    assert r["events"]["scan_finished"] > r["restored_at"] + 3
+    assert r["flow_done_before_refresh"]
+    _positions_held(r, ("after_launch", "after_restore", "after_quit"))

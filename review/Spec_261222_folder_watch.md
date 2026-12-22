@@ -407,7 +407,27 @@ The drive didn't remove the open files: it renamed them to `.fuse_hidden…`, so
 be removed and stayed behind. **On this drive, "deleted while playing" means the folder exists but
 has no audio.**
 
-### 5.2 Step 4 plan: the small scan at launch (awaiting Pryme's OK, 2026-12-23)
+### 5.2 Step 4 plan: the small scan at launch (approved by Pryme 2026-12-23, with changes)
+
+**Pryme's changes to the plan below, which they override where they differ:**
+- **Rescan during the launch scan drops the pending restore** (decided, as planned).
+- **Never close a panel the user has opened.** `_on_book_play_requested` hides all panels, so if
+  any panel is open (or sliding) when the answer arrives, the restore waits until every panel is
+  closed. A book pick still clears it. Tested with the Library and with Settings.
+- **Restore on `books_relinked`, not on the final result**, which can come up to 30 s later if
+  another folder is still settling. The marker is cleared when the launch scan ends without
+  relinking the book, is cancelled, or fails. Tested with another folder still settling.
+- **The marker is set only for a moved folder:** the row exists and isn't deleted or excluded,
+  its location is reachable, and its folder is gone.
+- **Load the book first, refresh the lists after:** the post-scan refresh waits until the
+  restored book's flow animation has finished.
+- **Protect the saved position:** config and the DB hold the same position before the app
+  closes, after the launch, after the restore, and after quitting during the scan; tested with
+  a multi-file book saved in a later file.
+- **Measurements** in chronological samples: the main thread's share, and the worst frame gap
+  with and without the scan, including a restore. If the startup animation gets noticeably
+  worse, stop and say so before tuning anything.
+
 
 **When it starts.** Armed once at the end of `_finish_startup` (where the idle cover preloader is
 armed). It starts when all of these hold, checked every 100 ms:
@@ -460,8 +480,25 @@ until a Rescan or the step 5 watcher (4.3, existence check while absent).
   database with the thumbnail cache redirected: 637 ms (this run relinked one real pending
   rename, `Derbbie Macomber` -> `Debbie Macomber`, so it also read tags and wrote), then 383,
   425, 318, 313, 308 ms with nothing changed.
-- Still to measure once built: the main thread's share (thread start, the result handler) and
-  the startup flow animation's worst frame gap with and without the scan, chronological.
+- **Built, measured 2026-12-23** (real-app driver, offscreen, `ao=null`, one 3-part book;
+  a 10 ms main-thread timer from launch to 6 s; worst gap in ms, chronological, runs interleaved
+  restore / pick / scan / no scan):
+  - no scan: 55.5, 47.7, 51.9, 50.1, 50.7, 31.6 (one gap, the startup book load);
+  - with the scan, nothing changed: 53.7, 60.8, 50.7, 44.6, 54.3, 49.3 (the same single gap; the
+    scan adds none);
+  - restore: 55.0, 111.8, 80.9, 65.7, 52.1, 64.3. Two gaps at the load, plus one of 35-50 ms
+    about 0.7 s later, which is the held list refresh (`_refresh_when_settled`'s refresh, 25-40
+    ms);
+  - the same book picked by hand at the same moment, nothing loaded at launch: 60.4, 78.6, 63.0,
+    56.8, 62.3, 74.6 (two gaps at the load).
+  A first batch of five restores read 137.7, 112.1, 222.0, 118.3, 101.2; the interleaved batch
+  above didn't repeat that, so this is noise to watch rather than a finding.
+- Main-thread time: `start_small` 0.3-1.4 ms; the readiness polls about 1 ms each (14-18 ms in
+  all over about 1.5 s); `_on_books_relinked` 0.8-2.5 ms; `_try_launch_restore` 3-7 ms (the
+  load it starts is a normal book load); the result handler and the finish handler 0.1-0.3 ms.
+  The scan itself took 10-20 ms of scanner-thread time on this test library.
+- Startup isn't noticeably worse, so nothing was tuned. As built, `_arm_launch_scan` runs at the
+  end of `MainWindow.__init__` rather than in `_finish_startup`; the 1.5 s count starts there.
 
 **Real-app tests** (the subprocess driver):
 - the last-played book moved while the app was closed: launches to the no-book screen, then is

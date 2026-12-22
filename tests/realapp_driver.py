@@ -95,10 +95,17 @@ def main():
         return {"config": Config().get_last_position(book_id),
                 "db": book.progress if book else None}
 
-    def start():
+    def start(wait_launch_scan=True):
+        """The real MainWindow. By default, wait until its launch small scan (folder-watch
+        spec 5.2) has finished, so a scenario's own renames happen after it and aren't found
+        by it. The step 4 scenarios pass False to watch the launch scan itself."""
         from fabulor.app import MainWindow
         mw = MainWindow()
+        mw.launch_scans = []
+        mw.scanner.small_scan_finished.connect(lambda *a: mw.launch_scans.append(a))
         mw.show()
+        if wait_launch_scan:
+            wait_until(lambda: mw.launch_scans and not mw._launch_scan_active, 15)
         return mw
 
     def wait_playing(mw, seconds=10):
@@ -356,13 +363,15 @@ def main():
                        lambda t, r: QTimer.singleShot(500, lambda: cb(t, r)), files)
 
         app_mod.run_check_async = slow_check
-        real_small = ScannerWorker.run_small_scan
+        # Delayed inside the scan's own body, which runs on the scanner thread. (Replacing
+        # run_small_scan on the class made the scan, and the sleep, run on the main thread.)
+        real_list = ScannerWorker._list_locations
 
-        def slow_small(self):
+        def slow_list(self, *a, **kw):
             time.sleep(0.5)
-            return real_small(self)
+            return real_list(self, *a, **kw)
 
-        ScannerWorker.run_small_scan = slow_small
+        ScannerWorker._list_locations = slow_list
         mw = start()
         wait_until(lambda: mw.player.time_pos is not None and mw._chapter_ui_active, 10)
         settle(1.5)
@@ -394,6 +403,216 @@ def main():
         out["min"], out["max"] = min(samples), max(samples)
         out["samples"] = len(samples)
         out["paused"] = bool(mw.player.pause)
+
+    elif scenario.startswith("measure_"):
+        # Folder-watch spec 5.2 measurements. measure_noscan / measure_scan / measure_restore.
+        from fabulor.app import MainWindow
+        mode = scenario[len("measure_"):]
+        main_ms = {}
+        stamps = []
+        t0 = time.monotonic()
+        if mode in ("noscan", "pick"):
+            MainWindow._arm_launch_scan = lambda self: None
+        from fabulor.library.scanner import LibraryScanner
+        real_ss = LibraryScanner.start_small
+
+        def timed_ss(self, *a, **kw):
+            t = time.perf_counter()
+            stamps.append(("start_small", round(time.monotonic() - t0, 3)))
+            try:
+                return real_ss(self, *a, **kw)
+            finally:
+                main_ms["start_small"] = (time.perf_counter() - t) * 1000
+
+        LibraryScanner.start_small = timed_ss
+        for name in ("_refresh_when_settled", "_maybe_start_launch_scan", "_on_books_relinked", "_on_small_scan_result",
+                     "_on_launch_scan_finished", "_try_launch_restore",
+                     "_on_relinked_covers_changed"):
+            real_m = getattr(MainWindow, name)
+
+            def timed(self, *a, _n=name, _r=real_m, **kw):
+                t = time.perf_counter()
+                stamps.append((_n, round(time.monotonic() - t0, 3)))
+                try:
+                    return _r(self, *a, **kw)
+                finally:
+                    main_ms[_n] = main_ms.get(_n, 0.0) + (time.perf_counter() - t) * 1000
+
+            setattr(MainWindow, name, timed)
+        a = make_book("A - Moved", 3, 45)
+        ScannerWorker(str(db.db_path)).run_scan()
+        save_position(a, 100.0)
+        if mode == "restore":
+            os.rename(a, a + " (Unabridged)")
+        if mode == "pick":                 # the same load, by hand, with nothing loaded at launch
+            config.set_last_book_id(-1)
+        ticks = []
+        timer = QTimer()
+        timer.timeout.connect(lambda: ticks.append(time.monotonic()))
+        timer.start(10)
+        t0 = time.monotonic()
+        mw = start(wait_launch_scan=False)
+        if mode == "pick":
+            QTimer.singleShot(max(0, int((t0 + 2.7 - time.monotonic()) * 1000)),
+                              lambda: mw._on_book_play_requested(a))
+        settle(6)
+        gaps = [(b - a_) * 1000 for a_, b in zip(ticks, ticks[1:])]
+        out["worst_gap_ms"] = round(max(gaps), 1) if gaps else None
+        out["worst_at_s"] = round(ticks[gaps.index(max(gaps))] - t0, 2) if gaps else None
+        out["gaps_over_33ms"] = sum(1 for g in gaps if g > 33)
+        out["big_gaps"] = [(round(ticks[i] - t0, 2), round(g)) for i, g in enumerate(gaps) if g > 33]
+        out["stamps"] = stamps
+        out["main_ms"] = {k: round(v, 1) for k, v in main_ms.items()}
+        out["restored"] = mw.current_file.endswith("(Unabridged)")
+        out["loaded"] = bool(mw.current_file)
+
+    elif scenario.startswith("launch_"):
+        # Folder-watch spec 5.2: the small scan at launch.
+        import threading
+        from fabulor.app import MainWindow
+        kind = scenario[len("launch_"):]
+        main_thread = threading.current_thread()
+        scanner_writes = []
+        for name in ("apply_scan_writes", "mark_books_missing", "set_location_identity",
+                     "upsert_book", "upsert_books_batch", "upsert_book_files", "upsert_cover",
+                     "set_book_missing", "update_progress"):
+            real_m = getattr(LibraryDB, name)
+
+            def counted(self, *a, _n=name, _r=real_m, **kw):
+                if threading.current_thread() is not main_thread:
+                    scanner_writes.append(_n)
+                return _r(self, *a, **kw)
+
+            setattr(LibraryDB, name, counted)
+        if kind in ("rescan_during", "quit_during", "panel_library", "panel_settings",
+                    "pick_during"):
+            # Widens the window the user acts in, on the scanner thread (see bar_stays).
+            real_list = ScannerWorker._list_locations
+
+            def slow_list(self, *a, **kw):
+                time.sleep(1.5)
+                return real_list(self, *a, **kw)
+
+            ScannerWorker._list_locations = slow_list
+        if kind == "other_settling":
+            ScannerWorker.SETTLE_INTERVAL_S, ScannerWorker.SETTLE_LIMIT_S = 0.3, 6.0
+
+        a = make_book("A - Moved", 3, 45)               # multi-file, saved in part 3
+        c = make_book("C - Kept", 1, 90)
+        ScannerWorker(str(db.db_path)).run_scan()
+        last = c if kind == "location_missing" else a
+        book_id = save_position(last, 100.0 if last == a else 30.0)
+        out["before_close"] = stored(book_id)
+        if kind == "location_missing":
+            raw = os.path.join(root, "raw")
+            os.makedirs(raw)
+            db.add_scan_location(raw)
+            d = os.path.join(raw, "D - Elsewhere")
+            os.makedirs(d)
+            write_mp3(os.path.join(d, "01.mp3"), 70)
+            ScannerWorker(str(db.db_path)).run_scan()
+            raw_book = d
+            shutil.rmtree(raw)                           # that location isn't there at launch
+        moved = a + " (Unabridged)"
+        if kind != "location_missing" and kind != "nothing_changed":
+            os.rename(a, moved)                          # moved while the app was closed
+        if kind == "other_settling":
+            grow = os.path.join(lib, "E - Being Copied")
+            os.makedirs(grow)
+            part = os.path.join(grow, "01.mp3")
+            write_mp3(part, 5)
+            done = threading.Event()
+
+            def writer():
+                while not done.is_set():
+                    with open(part, "ab") as fh:
+                        fh.write(FRAME * 40)
+                    time.sleep(0.05)
+
+            threading.Thread(target=writer, daemon=True).start()
+
+        t0 = time.monotonic()
+        mw = start(wait_launch_scan=False)
+        out["restore_armed"] = mw._launch_restore == book_id
+        out["no_book_at_launch"] = mw.current_file == ""
+        out["after_launch"] = stored(book_id)
+        refreshes = []
+        real_refresh = mw.library_panel.refresh
+        mw.library_panel.refresh = lambda *a, **kw: (refreshes.append(time.monotonic() - t0),
+                                                     real_refresh(*a, **kw))[1]
+        banners = []
+        real_banner = mw._update_status_banner_ui
+
+        def banner(*a, **kw):
+            if kw.get("show_banner"):
+                banners.append(kw.get("text"))
+            return real_banner(*a, **kw)
+
+        mw._update_status_banner_ui = banner
+        events = {}
+        mw.scanner.books_relinked.connect(
+            lambda pairs: events.setdefault("relinked", time.monotonic() - t0))
+        mw.scanner.small_scan_finished.connect(
+            lambda *x: events.setdefault("scan_finished", time.monotonic() - t0))
+
+        if kind in ("panel_library", "panel_settings"):
+            settle(0.5)
+            if kind == "panel_library":
+                mw.panel_manager._open_library_flow()
+            else:
+                mw.panel_manager._open_settings_flow()
+            wait_until(lambda: "relinked" in events, 15)
+            settle(1.5)
+            out["panel_still_open"] = mw.panel_manager.is_any_full_panel_visible()
+            out["loaded_while_open"] = mw.current_file != ""
+            mw.panel_manager.hide_all_panels()
+        elif kind == "pick_during":
+            out["scanning_at_pick"] = wait_until(lambda: mw._launch_scan_active, 10)
+            mw._on_book_play_requested(c)
+        elif kind == "rescan_during":
+            out["scanning_at_rescan"] = wait_until(lambda: mw._launch_scan_active, 10)
+            mw.library_controller._on_rescan_clicked()
+        elif kind == "quit_during":
+            out["scanning_at_quit"] = wait_until(lambda: mw._launch_scan_active, 10)
+            mw.close()
+            out["after_quit"] = stored(book_id)
+            out["last_book_kept"] = Config().get_last_book_id() == book_id
+            print("RESULT " + json.dumps(out), flush=True)
+            os._exit(0)
+
+        target = moved if kind not in ("location_missing", "nothing_changed") else last
+        out["restored"] = wait_until(
+            lambda: mw.current_file == target and mw._current_book is not None
+            and mw.player.time_pos is not None and not mw.player.is_seeking, 20)
+        out["restored_at"] = time.monotonic() - t0
+        if kind == "other_settling":
+            wait_until(lambda: "scan_finished" in events, 20)
+            done.set()
+        else:
+            wait_until(lambda: "scan_finished" in events, 20)
+        if kind == "rescan_during":
+            wait_until(lambda: not mw.scanner.is_running(), 30)
+        settle(1.5)
+        out["events"] = events
+        out["current_file_is"] = ("moved" if mw.current_file == moved else
+                                  "c" if mw.current_file == c else
+                                  "a" if mw.current_file == a else mw.current_file or "")
+        out["paused"] = bool(mw.player.pause)
+        out["time_pos"] = mw.player.time_pos
+        out["missing"] = db.is_book_missing(moved) if os.path.exists(moved) else None
+        out["after_restore"] = stored(book_id)
+        out["scanner_writes"] = sorted(set(scanner_writes))
+        out["refreshes_after_scan"] = [t for t in refreshes
+                                       if "scan_finished" in events and t >= events.get(
+                                           "relinked", events["scan_finished"]) - 0.01]
+        out["banners"] = banners
+        out["flow_done_before_refresh"] = (
+            not out["refreshes_after_scan"]
+            or out["refreshes_after_scan"][0] >= out["restored_at"] - 0.05)
+        if kind == "location_missing":
+            out["raw_flagged"] = db.is_book_missing(raw_book)
+        mw.close()
+        out["after_quit"] = stored(book_id)
 
     elif scenario == "play_during_check":
         book = make_book("A - Single", 1, 240)

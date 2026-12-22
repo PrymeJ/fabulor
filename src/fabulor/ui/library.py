@@ -1967,6 +1967,13 @@ class LibraryPanel(QFrame):
         scanner = getattr(mw, 'scanner', None)
         if scanner is not None and scanner.is_running():
             return True
+        return self._ui_busy()
+
+    def _ui_busy(self) -> bool:
+        """A theme fade, a flow animation on either slider, or a panel slide is running: the
+        animation half of _preload_paused, without its scan check. The launch small scan
+        waits on this before starting (folder-watch spec 5.2), since it IS a scan."""
+        mw = self.window()
         tm = getattr(mw, 'theme_manager', None)
         if tm is not None:
             # Theme fade in flight

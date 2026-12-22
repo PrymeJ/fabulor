@@ -60,6 +60,8 @@ def _main_window(current_file, current_book):
     # follows the relink, and the relink is noted for the failed-open check.
     mw._player_book = current_file
     mw._relinked_since_load = set()
+    mw._launch_scan_active = False           # read since 2026-12-23 (folder-watch spec 5.2)
+    mw._launch_restore = None
     return mw
 
 
