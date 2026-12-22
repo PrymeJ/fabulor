@@ -130,3 +130,58 @@ def test_a_caller_without_one_keeps_the_stored_value(tmp_path):
     db.upsert_book(data)
     db.upsert_books_batch([data])
     assert _sig(db, book) == before
+
+
+def _latin1_file(folder, name_bytes, data):
+    """Create a file whose name isn't valid UTF-8; skip if the filesystem refuses it."""
+    import pytest
+    target = os.fsencode(str(folder)) + b"/" + name_bytes
+    try:
+        with open(target, "wb") as fh:
+            fh.write(data)
+    except OSError:
+        pytest.skip("filesystem rejects non-UTF-8 file names")
+
+
+def _frames(seconds):
+    frame = bytes([0xFF, 0xFB, 0x90, 0x00]) + bytes(413)
+    return frame * int(seconds / 0.026122)
+
+
+def test_latin1_audio_name_single_file_book(tmp_path):
+    """0150941 regression: str.encode() raised on the surrogate characters a Latin-1
+    name decodes to, and run_scan skipped the whole book."""
+    db = LibraryDB(str(tmp_path / "library.db"))
+    loc = tmp_path / "books"
+    loc.mkdir()
+    db.add_scan_location(str(loc))
+    book = loc / "Some Author - Some Book"
+    book.mkdir()
+    _latin1_file(book, b"Caf\xe9.mp3", _frames(70))
+    _scan(db)
+    row = db.get_book_dict(str(book))
+    assert row is not None, "the book is indexed"
+    assert row["content_sig"]
+
+
+def test_latin1_image_name_two_file_book(tmp_path):
+    db = LibraryDB(str(tmp_path / "library.db"))
+    loc = tmp_path / "books"
+    loc.mkdir()
+    db.add_scan_location(str(loc))
+    book = loc / "Some Author - Some Book"
+    book.mkdir()
+    _write_mp3(book / "01.mp3", 40)
+    _write_mp3(book / "02.mp3", 40)
+    # A real JPEG: the scanner then stores its own thumbnail's (ASCII) path. A cover it
+    # can't decode falls back to storing the image's own path, which SQLite can't hold for
+    # a non-UTF-8 name: an older, separate gap (TODO.md 2026-12-22).
+    import io
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGB", (8, 8), (200, 40, 40)).save(buf, "JPEG")
+    _latin1_file(book, b"couverture \xe9t\xe9.jpg", buf.getvalue())
+    _scan(db)
+    row = db.get_book_dict(str(book))
+    assert row is not None, "the book is indexed"
+    assert row["content_sig"]

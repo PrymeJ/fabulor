@@ -58,17 +58,22 @@ def content_sig(files, audio_exts):
     (name, size, mtime_ns) triples. Names, not paths, so moving the folder on the same
     filesystem keeps it. Used to tell "unchanged" from "changed" (spec 2026-11-18 section 8,
     folder-watch spec 4.1); not used for identity. Returns None if a file can't be stat'ed
-    (it vanished mid-scan)."""
+    (it vanished mid-scan).
+
+    Built as bytes with os.fsencode: a file name that isn't valid UTF-8 (a Latin-1 name
+    on Linux) arrives as a str with surrogate characters, and str.encode() raises on those.
+    For a valid UTF-8 name the bytes, and so the hash, are the same as encoding the str."""
     wanted = audio_exts | _IMAGE_EXTS
     entries = []
     try:
         for f in files:
             if f.suffix.lower() in wanted:
                 st = f.stat()
-                entries.append(f"{f.name}\0{st.st_size}\0{st.st_mtime_ns}")
+                entries.append(b"\0".join((os.fsencode(f.name), str(st.st_size).encode(),
+                                           str(st.st_mtime_ns).encode())))
     except OSError:
         return None
-    return hashlib.sha1("\n".join(sorted(entries)).encode()).hexdigest()
+    return hashlib.sha1(b"\n".join(sorted(entries))).hexdigest()
 
 
 class ScannerWorker(QObject):
@@ -482,7 +487,11 @@ class ScannerWorker(QObject):
 
                 img = QImage()
                 if os.path.splitext(cover_path)[1].lower() in {'.jpg', '.jpeg', '.png'}:
-                    img.load(cover_path)
+                    # Read the bytes in Python: QImage.load() can't open a name that isn't
+                    # valid UTF-8 (a Latin-1 name), and the fallback below would then try
+                    # to store that name, which SQLite can't hold.
+                    with open(cover_path, 'rb') as fh:
+                        img.loadFromData(fh.read())
                 else:
                     m_cover = mutagen.File(cover_path)
                     if m_cover and m_cover.tags:
@@ -527,6 +536,16 @@ class ScannerWorker(QObject):
             
             title = tag_title or folder_title
             author = tag_author or folder_author
+
+        # A cover whose thumbnail failed keeps its own path. If that name isn't valid UTF-8,
+        # SQLite can't store it and the whole book would fail to index: go without a cover.
+        if cover_path:
+            try:
+                cover_path.encode('utf-8')
+            except UnicodeEncodeError:
+                logger.warning("[SCAN-COVER] cover %r has a non-UTF-8 name and no thumbnail; "
+                               "indexed without a cover", cover_path)
+                cover_path = ""
 
         # Upsert into book_covers as locked slot 0 if not already present
         if cover_path:
