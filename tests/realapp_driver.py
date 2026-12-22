@@ -329,6 +329,72 @@ def main():
         settle(2)
         out["animations"] = sorted(set(animations))
 
+    elif scenario.startswith("bar_stays_"):
+        # Pryme, 2026-12-23: a chapter-bar click after a rename went back, then returned:
+        # the tick redrew the old position during the open check and the small scan. Both
+        # are delayed by 0.5 s here so that window is wide, the real bar is clicked with
+        # QTest, and the bar is sampled every 20 ms until the seek has landed.
+        # bar_stays_chapter_playing / _chapter_paused / _progress_playing.
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+        import fabulor.app as app_mod
+        bar_name = "progress_slider" if "_progress_" in scenario else "chapter_progress_slider"
+        playing = scenario.endswith("_playing")
+        # Multi-file, so the chapter bar is active (one chapter per file). Part 1 is 45 min,
+        # over the player's 40 MB threshold, so a long click inside it is a stop-and-load
+        # that reopens the file: the failure a rename causes.
+        book = os.path.join(lib, "A - Parts")
+        os.makedirs(book)
+        write_mp3(os.path.join(book, "01.mp3"), 2700)
+        write_mp3(os.path.join(book, "02.mp3"), 60)
+        ScannerWorker(str(db.db_path)).run_scan()
+        save_position(book, 20.0)
+        real_check = app_mod.run_check_async
+
+        def slow_check(db_, path, token, cb, files=True):
+            real_check(db_, path, token,
+                       lambda t, r: QTimer.singleShot(500, lambda: cb(t, r)), files)
+
+        app_mod.run_check_async = slow_check
+        real_small = ScannerWorker.run_small_scan
+
+        def slow_small(self):
+            time.sleep(0.5)
+            return real_small(self)
+
+        ScannerWorker.run_small_scan = slow_small
+        mw = start()
+        wait_until(lambda: mw.player.time_pos is not None and mw._chapter_ui_active, 10)
+        settle(1.5)
+        if playing:
+            mw.toggle_play_pause()
+            out["played"] = wait_playing(mw)
+            settle(1)
+        out["chapter_ui"] = mw._chapter_ui_active
+        os.rename(book, book + " (Unabridged)")
+        bar = getattr(mw, bar_name)
+        x = int(bar.width() * (0.9 if bar_name == "chapter_progress_slider" else 0.5))
+        QTest.mouseClick(bar, Qt.LeftButton, Qt.NoModifier, QPoint(x, bar.height() // 2))
+        clicked = bar.value()
+        samples = []
+
+        def done():
+            samples.append(bar.value())
+            return (mw._open_guard is None and mw._reload_pending is None
+                    and mw._open_intent is None and mw._finish_seek is None
+                    and mw._pending_failed_check is None
+                    and not mw.player.mp3_seek_reload_pending and not mw.player.is_seeking)
+
+        out["recovered"] = wait_until(done, 20)
+        end = time.monotonic() + 2
+        while time.monotonic() < end:
+            settle(0.02)
+            samples.append(bar.value())
+        out["clicked"] = clicked
+        out["min"], out["max"] = min(samples), max(samples)
+        out["samples"] = len(samples)
+        out["paused"] = bool(mw.player.pause)
+
     elif scenario == "play_during_check":
         book = make_book("A - Single", 1, 240)
         ScannerWorker(str(db.db_path)).run_scan()

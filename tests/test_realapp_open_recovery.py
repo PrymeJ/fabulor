@@ -174,3 +174,17 @@ def test_pause_pressed_during_the_reload_stays_paused(tmp_path_factory):
     r = _run("pause_during_reload", tmp_path_factory)
     assert r["pressed_during_reload"] and r["recovered"] and r["at_target"]
     assert r["paused"] is True and r["segment_running"] is False
+
+
+# --- The bars during the whole wait (Pryme, 2026-12-23) ----------------------------------------
+
+@pytest.mark.parametrize("kind", ["chapter_playing", "chapter_paused", "progress_playing"])
+def test_a_clicked_bar_never_leaves_the_clicked_point(tmp_path_factory, kind):
+    """A chapter-bar click after a rename went back and then returned: the tick redrew the
+    old position during the open check and the small scan (both delayed 0.5 s here). The
+    real bar is clicked with QTest and sampled every 20 ms until the seek has landed, plus
+    2 s. Part 1 is 45 min, so playing moves the bar less than one step in that time."""
+    r = _run(f"bar_stays_{kind}", tmp_path_factory)
+    assert r["chapter_ui"] and r["recovered"]
+    assert r["clicked"] - 2 <= r["min"] and r["max"] <= r["clicked"] + 3
+    assert r["paused"] is kind.endswith("_paused")

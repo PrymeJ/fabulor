@@ -2740,16 +2740,22 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         a VT cross-file seek targeted a file missing from disk
         (Player._abandon_seek_missing_file, reason == "File missing.")."""
         if not self.current_file or self._player_book != self.current_file:
-            # Nothing loaded, or a queued failure of the previous book: not this one's.
+            # Nothing loaded, or a queued failure of the previous book: not this one's. Its
+            # failed-seek target must not freeze the bars (_pending_seek_display).
+            self.player._failed_seek_target = None
             logger.warning(f"[OPEN-FAILED] ignored (stale) reason={reason!r} "
                            f"player_book={self._player_book!r} current={self.current_file!r}")
             return
         book_id = self._current_book_id()
         if self._reload_pending is not None and self._reload_pending["book_id"] == book_id:
+            self.player._failed_seek_target = None
             self._reload_failed(reason)
             return
         if self._waiting_state_for(book_id) is not None:
-            return                                   # already waiting for this book
+            # Already waiting for this book (a seek pressed during the wait failed too): that
+            # seek was dropped by _drop_failed_seek; its target mustn't freeze the bars.
+            self.player._failed_seek_target = None
+            return
         # Every failure goes through the shared check (spec 5.0), off the main thread: the
         # guard holds the position meanwhile, and Play/Pause flips "playing" (it counts
         # as waiting already).
@@ -3078,16 +3084,32 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             self._finish_failed_seek()
 
     def _pending_seek_display(self):
-        """The target of the loaded book's failed seek while it is still pending (spec 5.0):
-        carried by the reload (_reload_pending) until mpv has loaded the file, then by
-        _finish_seek until it is issued. None otherwise. Derived from those two, not a flag
-        of its own, so it can't get stuck: each is cleared on success, failure, timeout, a
-        user seek (_drop_failed_seek) and a book pick (_cancel_open_wait). While it returns a
-        target the bars show it and the 200 ms tick leaves them alone."""
-        for d, k in ((self._reload_pending, "seek_target"), (self._finish_seek, "target")):
-            if d is not None and d.get(k) is not None and d["book_id"] == self._current_book_id():
+        """The target of the loaded book's failed seek while it is still pending (spec 5.0),
+        else None. While it returns a target the bars show it and the 200 ms tick leaves
+        them alone. Covers the whole wait, in order:
+        - the player knows the seek failed, but its queued load_failed isn't handled yet
+          (Player._failed_seek_target);
+        - the shared open check is running (_pending_failed_check);
+        - the small scan is looking for the book (_open_intent; not for a Library pick,
+          where the loaded book isn't the one waiting);
+        - the reload, until mpv has loaded the file (_reload_pending);
+        - until the finished seek is issued (_finish_seek).
+        Starting only at the reload left the check and the scan to the tick, which redrew
+        the old chapter position: a chapter-bar click after a rename went back, then
+        returned (Pryme, 2026-12-23). Derived from those, not a flag of its own, so it can't
+        get stuck: each is cleared on success, failure, timeout, a user seek
+        (_drop_failed_seek) and a book pick (_cancel_open_wait); _on_load_failed takes or
+        clears the player's field on every path."""
+        book_id = self._current_book_id()
+        intent = self._open_intent
+        if intent is not None and intent["kind"] == "select":
+            intent = None               # a Library pick: the loaded book isn't waiting
+        for d, k in ((self._pending_failed_check, "seek_target"), (intent, "seek_target"),
+                     (self._reload_pending, "seek_target"), (self._finish_seek, "target")):
+            if d is not None and d.get(k) is not None and d["book_id"] == book_id:
                 return d[k]
-        return None
+        # The failure is known to the player but its queued load_failed hasn't been handled.
+        return getattr(self.player, "_failed_seek_target", None)
 
     def _finish_failed_seek(self, tries=50):
         """Issue the seek that failed, once the reload's restore has settled (no seek in
@@ -4992,7 +5014,14 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
 
     def _drop_failed_seek(self):
         """The user pressed a seek control: a failed seek still waiting to be finished
-        (spec 5.0) is dropped, theirs wins."""
+        (spec 5.0) is dropped, theirs wins.
+
+        Not the player's _failed_seek_target, which load_failed hasn't delivered yet: that
+        is always the seek this same control just made. load_failed is queued, so a seek
+        that fails at once (the missing-file check inside seek_async) is handled after the
+        control's own _trigger_undo, which several controls call after seek_async (the
+        read-back rule). Clearing it here dropped the chapter bar's own failed seek, and
+        the bar went back (found by the real-app test, 2026-12-23)."""
         self._finish_seek = None
         waiting = self._waiting_state_for(self._current_book_id())
         if waiting is not None:
