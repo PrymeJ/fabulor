@@ -56,8 +56,20 @@ skipping only the settle wait. The stale `book_files` rows are not a playback bu
 file couldn't be read, kept when a caller passes none), `tests/test_content_sig.py` (8 tests; the
 unreadable-file and stats-before-tags tests checked to fail against a broken version).
 
-**Next session starts here:** Pryme reviews step 1, then one full Rescan with all locations to fill
-in the fingerprints. Pryme's live check before step 3: a deleted playing book's file keeps
+**Pryme's full Rescan** (no location selected = all) filled in `content_sig` for the 465 visible
+books; one is empty (`FakeAuthor - Fakebook`, an m4b mutagen can't read).
+
+**Review round 3:** step 1 approved apart from two items, fixed as separate commits.
+`0e18964`: `content_sig` crashed on a non-UTF-8 name (`str.encode()` on surrogates; regression in
+`0150941`), now hashed as `os.fsencode` bytes; the stored hashes of 40 real books checked unchanged.
+The Latin-1 image-name test then exposed an older gap: `QImage.load()` can't open such a name, so no
+thumbnail, and the raw path broke the SQLite write. The cover is now read as bytes and an
+unstorable fallback path dropped. Further Latin-1 cases (multi-file audio names, a Latin-1 folder
+name failing the whole scan's write) are older and logged in TODO, not fixed. `90970ba`: a scan
+stopped mid-book wrote partial data (older than this work); now that book writes nothing, and a stop
+in the last book reports cancelled. `tests/test_scanner_stop.py`, each stop at file 2 of 4.
+
+**Next session starts here:** Pryme reviews the two fixes, then step 2 (split `run_scan`). Pryme's live check before step 3: a deleted playing book's file keeps
 playing through the FUSE NTFS mount. Still untested from the identity list: Rescan with the drive
 unmounted.
 

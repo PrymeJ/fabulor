@@ -122,9 +122,11 @@ a short duration, and a new row with bad metadata is never matched again.
   `content_sig`, nothing is still being written, so it goes to the matcher at once. It skips only
   the wait: the normal matcher and its uniqueness rule still decide whether it relinks. A gone row with no
   `content_sig` (not yet re-read since it was introduced) gets the normal wait.
-- `content_sig` is only a column today; nothing writes it. Writing it at extraction is step 1.
-  **No backfill** (*Pryme*): one Rescan fills it in for existing books. Backfilling from file stats
-  alone would stamp stale tags as current.
+- `content_sig` is written at extraction (step 1, built). **An empty string counts as no
+  fingerprint and never matches**, the same as NULL: it is what extraction writes when an audio
+  file couldn't be read. **No backfill** (*Pryme*): Pryme's full Rescan of 2026-12-22 filled it in
+  for existing books (465 visible books; one empty, an unreadable test file). Backfilling from file
+  stats alone would stamp stale tags as current.
 
 ### 4.2 Moves across filesystems
 
@@ -220,12 +222,13 @@ ordering/deferral for book-switch flow stutter", 2026-08-02).
 
 ## 8. Order
 
-1. Write `content_sig` at extraction (no backfill). **Done 2026-12-22** (awaiting Pryme's review):
+1. Write `content_sig` at extraction (no backfill). **Done 2026-12-22, approved:**
    `scanner.content_sig()` hashes the sorted (name, size, mtime_ns) of the folder's audio and image
-   files, from stats taken before the tags are read; `""` if any audio file couldn't be read or the
-   scan was cancelled mid-book; both upserts write it, keeping the stored value when the caller
-   passes none (`COALESCE`). Tests: `tests/test_content_sig.py`. Existing books get one on Pryme's
-   next full Rescan (a normal scan skips known books).
+   files, built as bytes (`os.fsencode`, so non-UTF-8 names work), from stats taken before the tags
+   are read; `""` if any audio file couldn't be read; both upserts write it, keeping the stored
+   value when the caller passes none (`COALESCE`). A scan stopped partway through a book writes
+   nothing for that book (`_extract_metadata` returns None), and a stop inside the last book
+   reports cancelled. Tests: `tests/test_content_sig.py`, `tests/test_scanner_stop.py`.
 2. Split `run_scan`; the small scan on top; tests, including that a renamed, playing book is
    relinked and never unloaded.
 3. The failed-open retry and section 5.1 (needs 7.1 first).
