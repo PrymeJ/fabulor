@@ -743,11 +743,13 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
   small scan with last-book restore, then the watcher. Blocked on Pryme's live check that a deleted
   file keeps playing through the FUSE NTFS mount (before the retry step). Replaces the earlier
   "folder watch ditched" decision (CLAUDE_CHAT_INDEX.md).
-- [2026-12-22] BUG, older than the identity work: `book_files` is rewritten only when a folder still
-  has more than one audio file (`scanner.py`, `len(audio_files) > 1 and book_files`), so a two-file
-  book reduced to one keeps a row for the lost file and fails at that boundary; a multi-file book
-  whose files all lose their duration keeps stale rows too. Found 2026-12-22 while fixing the
-  missing-flag re-read. Fix: delete the book's `book_files` rows when the extraction produces none.
+- [2026-12-22] Low priority, not a playback bug: stale `book_files` rows. They are rewritten only
+  when a folder still has more than one audio file (`scanner.py`, `len(audio_files) > 1 and
+  book_files`), so a two-file book reduced to one keeps a row for the lost file (and a multi-file
+  book whose files all lose their duration keeps stale rows). Playback is unaffected:
+  `_resolve_playlist` returns a lone audio file before reading `book_files` (Pryme checked a two-file
+  book reduced to one). Fix when convenient: delete the book's rows when the extraction produces
+  none.
 - [2026-10-20, DEPENDS ON the identity refactor above — kept separate on purpose] Change-aware
   scanning + a "Full scan" affordance. Not a release blocker on its own (speed/UX, no data loss),
   but it builds on the freshness check the refactor must produce, so design the two in the same

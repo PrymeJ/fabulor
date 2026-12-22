@@ -45,8 +45,19 @@ too; `content_sig` written at extraction with no backfill. Cover color extractio
 vs the 721ms restyle from the live logs, so storing derived colors wouldn't fix the cover-theme
 stutter.
 
-**Next session starts here:** Pryme reviews before step 1 of the spec's section 8 (write
-`content_sig` at extraction). Pryme's live check before step 3: a deleted playing book's file keeps
+**Review round 2 (Pryme):** the re-read fix approved; spec changes: a ~30 s cap on holding back the
+missing flag, a defined "finished" for the small scan (the retry and launch restore wait for it,
+with a banner, cancelled by picking another book), the retry through one helper at every
+`_mark_book_missing` caller, resume at once with the small scan alongside, a fingerprint match
+skipping only the settle wait. The stale `book_files` rows are not a playback bug
+(`_resolve_playlist` returns a lone file first; Pryme checked); TODO reworded, low priority.
+
+**Step 1 done, awaiting review:** `content_sig` written at extraction (stats before tags, `""` when a
+file couldn't be read, kept when a caller passes none), `tests/test_content_sig.py` (8 tests; the
+unreadable-file and stats-before-tags tests checked to fail against a broken version).
+
+**Next session starts here:** Pryme reviews step 1, then one full Rescan with all locations to fill
+in the fingerprints. Pryme's live check before step 3: a deleted playing book's file keeps
 playing through the FUSE NTFS mount. Still untested from the identity list: Rescan with the drive
 unmounted.
 

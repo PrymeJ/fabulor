@@ -60,11 +60,19 @@ One routine, used by the failed-open retry, at launch, and by the watcher:
 2. Compare with `books`: **new folders** (path not in `books`) and **gone rows** (a non-deleted row
    under the location whose folder wasn't listed).
 3. Re-read books flagged missing whose folder is listed again (built 2026-12-22, see 3.1).
-4. Settle the new folders (4.1). **While any new folder is unsettled, flag nothing missing**:
-   flagging the old row of a renamed folder first would unload the playing book (the old
-   `_on_scan_finished` check) before the relink could land.
+4. Settle the new folders (4.1). **While any new folder is unsettled, flag nothing missing**, for
+   up to about 30 seconds (final value from the section 7 measurements): flagging the old row of a
+   renamed folder first would unload the playing book (the old `_on_scan_finished` check) before
+   the relink could land. After the limit, gone rows are flagged even if a new folder is still
+   settling; a flagged row can still relink later (gone rows include `is_missing` ones). Test: one
+   folder still being written and another book deleted; the deleted one is flagged after the limit.
 5. Extract tags for settled new folders, run the matcher against gone rows, write with
    `apply_scan_writes` (one transaction), emit `books_relinked`. Then flag the remaining gone rows.
+
+**When a small scan is finished** (for its callers): every new folder has settled and been
+matched, or the same ~30 s limit has passed. The failed-open retry and the launch restore wait for
+that, not for the first pass. The retry ends early once its own book is relinked. While it waits,
+a banner shows (e.g. "Looking for the moved book…"); picking another book cancels the retry.
 
 When nothing is new or gone, nothing is written, nothing is signalled and nothing refreshes. That is
 the normal case at launch, and what makes it different from the launch scan removed on 2026-07-17,
@@ -89,8 +97,10 @@ Correction to SESSION.md's first account: this did not affect Doctor Zhivago. Re
 and a Rescan of Audiobooks never walks Raw; Zhivago came back when Raw was rescanned. A small scan
 at launch would have, since it lists every location.
 
-Known gap, older than this work: `book_files` is rewritten only when a folder still has more than
-one audio file, so a two-file book reduced to one keeps a row for the lost file (TODO.md).
+Stale rows, older than this work, not a playback bug: `book_files` is rewritten only when a folder
+still has more than one audio file, so a two-file book reduced to one keeps a row for the lost
+file. `_resolve_playlist` returns a lone audio file before reading `book_files` (checked by Pryme
+with a two-file book reduced to one), so playback is unaffected. Low priority (TODO.md).
 
 ## 4. The watcher
 
@@ -108,8 +118,9 @@ a short duration, and a new row with bad metadata is never matched again.
   a tracked folder is still empty, watch it temporarily so its first files are seen.
 - A folder is settled when its fingerprint (file names, sizes, mtimes) is unchanged across two
   checks a few seconds apart.
-- **A rename skips the wait**: if the new folder's fingerprint equals a gone row's stored
-  `content_sig`, it is that folder, moved, and can be relinked at once. A gone row with no
+- **A rename skips the settle wait**: if the new folder's fingerprint equals a gone row's stored
+  `content_sig`, nothing is still being written, so it goes to the matcher at once. It skips only
+  the wait: the normal matcher and its uniqueness rule still decide whether it relinks. A gone row with no
   `content_sig` (not yet re-read since it was introduced) gets the normal wait.
 - `content_sig` is only a column today; nothing writes it. Writing it at extraction is step 1.
   **No backfill** (*Pryme*): one Rescan fills it in for existing books. Backfilling from file stats
@@ -144,6 +155,11 @@ nothing else polls.
 - **The path swap for the playing book does not wait**: a few string assignments, no restyle.
 - **Launch:** start the small scan after startup is done, like the idle cover preloader.
 
+**Retry coverage.** Every place that calls `_mark_book_missing` goes through one shared helper:
+`_on_book_selected_from_library`, `_on_file_ready`, `_on_load_failed`, and the Restart branch of
+`toggle_play_pause`. (The resume branch follows 5.1 instead.) The reload keeps the playing or
+paused state; a Library selection loads the relinked path; Restart starts from 0.
+
 **Failed file open, retry once (app layer).** By the time `_on_load_failed` runs,
 `_abandon_seek_missing_file` (or the end-file error path) has already cleared the seek state, so
 the retry stays out of the player's seek code:
@@ -171,8 +187,8 @@ identity spec's section 5, which said not to (updated there).
   not relinked, it shows the missing-file banner and unloads the book.
 - Resuming from pause is not a file open. Today `toggle_play_pause` checks the folder exists and
   unloads the book if it doesn't (`app.py`, the resume branch), which would also unload a book that
-  was only renamed. Instead: if the folder is gone, run the small scan; if the book was relinked,
-  swap the paths; either way, resume and don't unload.
+  was only renamed. Instead: resume at once and run the small scan alongside; if it relinks the
+  book, swap the paths. Don't unload.
 - Position and listening time keep saving until the unload.
 
 Tests: folder deleted while playing, then a small scan: still loaded, row flagged missing. The same
@@ -204,9 +220,14 @@ ordering/deferral for book-switch flow stutter", 2026-08-02).
 
 ## 8. Order
 
-1. Write `content_sig` at extraction (no backfill).
-2. Split `run_scan`; the small scan on top; tests, including that a renamed, playing book is never
-   flagged missing.
+1. Write `content_sig` at extraction (no backfill). **Done 2026-12-22** (awaiting Pryme's review):
+   `scanner.content_sig()` hashes the sorted (name, size, mtime_ns) of the folder's audio and image
+   files, from stats taken before the tags are read; `""` if any audio file couldn't be read or the
+   scan was cancelled mid-book; both upserts write it, keeping the stored value when the caller
+   passes none (`COALESCE`). Tests: `tests/test_content_sig.py`. Existing books get one on Pryme's
+   next full Rescan (a normal scan skips known books).
+2. Split `run_scan`; the small scan on top; tests, including that a renamed, playing book is
+   relinked and never unloaded.
 3. The failed-open retry and section 5.1 (needs 7.1 first).
 4. The launch small scan, including the last-played-book restore.
 5. The location watcher.
