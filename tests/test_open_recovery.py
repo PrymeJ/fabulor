@@ -27,6 +27,7 @@ REAL = [
     "_release_open_guard", "_end_failed_open", "_playing_at_failure", "_stored_position",
     "_waiting_state_for", "_on_sleep_timer_expired", "_resume_session_when_playing",
     "_finish_failed_seek", "_drop_failed_seek", "_on_relinked_covers_changed",
+    "_pending_seek_display",
     "_show_looking_banner", "_cancel_open_wait", "_begin_current_retry", "_begin_select_retry",
     "_on_open_retry_resolved", "_reload_current", "_reload_succeeded", "_open_not_relinked",
     "_drive_unavailable", "_on_failed_open_checked", "_get_current_position",
@@ -454,6 +455,7 @@ def test_a_playing_reload_unpauses_and_resumes_the_session(tmp_path, monkeypatch
     mw.player.pause = True                         # _mp3_stop_and_load paused mpv
     mw._on_load_failed("Failed to open")
     mw._on_open_retry_resolved(mw._open_intent["token"], _book_id(mw), str(book))
+    mw.player.mp3_seek_reload_pending = False        # the real player clears it on load
     mw._reload_succeeded()
     assert mw.player.pause is False
     assert "resume" in mw.session_recorder.events

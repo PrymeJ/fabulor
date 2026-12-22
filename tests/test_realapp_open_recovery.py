@@ -141,3 +141,36 @@ def test_a_fade_never_snapshots_the_banner(tmp_path_factory):
     assert r["equal_without_banner"] == r["pixels"]
     assert r["equal_with_banner"] < r["pixels"]
     assert r["banner_above_overlay"]
+
+
+# --- Retry-reload bars and play state (Pryme's prototype, 2026-12-23) ---------------------------
+
+@pytest.mark.parametrize("kind", ["single", "multi"])
+def test_a_failed_seek_does_not_make_the_bars_flow(tmp_path_factory, kind):
+    """The bars animated from the clicked point to the guarded position, then the finished
+    seek jumped them back. While the failed seek is pending they show its target, set at
+    once; the seek is still finished."""
+    r = _run(f"no_flow_{kind}", tmp_path_factory)
+    assert r["played"] and r["recovered"] and r["at_target"]
+    assert r["animations"] == []
+    assert r["paused"] is False and r["segment_running"] is True
+
+
+def test_a_normal_book_switch_still_flows_on_both_bars(tmp_path_factory):
+    r = _run("switch_flows", tmp_path_factory)
+    assert r["switched"]
+    assert r["animations"] == ["chapter_progress_slider", "progress_slider"]
+
+
+def test_a_single_mp3_restored_past_60s_comes_back_playing_at_the_target(tmp_path_factory):
+    """_restore_position's own stop-and-load read the old pause state and its load then
+    re-applied it over the unpause: 4 of 8 runs came back paused with the seek dropped."""
+    r = _run("mp3_saved_over_60", tmp_path_factory)
+    assert r["recovered"] and r["at_target"]
+    assert r["paused"] is False and r["segment_running"] is True
+
+
+def test_pause_pressed_during_the_reload_stays_paused(tmp_path_factory):
+    r = _run("pause_during_reload", tmp_path_factory)
+    assert r["pressed_during_reload"] and r["recovered"] and r["at_target"]
+    assert r["paused"] is True and r["segment_running"] is False

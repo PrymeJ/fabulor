@@ -160,7 +160,22 @@ came back paused (the player's end-of-file pause); the unused new thumbnail was 
 `books.cover_path` pointed to it. Fixed app-side (spec 5.0 "Boundary fixes"). The boundary test is
 deterministic now (a late sample and a tick fed inside the gap): 50 of 50 passed, 4 at a time.
 
-**Next session starts here:** Pryme reviews the boundary fixes. The venv rebuild follows. Then step 3 (failed-open retry
+**Venv rebuilt (2026-12-22/23):** `fabulorenv` is on the system Python 3.13.18 (SQLite 3.55.0); no
+`LD_PRELOAD` or stub. Pryme's live run passed, `fabulorentr` included (its `LD_PRELOAD` line and
+stale libcaca comment removed from `~/.bashrc`). CLAUDE.md's TEMPORARY section is gone; its
+libcaca paragraph corrected (conda's ncurses lacked the symbol; the system's `libtinfo.so.6` has
+it). `fabulorenv-conda/` kept until 2026-12-30 (TODO).
+
+**Retry-reload prototype (Pryme's patch, reviewed and committed with comments):** while a failed
+seek is pending the bars show its target and the tick leaves them alone (derived from
+`_reload_pending`/`_finish_seek`, no new flag); a single MP3 restored past 60 s is unpaused again
+after the restore's own stop-and-load. Added in review: `_reload_succeeded` sets `_wants_playing`
+from the outcome (a Pause during the reload left it True). Real-app tests: no flow on a failed seek
+(single, multi-file; they set the bars as a click would, else nothing flowed even before the fix),
+a normal switch flows on both bars, a restored-over-60 s MP3 comes back playing at the target
+(20 of 20, 4 at once), Pause during the reload stays paused.
+
+**Next session starts here:** Pryme reviews the plan for folder-watch step 4 (launch small scan). Then step 3 (failed-open retry
 and 5.1), after Pryme's live check that a deleted playing book's file keeps playing through the
 FUSE mount. Pryme's live check before step 3: a deleted playing book's file keeps
 playing through the FUSE NTFS mount. Still untested from the identity list: Rescan with the drive

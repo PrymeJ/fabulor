@@ -236,6 +236,99 @@ def main():
         settle(1)
         out.update(rec)
 
+    elif scenario in ("no_flow_single", "no_flow_multi", "mp3_saved_over_60",
+                      "pause_during_reload"):
+        # A failed seek after a rename: the bars must not flow (shown at the target, set at
+        # once), the seek must be finished, and the play state must be what the user asked
+        # for. "mp3_saved_over_60": the restore itself is a stop-and-load (Pryme, 4 of 8
+        # came back paused with the seek dropped). "pause_during_reload": Pause pressed
+        # right after the reload starts.
+        multi = scenario == "no_flow_multi"
+        if multi:
+            book = make_book("A - Parts", 3, 45)
+            saved, jump = 10.0, 100.0          # part 1 -> part 3: a cross-file seek
+        else:
+            book = make_book("A - Single", 1, 300)
+            saved = 100.0 if scenario in ("mp3_saved_over_60", "pause_during_reload") else 20.0
+            jump = None                         # +120: a long MP3 seek (stop-and-load)
+        ScannerWorker(str(db.db_path)).run_scan()
+        book_id = save_position(book, saved)
+        mw = start()
+        wait_until(lambda: mw.player.time_pos is not None, 10)
+        settle(1.5)
+        mw.toggle_play_pause()
+        out["played"] = wait_playing(mw)
+        settle(1.5)
+        animations = []
+        for name in ("progress_slider", "chapter_progress_slider"):
+            slider = getattr(mw, name)
+            real_animate = slider.animate_to
+
+            def counting(*a, _n=name, _real=real_animate, **kw):
+                animations.append(_n)
+                return _real(*a, **kw)
+
+            slider.animate_to = counting
+        if scenario == "pause_during_reload":
+            real_reload = mw._reload_current
+
+            def reload_then_pause(*a, **kw):
+                real_reload(*a, **kw)
+                mw.toggle_play_pause()            # Pause, while the reload is under way
+                out["pressed_during_reload"] = mw._reload_pending is not None
+
+            mw._reload_current = reload_then_pause
+        renamed = book + " (Unabridged)"
+        os.rename(book, renamed)
+        target = jump if multi else mw.player.time_pos + 120
+        out["target"] = target
+        # The bars as a click on the progress bar leaves them: at the clicked point (Pryme's
+        # live case). A programmatic seek alone leaves them at the old position, and then
+        # nothing would ever flow back and forth.
+        mw.progress_slider.setValue(int(target / mw.player.duration * 1000))
+        if mw._chapter_ui_active:
+            mw.chapter_progress_slider.setValue(900)
+        mw.player.seek_async(target)
+        out["recovered"] = wait_until(
+            lambda: mw.current_file == renamed and mw._open_guard is None
+            and mw._reload_pending is None and mw._open_intent is None
+            and mw._finish_seek is None, 30)
+        out["at_target"] = wait_until(
+            lambda: abs((mw.player.time_pos or 0) - target) < 4
+            and not mw.player.mp3_seek_reload_pending and not mw.player.is_seeking, 10)
+        settle(2)
+        out["animations"] = animations
+        out["time_pos"] = mw.player.time_pos
+        out["paused"] = bool(mw.player.pause)
+        out["segment_running"] = mw.session_recorder._session_segment_start is not None
+
+    elif scenario == "switch_flows":
+        # A normal book switch still flows on both bars (the failed-seek rule must not
+        # leak into ordinary loads).
+        a = make_book("A - First", 3, 45)
+        b = make_book("C - Second", 3, 45)
+        ScannerWorker(str(db.db_path)).run_scan()
+        for path, pos in ((b, 20.0), (a, 60.0)):
+            save_position(path, pos)            # A last: the one restored at launch
+        mw = start()
+        wait_until(lambda: mw.player.time_pos is not None and mw.current_file == a, 10)
+        settle(2)
+        animations = []
+        for name in ("progress_slider", "chapter_progress_slider"):
+            slider = getattr(mw, name)
+            real_animate = slider.animate_to
+
+            def counting(*args, _n=name, _real=real_animate, **kw):
+                animations.append(_n)
+                return _real(*args, **kw)
+
+            slider.animate_to = counting
+        mw._on_book_play_requested(b)
+        out["switched"] = wait_until(lambda: mw.current_file == b
+                                     and mw.player.time_pos is not None, 10)
+        settle(2)
+        out["animations"] = sorted(set(animations))
+
     elif scenario == "play_during_check":
         book = make_book("A - Single", 1, 240)
         ScannerWorker(str(db.db_path)).run_scan()

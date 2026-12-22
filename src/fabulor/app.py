@@ -2530,6 +2530,12 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         self._eof_event_written = False # Temporary
         self._current_book = self.db.get_book(self.current_file)
 
+        # A failed seek still pending (spec 5.0): the bars show its target, set at once.
+        # Animating from the clicked point to the guarded position and then jumping back
+        # when the finished seek lands made the bars flow back and forth. Read BEFORE
+        # _restore_position: _reload_succeeded below can issue the seek at once, which
+        # clears _finish_seek.
+        shown = self._pending_seek_display()
         self._restore_position()
         # A reload counts as done only once mpv has loaded the file: here for a
         # single-file book; a multi-file book's book_ready fires before its file opens,
@@ -2542,6 +2548,8 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
 
         book_data = self._current_book
         new_progress = book_data.progress if book_data else 0
+        if shown is not None:
+            new_progress = shown
         pre = self._switch.take_progress_target()
         pre = pre if pre is not None else 0  # startup/EOF-restart: animate from 0
         dur = self.player.duration or (book_data.duration if book_data else None)
@@ -2557,7 +2565,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             new_val = int((new_progress / dur) * 1000)
         if new_val is None:
             self._resume_ui_timer()
-        elif pre != new_val:
+        elif pre != new_val and shown is None:
             self.progress_slider.animate_to(new_val, old_value=pre)
             # _resume_ui_timer fires via _flow_anim.finished
             self._animate_percentage_label(pre, new_val, new_progress, dur)
@@ -2641,6 +2649,11 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
 
         book_data = getattr(self, '_current_book', None)
         new_progress = book_data.progress if book_data else 0
+        # The chapter bar follows the same rule as the progress bar in _on_file_ready: a failed
+        # seek still pending is shown at its target, without animating.
+        shown = self._pending_seek_display()
+        if shown is not None:
+            new_progress = shown
         curr_chap_idx = 0
         if new_progress == 0:
             new_chap_val = 0
@@ -2668,7 +2681,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
                 new_chap_val = int((slider_elapsed / cd) * 1000) if cd > 0 else 0
             else:
                 new_chap_val = 0
-        if pre_chap != new_chap_val:
+        if pre_chap != new_chap_val and shown is None:
             self.chapter_progress_slider.animate_to(new_chap_val, old_value=pre_chap)
         else:
             self.chapter_progress_slider.setValue(new_chap_val)
@@ -3048,6 +3061,9 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         # load_book(start_paused=False) doesn't clear mpv's pause, and _mp3_stop_and_load
         # set it before the failed loadfile: set it from the app, both ways.
         self.player.pause = not pending["playing"]
+        # What the user now wants follows the outcome: a Pause pressed during the reload
+        # flipped pending["playing"], while the reload's own load had set "playing".
+        self._set_wants_playing(pending["playing"])
         logger.warning(f"[OPEN-RELOAD] loaded book_id={pending['book_id']} "
                        f"playing={pending['playing']}")
         if pending["playing"]:
@@ -3061,6 +3077,18 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
                                  "playing": pending["playing"]}
             self._finish_failed_seek()
 
+    def _pending_seek_display(self):
+        """The target of the loaded book's failed seek while it is still pending (spec 5.0):
+        carried by the reload (_reload_pending) until mpv has loaded the file, then by
+        _finish_seek until it is issued. None otherwise. Derived from those two, not a flag
+        of its own, so it can't get stuck: each is cleared on success, failure, timeout, a
+        user seek (_drop_failed_seek) and a book pick (_cancel_open_wait). While it returns a
+        target the bars show it and the 200 ms tick leaves them alone."""
+        for d, k in ((self._reload_pending, "seek_target"), (self._finish_seek, "target")):
+            if d is not None and d.get(k) is not None and d["book_id"] == self._current_book_id():
+                return d[k]
+        return None
+
     def _finish_failed_seek(self, tries=50):
         """Issue the seek that failed, once the reload's restore has settled (no seek in
         flight, no multi-file restore pending) and, for a book coming back playing, once the
@@ -3072,7 +3100,10 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         if fs is None or fs["book_id"] != self._current_book_id():
             self._finish_seek = None
             return
+        # mp3_seek_reload_pending: _restore_position's own stop-and-load (a saved position
+        # more than 60 s in) must have loaded first, or the seek is refused while it runs.
         settled = (not self.player.is_seeking
+                   and not self.player.mp3_seek_reload_pending
                    and getattr(self.player, "_vt_restore_pending", None) is None
                    and (not fs.get("playing") or not self.player.pause))
         if settled:
@@ -3091,13 +3122,21 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         session never resumed). Polled for up to ~3 s; nothing if the book changed."""
         if book_id != self._current_book_id():
             return
-        if not self.player.pause:
+        if not self.player.pause and not self.player.mp3_seek_reload_pending:
             if self.session_recorder.is_active:
                 self.session_recorder.resume()
             else:
                 self.session_recorder.open()
             self.library_panel.set_is_playing(True)
         elif tries > 0:
+            # A single MP3 restored more than 60 s in: _restore_position's own stop-and-load
+            # read the old pause state, and its load then re-applied it over the unpause in
+            # _reload_succeeded (4 of 8 runs came back paused, the seek dropped). Unpause
+            # again once that load has settled, but only while the user still wants it
+            # playing: a Pause pressed meanwhile sets _wants_playing False.
+            if (self._wants_playing and not self.player.is_seeking
+                    and not self.player.mp3_seek_reload_pending):
+                self.player.pause = False
             QTimer.singleShot(100, lambda: self._resume_session_when_playing(book_id, tries - 1))
 
     def _open_not_relinked(self, intent):
@@ -3730,6 +3769,8 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             self._set_play_icon("pause" if not self.player.pause else "play")
 
     def _sync_progress_sliders(self, pos, dur, speed):
+        if self._pending_seek_display() is not None:
+            return      # a failed seek is pending: the bars show its target (spec 5.0)
         if dur is not None and dur > 0:
             # Guard: skip setValue while flow animation is running so the timer
             # doesn't fight the animation. Preserve this check on any refactor.
@@ -3753,6 +3794,8 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
                     self.progress_percentage_label.setText(f"{percent:.1f}%")
 
     def _sync_chapter_ui(self, pos, dur, speed):
+        if self._pending_seek_display() is not None:
+            return      # a failed seek is pending: the bars show its target (spec 5.0)
         if self.player and self.player.mp3_seek_reload_pending:
             return
         chap_list = self.player.chapter_list or []
