@@ -80,7 +80,9 @@ def test_other_book_relinked_leaves_the_loaded_book_alone():
     MainWindow._on_books_relinked(mw, [(7, "/lib/Old", "/lib/New")])
     assert mw.current_file == "/lib/Playing"
     assert mw.player._play_target == "/lib/Playing/01.mp3"
-    assert mw.library_panel.calls == []
+    # Since 2026-12-23 every relinked book's Library row gets its new path at once; the
+    # loaded book's playing path is untouched.
+    assert mw.library_panel.calls == [("on_book_relinked", (7,))]
     assert ("on_book_relinked", ("/lib/Old", "/lib/New")) in mw.book_detail_panel.calls
 
 

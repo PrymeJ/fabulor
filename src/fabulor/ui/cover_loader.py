@@ -1,6 +1,11 @@
 import os
 from PySide6.QtCore import QObject, Signal, QRunnable, Slot
+import logging
+
 from PySide6.QtGui import QImage, QPixmap, QPainter
+
+logger = logging.getLogger(__name__)
+
 
 class CoverLoaderSignals(QObject):
     cover_loaded = Signal(int, QImage) # Emits book_id, image
@@ -68,6 +73,13 @@ class CoverLoaderWorker(QRunnable):
         image = QImage()
         if cover_source_path and os.path.exists(cover_source_path):
             image.load(cover_source_path)
+        elif cover_source_path:
+            # Pryme saw a Library row with no cover once and couldn't reproduce it; a relink
+            # that deleted the old thumbnail before the model learned the new path was one
+            # way (fixed 2026-12-23). Leave a trace if it happens again.
+            logger.warning(f"[COVER-MISSING] book_id={book_id} path={cover_source_path!r} "
+                           f"(active cover: {self._active_cover_path is not None}, "
+                           f"book path: {getattr(self.book_data, 'path', None)!r})")
 
         self.cover_loaded.emit(book_id, image)
 

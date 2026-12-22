@@ -1885,6 +1885,13 @@ class LibraryPanel(QFrame):
 
         self._book_model.update_playing_progress(book.id, pos, dur)
 
+    def on_book_relinked(self, book_id: int) -> None:
+        """Give the model the relinked book's new path and cover path at once (see
+        BookModel.update_book_location). The lists' full refresh follows after the scan."""
+        book = self.db.get_book_by_id(book_id) if self.db else None
+        if book is not None:
+            self._book_model.update_book_location(book_id, book.path, book.cover_path)
+
     def set_playing_path(self, path: str) -> None:
         self._delegate.set_playing_path(path)
         # Sync playing ID to the model to avoid window traversals
@@ -2227,6 +2234,18 @@ class BookModel(QAbstractListModel):
                 book.year = year
                 break
         self._apply_filter_and_sort()
+        self._emit_for_id(book_id)
+
+    def update_book_location(self, book_id: int, path: str, cover_path) -> None:
+        """A relink moved this book's row to a new folder: update its path and cover path in
+        place and repaint its row, without a model reset (spec 2026-11-18 section 4.1). Until
+        the post-scan refresh, a cover load used the old path, found no active cover there and
+        fell back to the old thumbnail, which the relink had deleted: no cover (2026-12-23)."""
+        for books in (self._books, self._filtered):
+            for book in books:
+                if book.id == book_id:
+                    book.path = path
+                    book.cover_path = cover_path
         self._emit_for_id(book_id)
 
     def update_cover(self, book_id: int, pixmap: QPixmap) -> None:

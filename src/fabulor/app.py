@@ -2815,6 +2815,10 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         from the scan's finished signal, which arrives after this one."""
         from .library.relink import is_under, swap_prefix
         for book_id, old_path, new_path in pairs:
+            # Every relinked book, loaded or not: the Library model gets its new path and
+            # cover path now, not at the post-scan refresh (a cover load in between found
+            # nothing: LibraryPanel.on_book_relinked).
+            self.library_panel.on_book_relinked(book_id)
             if self.current_file and is_under(self.current_file, old_path):
                 self.current_file = swap_prefix(self.current_file, old_path, new_path)
                 if self._player_book and is_under(self._player_book, old_path):
