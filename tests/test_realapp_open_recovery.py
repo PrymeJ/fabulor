@@ -1,0 +1,118 @@
+"""Failed opens and spec 5.1 in the REAL MainWindow, offscreen, with real mpv (ao=null).
+
+Asked for by Pryme's review (2026-12-22): the MagicMock stand-ins in test_open_recovery.py
+hid two bugs (a failed launch load wrote 0 over the saved position; a playing reload came
+back paused while its listening session counted). Each scenario runs tests/realapp_driver.py
+in its own process with HOME and every XDG folder pointed at a temp directory, so a real
+window, its timers, threads and mpv never leak into other tests, and the user's library and
+settings are never touched. Skipped when libmpv isn't installed.
+
+A run that stalls dumps every thread's stack (faulthandler). If the dump is the documented
+SQLite 3.51.0 deadlock of this dev venv (CLAUDE.md, "TEMPORARY: fabulorenv Python is
+conda-shadowed": two threads inside LibraryDB._get_conn, one opening and one closing a WAL
+connection), the run is retried, up to twice; any other stall fails the test.
+"""
+import ctypes.util
+import json
+import os
+import subprocess
+import sys
+
+import pytest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+DRIVER = os.path.join(HERE, "realapp_driver.py")
+
+pytestmark = pytest.mark.skipif(ctypes.util.find_library("mpv") is None,
+                                reason="libmpv not installed")
+
+_results = {}
+
+
+def _sqlite_deadlock(output):
+    return output.count("in _get_conn") >= 2
+
+
+def _run(scenario, tmp_path_factory):
+    if scenario in _results:
+        return _results[scenario]
+    last = ""
+    for attempt in range(3):
+        root = tmp_path_factory.mktemp(f"{scenario}-{attempt}")
+        env = dict(os.environ)
+        for name in ("config", "data", "cache", "state"):
+            os.makedirs(root / name)
+            env[f"XDG_{name.upper()}_HOME"] = str(root / name)
+        os.makedirs(root / "home")
+        env.update(HOME=str(root / "home"), QT_QPA_PLATFORM="offscreen",
+                   REALAPP_STALL_S="75")
+        proc = subprocess.run([sys.executable, DRIVER, scenario, str(root)], env=env,
+                              capture_output=True, text=True, timeout=150)
+        last = proc.stdout + proc.stderr
+        for line in proc.stdout.splitlines():
+            if line.startswith("RESULT "):
+                _results[scenario] = json.loads(line[len("RESULT "):])
+                return _results[scenario]
+        if not _sqlite_deadlock(last):
+            break
+    pytest.fail(f"{scenario}: no result\n{last[-4000:]}")
+
+
+@pytest.mark.parametrize("kind", ["leftover", "first_file_missing", "unreachable"])
+def test_a_failed_launch_load_keeps_the_saved_position(tmp_path_factory, kind):
+    """Saved 150 became 0 in config and the DB (Pryme, 2026-12-22): the startup restore
+    never seeded _last_saved_pos, so the guard held 0.0 and wrote it."""
+    r = _run(f"launch_fail_{kind}", tmp_path_factory)
+    assert r["unloaded"]
+    assert r["stored"] == {"config": 150.0, "db": 150.0}
+    assert r["missing"] is (kind != "unreachable"), "an unreachable drive is never flagged"
+
+
+def test_a_failed_long_mp3_seek_comes_back_playing_and_counts_listening(tmp_path_factory):
+    """load_book(start_paused=False) never clears mpv's pause, which _mp3_stop_and_load set:
+    the book came back paused while the session counted the paused time as listening."""
+    r = _run("mp3_long_seek", tmp_path_factory)
+    assert r["played"] and r["recovered"]
+    assert r["paused"] is False
+    assert r["segment_running"] is True
+
+
+def test_a_failed_long_mp3_seek_never_costs_the_position(tmp_path_factory):
+    r = _run("mp3_long_seek", tmp_path_factory)
+    before = r["before"]
+    for where in ("config", "db"):
+        assert 0 < r["stored"][where] <= before + 121, \
+            "either side of the failed seek, never 0 because of the failure"
+
+
+def test_play_during_the_failed_open_check_flips_how_it_comes_back(tmp_path_factory):
+    """Resume used to take the shared token and cancel the pending check, leaving the guard
+    on with no retry and nothing playing."""
+    r = _run("play_during_check", tmp_path_factory)
+    assert r["pressed_during_check"] == [True], "pressed while the check was still running"
+    assert r["recovered"]
+    assert r["paused"] is True and r["segment_running"] is False
+
+
+def test_restart_of_a_book_reduced_to_one_file_is_not_flagged(tmp_path_factory):
+    """Stale book_files rows made check_openable(files=True) say missing, so Restart
+    flagged and unloaded a playable book."""
+    r = _run("restart_stale_rows", tmp_path_factory)
+    assert r["loaded"] and r["missing"] is False
+
+
+def test_a_renamed_multi_file_book_carries_on_past_the_boundary(tmp_path_factory):
+    r = _run("multifile_boundary", tmp_path_factory)
+    assert r["played"] and r["recovered"]
+    assert r["paused"] is False and r["segment_running"] is True
+    assert r["missing"] is False
+    assert r["stored"]["config"] > 40 and r["stored"]["db"] > 40
+
+
+def test_quitting_during_the_banner_writes_the_guarded_position(tmp_path_factory):
+    """A slider's seek target (999 here) must not survive a quit during the wait."""
+    r = _run("quit_during_banner", tmp_path_factory)
+    assert r["played"] and r["waiting"]
+    assert r["guard_pos"] == pytest.approx(r["saved_before"]) and r["guard_pos"] > 0
+    assert r["stored"]["config"] == pytest.approx(r["guard_pos"])
+    assert r["stored"]["db"] == pytest.approx(r["guard_pos"])

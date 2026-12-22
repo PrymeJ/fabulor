@@ -682,6 +682,9 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             # No switch SM involvement at startup: phase stays IDLE (in_deadzone False),
             # so there is no deadzone to clear here.
             self._note_player_load(self.current_file)
+            # Seed the saved position the way _restore_position reads it (config, then the
+            # DB): if this load fails, the failed-open guard must hold it, not 0.0.
+            self._last_saved_pos = self._stored_position(self._current_book_id())
             self.player.load_book(self.current_file)
             self.player.ungate_play()
             self.library_panel.set_playing_path(self.current_file)
@@ -1361,6 +1364,9 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
 
     def _on_sleep_timer_expired(self):
         """Called only when the sleep timer fires and pauses playback (not user-cancelled)."""
+        waiting = self._waiting_state_for(self._current_book_id())
+        if waiting is not None:
+            waiting["playing"] = False          # fired during a failed-open wait: come back paused
         self._last_pause_timestamp = time.time()
         self._save_current_progress()
         self.library_panel.set_is_playing(False)
@@ -2448,6 +2454,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         isn't current_file belongs to the previous book (spec 5.0, late results)."""
         self._player_book = path
         self._relinked_since_load = set()
+        self._load_pos_known = False
 
     def _resume_ui_timer(self):
         """Resume the 200ms UI timer. Idempotent — safe to call if already running.
@@ -2716,17 +2723,20 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         if self._reload_pending is not None and self._reload_pending["book_id"] == book_id:
             self._reload_failed(reason)
             return
-        if self._open_intent is not None and self._open_intent["book_id"] == book_id:
+        if self._waiting_state_for(book_id) is not None:
             return                                   # already waiting for this book
         # Every failure goes through the shared check (spec 5.0), off the main thread: the
-        # guard holds the position meanwhile.
-        playing = self._playing_at_failure()
+        # guard holds the position meanwhile, and Play/Pause flips "playing" (it counts
+        # as waiting already).
         self._set_open_guard(book_id)
         if self.session_recorder.is_active:
             self.session_recorder.pause()
-        token = self._next_open_token()
+        self._failed_check_token += 1
+        token = self._failed_check_token
+        self._pending_failed_check = {"token": token, "book_id": book_id,
+                                      "playing": self._playing_at_failure()}
         run_check_async(self.db.db_path, self.current_file, token,
-                        lambda t, r: self._on_failed_open_checked(t, r, reason, book_id, playing))
+                        lambda t, r: self._on_failed_open_checked(t, r, reason, book_id))
 
     def _reload_failed(self, reason="File missing."):
         """The one reload after a relink failed too: show the error and stop (not flagged:
@@ -2800,10 +2810,19 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         self._open_guard = None
         self._open_intent = None
         self._reload_pending = None
-        self._open_check_token = 0
+        # One token per kind of check, so a Play press (resume check) can't cancel a
+        # pending failed-open check. _pending_failed_check: a failed-open check is running;
+        # it counts as waiting (Play/Pause flips its "playing").
+        self._failed_check_token = 0
+        self._restart_check_token = 0
+        self._resume_check_token = 0
+        self._pending_failed_check = None
         self._player_book = None
         self._relinked_since_load = set()
         self._settled_refresh_pending = False
+        # True once this load's position is known (restored, or saved by the tick). Until
+        # then _last_saved_pos may be a default, so the guard takes the stored position.
+        self._load_pos_known = False
 
     def _guard_on_for(self, book_id):
         g = getattr(self, "_open_guard", None)
@@ -2814,12 +2833,33 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         so it never affects another book."""
         if book_id is None or self._guard_on_for(book_id):
             return
-        self._open_guard = {"book_id": book_id, "pos": float(self._last_saved_pos or 0.0)}
+        if self._load_pos_known:
+            pos = float(self._last_saved_pos or 0.0)
+        else:
+            # Nothing restored or saved since this load (a launch whose load failed, say):
+            # _last_saved_pos may be a default 0.0. Hold the stored position instead.
+            pos = self._stored_position(book_id)
+        self._open_guard = {"book_id": book_id, "pos": pos}
         logger.warning(f"[OPEN-GUARD] on book_id={book_id} pos={self._open_guard['pos']:.1f}")
 
-    def _write_position(self, book_id, pos):
+    def _stored_position(self, book_id):
+        """The saved position, read the way _restore_position reads it: config first, then
+        the DB."""
+        pos = self.config.get_last_position(book_id) if book_id is not None else 0.0
+        if pos and pos > 0:
+            return float(pos)
+        book = self.db.get_book_by_id(book_id) if book_id is not None else None
+        return float(book.progress) if book is not None and book.progress else 0.0
+
+    def _write_position(self, book_id, pos, allow_zero=False):
         """Config AND the DB: the slider-release handlers write seek targets straight to
-        config, and _restore_position prefers config, so both must hold ``pos``."""
+        config, and _restore_position prefers config, so both must hold ``pos``. Never
+        writes 0 over a stored position unless ``allow_zero`` (a Restart whose check
+        passed): a failure must not cost the saved position."""
+        if not allow_zero and not pos and self._stored_position(book_id) > 0:
+            logger.warning(f"[OPEN-GUARD] refused to write 0 over book_id={book_id}'s "
+                           f"stored position")
+            return
         book = self.db.get_book_by_id(book_id)
         self.config.set_last_position(book_id, pos)
         if book is not None:
@@ -2846,30 +2886,44 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         so while it is still set the play state is what the reload remembered."""
         p = self.player
         if getattr(p, "mp3_seek_reload_pending", False):
-            playing = bool(getattr(p, "_mp3_seek_was_playing", False))
-        else:
-            playing = not p.pause
-        if getattr(p, "sleep_fired", False):
-            playing = False
-        return playing
-
-    def _next_open_token(self):
-        self._open_check_token += 1
-        return self._open_check_token
+            return bool(getattr(p, "_mp3_seek_was_playing", False))
+        # Not player.sleep_fired: it stays True after the user resumes, until the next
+        # timer is armed or cancelled. A real sleep pause shows here as an actual pause;
+        # one during the wait is recorded by _on_sleep_timer_expired.
+        return not p.pause
 
     def _show_looking_banner(self):
         self._update_status_banner_ui(text="Looking for the moved book…", show_banner=True,
                                       auto_hide=False)
 
+    def _waiting_state_for(self, book_id):
+        """The dict whose "playing" sets how the loaded book comes back, if it is waiting:
+        a running failed-open check, a retry, or a reload not yet loaded. Else None."""
+        if book_id is None:
+            return None
+        pending = self._pending_failed_check
+        if pending is not None and pending["book_id"] == book_id:
+            return pending
+        intent = self._open_intent
+        if intent is not None and intent["kind"] != "select" and intent["book_id"] == book_id:
+            return intent
+        reload = self._reload_pending
+        if reload is not None and reload["book_id"] == book_id:
+            return reload
+        return None
+
     def _cancel_open_wait(self):
-        """The user moved on (picked another book): forget any retry or pending reload.
-        The guard stays until the caller has closed the session and saved."""
+        """The user moved on (picked another book): forget any check, retry or pending
+        reload. The guard stays until the caller has closed the session and saved."""
         if self._open_intent is not None:
             self._open_retry.cancel()
             self._open_intent = None
             self._dismiss_status_banner()
         self._reload_pending = None
-        self._next_open_token()
+        self._pending_failed_check = None
+        self._failed_check_token += 1
+        self._restart_check_token += 1
+        self._resume_check_token += 1
 
     def _begin_current_retry(self, kind, playing):
         """The loaded book can't be opened: guard its position, pause its session, and
@@ -2879,6 +2933,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             return
         if self._open_intent is not None and self._open_intent["book_id"] == book_id:
             return                                  # already waiting for this book
+        self._pending_failed_check = None
         self._set_open_guard(book_id)
         if self.session_recorder.is_active:
             self.session_recorder.pause()
@@ -2893,12 +2948,16 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         book_id = self.db.get_book_id(path)
         if book_id is None:
             return
+        # A guard on the loaded book means its open failed and it is dead (waiting, or its
+        # wait is being replaced right here). Keep it guarded: found, the switch closes its
+        # session and takes the guard off; not found, it is unloaded (_open_not_relinked).
+        current = self._current_book_id()
+        dead = current if self._guard_on_for(current) else None
         self._cancel_open_wait()
-        self._release_open_guard(write=True)
         self._show_looking_banner()
         token = self._open_retry.start(book_id)
         self._open_intent = {"token": token, "kind": "select", "book_id": book_id,
-                             "path": path, "playing": False}
+                             "path": path, "playing": False, "dead_loaded": dead}
 
     def _on_open_retry_resolved(self, token, book_id, new_path):
         intent = self._open_intent
@@ -2915,17 +2974,18 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         if book_id != self._current_book_id():
             self._release_open_guard(write=True)
             return
-        playing = intent["playing"] and not getattr(self.player, "sleep_fired", False)
-        pos = 0.0 if intent["kind"] == "restart" else self._open_guard["pos"]
-        self._reload_current(new_path, playing, pos)
+        playing = intent["playing"]
+        restart = intent["kind"] == "restart"
+        pos = 0.0 if restart else self._open_guard["pos"]
+        self._reload_current(new_path, playing, pos, restart=restart)
 
-    def _reload_current(self, path, playing, pos):
+    def _reload_current(self, path, playing, pos, restart=False):
         """Reload the loaded book at ``pos`` (written to config and the DB first), once. The
         guard stays on until mpv has loaded the file (_reload_succeeded)."""
         book_id = self._current_book_id()
         if self._open_guard is not None:
             self._open_guard["pos"] = pos
-        self._write_position(book_id, pos)
+        self._write_position(book_id, pos, allow_zero=restart)
         self._reload_pending = {"book_id": book_id, "playing": playing}
         logger.warning(f"[OPEN-RELOAD] book_id={book_id} path={path!r} pos={pos:.1f} "
                        f"playing={playing}")
@@ -2941,19 +3001,44 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         if pending is None:
             return
         self._release_open_guard(write=False)
+        # load_book(start_paused=False) doesn't clear mpv's pause, and _mp3_stop_and_load
+        # set it before the failed loadfile: set it from the app, both ways.
+        self.player.pause = not pending["playing"]
+        logger.warning(f"[OPEN-RELOAD] loaded book_id={pending['book_id']} "
+                       f"playing={pending['playing']}")
         if pending["playing"]:
+            self._resume_session_when_playing(pending["book_id"])
+        else:
+            self.library_panel.set_is_playing(False)
+
+    def _resume_session_when_playing(self, book_id, tries=30):
+        """Resume the listening session only once playback has really started: the pause
+        just set reaches player.pause through mpv's property observer, a moment later
+        (measured on the real app, 2026-12-22: read at once it still said paused, and the
+        session never resumed). Polled for up to ~3 s; nothing if the book changed."""
+        if book_id != self._current_book_id():
+            return
+        if not self.player.pause:
             if self.session_recorder.is_active:
                 self.session_recorder.resume()
             else:
                 self.session_recorder.open()
             self.library_panel.set_is_playing(True)
-        logger.warning(f"[OPEN-RELOAD] loaded book_id={pending['book_id']}")
+        elif tries > 0:
+            QTimer.singleShot(100, lambda: self._resume_session_when_playing(book_id, tries - 1))
 
     def _open_not_relinked(self, intent):
         if intent["kind"] == "select":
             self._update_status_banner_ui(text="Error: File missing!", show_banner=True,
                                           auto_hide=True)
             self._mark_book_missing(intent["path"])
+            dead = intent.get("dead_loaded")
+            if dead is not None and dead == self._current_book_id():
+                # The loaded book's own wait was replaced by this pick: don't leave it
+                # loaded but dead. Unloaded unflagged (its folder was never confirmed
+                # gone); last_book_id kept, so a moved folder comes back after a Rescan.
+                self._end_failed_open()
+                self._on_book_removed(keep_last_book=True)
             return
         if intent["book_id"] != self._current_book_id():
             self._release_open_guard(write=True)
@@ -2972,9 +3057,16 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             self._end_failed_open()
             self._on_book_removed(keep_last_book=True)
 
-    def _on_failed_open_checked(self, token, result, reason, book_id, playing):
-        if token != self._open_check_token or book_id != self._current_book_id():
+    def _on_failed_open_checked(self, token, result, reason, book_id):
+        pending = self._pending_failed_check
+        if (pending is None or token != pending["token"]
+                or book_id != self._current_book_id()):
             return                                   # moved on since: ignore
+        self._pending_failed_check = None
+        playing = pending["playing"]
+        logger.warning(f"[OPEN-CHECK] book_id={book_id} result={result} reason={reason!r} "
+                       f"path={self.current_file!r} relinked_since_load="
+                       f"{book_id in self._relinked_since_load}")
         if result == open_check.UNREACHABLE:
             self._drive_unavailable(book_id, self.current_file)
         elif result == open_check.MISSING:
@@ -3031,6 +3123,9 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         book_data = self.db.get_book(self.current_file)
         logger.debug(f"[BOOKSWITCH-TRACE] _restore_position: book_data.progress="
                      f"{book_data.progress if book_data else None!r}")
+        # This load's position is now known (spec 5.0: the failed-open guard holds it).
+        self._last_saved_pos = book_data.progress if book_data and book_data.progress else 0.0
+        self._load_pos_known = True
         if book_data and book_data.progress > 0:
             # Restore to the exact saved position for all book types. This is NOT
             # chapter navigation — there is no boundary to clear — so no epsilon is
@@ -3653,6 +3748,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
                                  f"pos={pos!r} is_seeking={self.player.is_seeking} last_saved_pos(prev)={self._last_saved_pos!r}")
                     self._last_saved_pct = new_pct
                     self._last_saved_pos = pos
+                    self._load_pos_known = True
                     self.config.set_last_position(self._current_book_id(), pos)
                     if self.library_panel.isVisible():
                         self.library_panel.update_current_book_progress()
@@ -4532,19 +4628,20 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         self.panel_manager.hide_all_panels()
         if not self.player:
             return
-        intent = self._open_intent
-        if (intent is not None and intent["kind"] != "select"
-                and intent["book_id"] == self._current_book_id()):
-            # Waiting for the loaded book to be found (spec 5.0): Play/Pause sets how it
-            # comes back, nothing else.
-            intent["playing"] = not intent["playing"]
-            self._show_looking_banner()
+        waiting = self._waiting_state_for(self._current_book_id())
+        if waiting is not None:
+            # The loaded book's open failed and is being resolved (a check, a retry or a
+            # reload not yet loaded, spec 5.0): Play/Pause sets how it comes back.
+            waiting["playing"] = not waiting["playing"]
+            if self._open_intent is not None:
+                self._show_looking_banner()
             return
 
         if self.player.eof_reached or self.play_pause_button.text() == "Restart":
             # The shared check, off the main thread, before anything is written: a failed
             # Restart must not have set the saved position to 0.
-            book_id, token = self._current_book_id(), self._next_open_token()
+            self._restart_check_token += 1
+            book_id, token = self._current_book_id(), self._restart_check_token
             run_check_async(self.db.db_path, self.current_file, token,
                             lambda t, r: self._on_restart_checked(t, r, book_id))
             return
@@ -4552,7 +4649,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             self._toggle_play_pause_resume_or_pause()
 
     def _on_restart_checked(self, token, result, book_id):
-        if token != self._open_check_token or book_id != self._current_book_id():
+        if token != self._restart_check_token or book_id != self._current_book_id():
             return                                   # moved on since: ignore
         if result == open_check.UNREACHABLE:
             self._drive_unavailable(book_id, self.current_file)
@@ -4586,7 +4683,8 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
                 # even if the folder was deleted (Pryme's live check). Resume at once;
                 # if the book can't be opened any more, look for it alongside: a relink
                 # swaps the paths, otherwise the next file open fails and retries.
-                book_id, token = self._current_book_id(), self._next_open_token()
+                self._resume_check_token += 1
+                book_id, token = self._current_book_id(), self._resume_check_token
                 run_check_async(self.db.db_path, self.current_file, token,
                                 lambda t, r: self._on_resume_checked(t, r, book_id))
             if self.current_file:
@@ -4614,7 +4712,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
                 self.library_panel.update_current_book_progress()
 
     def _on_resume_checked(self, token, result, book_id):
-        if token != self._open_check_token or book_id != self._current_book_id():
+        if token != self._resume_check_token or book_id != self._current_book_id():
             return
         if result == open_check.MISSING:
             self.scanner.start_small()

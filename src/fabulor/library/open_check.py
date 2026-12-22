@@ -6,8 +6,8 @@ played stays behind, holding only ``.fuse_hidden…`` files (live check, 2026-12
 that exists proves nothing.
 
 ``check_openable`` returns:
-  OK          — the folder can be listed and holds audio (and, with ``files=True``, every stored
-                ``book_files`` path of a multi-file book exists);
+  OK          — the folder can be listed and holds audio (and, with ``files=True`` and more
+                than one audio file in it, every stored ``book_files`` path exists);
   MISSING     — it can't be listed, holds no audio, or a stored file is gone;
   UNREACHABLE — the book's location can't be reached (root gone, unlistable, or empty on a
                 different filesystem than recorded — the scanner's empty-location rule). Its
@@ -55,9 +55,13 @@ def check_openable(db, path, files=True):
         names = [f for f in Path(path).iterdir() if f.is_file()]
     except OSError:
         return MISSING
-    if not any(f.suffix.lower() in AUDIO_EXTS for f in names):
+    audio = [f for f in names if f.suffix.lower() in AUDIO_EXTS]
+    if not audio:
         return MISSING
-    if files:
+    # The stored rows matter only while the folder has more than one audio file, as in
+    # Player._resolve_playlist, which plays a lone file without reading book_files. A book
+    # reduced to one file keeps stale rows (TODO.md) and plays fine.
+    if files and len(audio) > 1:
         for row in db.get_book_files(path):
             if not os.path.exists(row["file_path"]):
                 return MISSING

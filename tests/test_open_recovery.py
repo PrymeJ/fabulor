@@ -23,7 +23,8 @@ from test_scanner_relink import _write_mp3
 
 REAL = [
     "_open_state_init", "_guard_on_for", "_set_open_guard", "_write_position",
-    "_release_open_guard", "_end_failed_open", "_playing_at_failure", "_next_open_token",
+    "_release_open_guard", "_end_failed_open", "_playing_at_failure", "_stored_position",
+    "_waiting_state_for", "_on_sleep_timer_expired", "_resume_session_when_playing",
     "_show_looking_banner", "_cancel_open_wait", "_begin_current_retry", "_begin_select_retry",
     "_on_open_retry_resolved", "_reload_current", "_reload_succeeded", "_open_not_relinked",
     "_drive_unavailable", "_on_failed_open_checked", "_get_current_position",
@@ -41,6 +42,9 @@ class Config:
 
     def set_last_position(self, book_id, pos):
         self.positions[book_id] = pos
+
+    def get_last_position(self, book_id):
+        return self.positions.get(book_id, 0.0)
 
     def set_last_book_id(self, value):
         if value is None:
@@ -132,6 +136,7 @@ def _mw(db, book, monkeypatch, playing=True):
     mw._current_book = db.get_book(str(book))
     mw._player_book = str(book)
     mw._last_saved_pos = 1234.5
+    mw._load_pos_known = True               # as if this load's position had been restored
     mw.reloads, mw.marked_missing, mw.banners = [], [], []
     mw._on_book_selected_from_library = lambda path, **kw: mw.reloads.append((path, kw)) or True
     mw._mark_book_missing = lambda path: mw.marked_missing.append(path)
@@ -169,7 +174,7 @@ def test_the_guard_holds_the_position_and_is_keyed_to_the_book(tmp_path, monkeyp
     (True, False, True, False, False),
     (False, None, False, False, True),
     (False, None, True, False, False),
-    (False, None, False, True, False),   # the sleep timer fired
+    (False, None, False, True, True),    # sleep_fired stale from an earlier fire: still playing
 ])
 def test_play_state_at_the_failure(tmp_path, monkeypatch, pending, was_playing, pause, sleep,
                                    expected):
@@ -290,9 +295,10 @@ def test_a_queued_failure_of_the_previous_book_is_ignored(tmp_path, monkeypatch)
 def test_late_answers_are_ignored(tmp_path, monkeypatch):
     db, _, book = _library(tmp_path, "gone")
     mw = _mw(db, book, monkeypatch)
-    mw._on_failed_open_checked(mw._open_check_token - 1, open_check.MISSING, "x",
-                               _book_id(mw), True)
+    mw._pending_failed_check = {"token": 5, "book_id": _book_id(mw), "playing": True}
+    mw._on_failed_open_checked(4, open_check.MISSING, "x", _book_id(mw))
     assert mw._open_retry.started == []
+    mw._pending_failed_check = None
     mw._on_load_failed("File missing.")
     old = mw._open_intent["token"]
     mw._cancel_open_wait()
@@ -349,8 +355,8 @@ def test_a_failed_restart_does_not_write_zero(tmp_path, monkeypatch, state):
     db, loc, book = _library(tmp_path, state)
     mw = _mw(db, book, monkeypatch, playing=False)
     mw.player.eof_reached = True
-    mw._on_restart_checked(mw._next_open_token(), open_check.check_openable(db, str(book)),
-                           _book_id(mw))
+    mw._restart_check_token = 1
+    mw._on_restart_checked(1, open_check.check_openable(db, str(book)), _book_id(mw))
     assert mw.config.positions == {}, "0 not written"
     assert mw._open_intent["kind"] == "restart"
     mw._on_open_retry_resolved(mw._open_intent["token"], _book_id(mw), str(loc / "New"))
@@ -373,7 +379,7 @@ def test_the_sleep_timer_during_the_wait_reloads_paused(tmp_path, monkeypatch):
     db, loc, book = _library(tmp_path, "gone")
     mw = _mw(db, book, monkeypatch, playing=True)
     mw._on_load_failed("File missing.")
-    mw.player.sleep_fired = True
+    mw._on_sleep_timer_expired()
     mw._on_open_retry_resolved(mw._open_intent["token"], _book_id(mw), str(loc / "New"))
     assert mw.reloads[-1][1]["start_paused"] is True
 
@@ -391,3 +397,85 @@ def test_resume_after_a_delete_or_rename_resumes_and_looks_alongside(tmp_path, m
     assert mw.player.pause is False, "resumed"
     assert mw.scanner.start_small.called, "a small scan looks alongside"
     assert mw.current_file == str(book) and mw.marked_missing == [], "not unloaded"
+
+
+# --- Review round 9 (2026-12-22) -------------------------------------------------------------
+
+def test_the_guard_takes_the_stored_position_when_none_is_known(tmp_path, monkeypatch):
+    """Pryme: the startup restore never seeded _last_saved_pos, so a failed launch load
+    guarded 0.0 and wrote it over a saved 150."""
+    db, _, book = _library(tmp_path, "leftover")
+    mw = _mw(db, book, monkeypatch)
+    mw.config.positions[_book_id(mw)] = 150.0
+    mw.config.get_last_position = lambda bid: mw.config.positions.get(bid, 0.0)
+    mw._last_saved_pos = 0.0
+    mw._load_pos_known = False
+    mw._on_load_failed("no audio files in folder")
+    assert mw._open_guard["pos"] == 150.0
+    mw._on_open_retry_resolved(mw._open_intent["token"], _book_id(mw), None)
+    assert mw.config.positions[_book_id(mw)] == 150.0
+
+
+def test_zero_is_never_written_over_a_stored_position_except_by_restart(tmp_path, monkeypatch):
+    db, _, book = _library(tmp_path)
+    mw = _mw(db, book, monkeypatch)
+    mw.config.positions[_book_id(mw)] = 150.0
+    mw.config.get_last_position = lambda bid: mw.config.positions.get(bid, 0.0)
+    mw._write_position(_book_id(mw), 0.0)
+    assert mw.config.positions[_book_id(mw)] == 150.0
+    mw._write_position(_book_id(mw), 0.0, allow_zero=True)
+    assert mw.config.positions[_book_id(mw)] == 0.0
+
+
+def test_play_during_the_failed_open_check_flips_the_intent(tmp_path, monkeypatch):
+    """Pryme: resume took the shared token and cancelled the pending check; the guard then
+    stayed on with no retry. Now the pending check counts as waiting."""
+    db, loc, book = _library(tmp_path, "gone")
+    mw = _mw(db, book, monkeypatch, playing=True)
+    pending = []
+    monkeypatch.setattr(app_mod, "run_check_async",
+                        lambda db_path, path, token, cb, files=True: pending.append((token, cb)))
+    mw._on_load_failed("File missing.")
+    mw.toggle_play_pause()                         # while the check is still running
+    assert mw._pending_failed_check["playing"] is False
+    token, cb = pending[0]
+    cb(token, open_check.MISSING)
+    assert mw._open_retry.started == [_book_id(mw)], "the retry still starts"
+    mw._on_open_retry_resolved(mw._open_intent["token"], _book_id(mw), str(loc / "New"))
+    assert mw.reloads[-1][1]["start_paused"] is True
+
+
+def test_a_playing_reload_unpauses_and_resumes_the_session(tmp_path, monkeypatch):
+    db, loc, book = _library(tmp_path, "gone")
+    mw = _mw(db, book, monkeypatch, playing=True)
+    mw.player.mp3_seek_reload_pending, mw.player._mp3_seek_was_playing = True, True
+    mw.player.pause = True                         # _mp3_stop_and_load paused mpv
+    mw._on_load_failed("Failed to open")
+    mw._on_open_retry_resolved(mw._open_intent["token"], _book_id(mw), str(book))
+    mw._reload_succeeded()
+    assert mw.player.pause is False
+    assert "resume" in mw.session_recorder.events
+
+
+def test_a_paused_reload_stays_paused_without_resuming_the_session(tmp_path, monkeypatch):
+    db, loc, book = _library(tmp_path, "gone")
+    mw = _mw(db, book, monkeypatch, playing=False)
+    mw._on_load_failed("File missing.")
+    mw._on_open_retry_resolved(mw._open_intent["token"], _book_id(mw), str(book))
+    mw.player.pause = False
+    mw._reload_succeeded()
+    assert mw.player.pause is True
+    assert "resume" not in mw.session_recorder.events
+
+
+def test_a_second_missing_pick_not_found_unloads_the_dead_loaded_book(tmp_path, monkeypatch):
+    db, loc, book = _library(tmp_path, "gone")
+    mw = _mw(db, book, monkeypatch)
+    mw._on_load_failed("File missing.")            # the loaded book is waiting
+    other = db.get_book(str(loc / "B - Two"))
+    mw._begin_select_retry(other.path)             # a second missing pick replaces it
+    assert mw._open_guard is not None, "the dead loaded book stays guarded meanwhile"
+    mw._on_open_retry_resolved(mw._open_intent["token"], other.id, None)
+    assert mw.marked_missing == [other.path], "only the pick is flagged"
+    assert mw.current_file == "" and not mw.config.last_book_cleared
+    assert ("close", 1234.5) in mw.session_recorder.events

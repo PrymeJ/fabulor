@@ -150,3 +150,22 @@ def test_with_the_real_scanner_a_renamed_book_resolves_relinked(tmp_path):
     QTimer.singleShot(10000, loop.quit)
     loop.exec()
     assert results == [(token, book_id, str(renamed))]
+
+
+def test_no_timeout_while_a_full_scan_runs():
+    """Pryme, 2026-12-22: with a shortened timeout a renamed book was unloaded while the
+    Rescan was still working. The timeout starts once that scan has finished."""
+    scanner, retry, results = _retry(busy=True)
+    retry.TIMEOUT_MS = 100
+    scanner.full_queued = True                     # a Rescan is running / queued
+    token = retry.start(7)
+    loop = QEventLoop()
+    QTimer.singleShot(400, loop.quit)
+    loop.exec()
+    assert results == [], "no timeout during the full scan"
+    scanner.full_queued = False
+    scanner.finished.emit(5, False)                # it finished; our small scan can run
+    loop = QEventLoop()
+    QTimer.singleShot(400, loop.quit)
+    loop.exec()
+    assert results == [(token, 7, None)], "times out after it, if the small scan never runs"

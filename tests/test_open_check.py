@@ -53,10 +53,20 @@ def test_folder_left_behind_with_only_a_fuse_hidden_file(tmp_path):
 
 
 def test_a_stored_part_of_a_multi_file_book_is_gone(tmp_path):
-    db, _, book = _library(tmp_path)
+    db, _, book = _library(tmp_path, files=("01.mp3", "02.mp3", "03.mp3"))
     (book / "02.mp3").unlink()
     assert check_openable(db, str(book)) == MISSING
     assert check_openable(db, str(book), files=False) == OK, "the cheap check skips parts"
+
+
+def test_a_book_reduced_to_one_file_is_ok_despite_stale_rows(tmp_path):
+    """Pryme, 2026-12-22: Restart flagged and unloaded a playable book. Its book_files rows
+    are stale (TODO.md), but Player._resolve_playlist plays a lone file without reading
+    them, so they are checked only while the folder has more than one audio file."""
+    db, _, book = _library(tmp_path)
+    (book / "02.mp3").unlink()
+    assert len(db.get_book_files(str(book))) == 2, "the stale rows are still there"
+    assert check_openable(db, str(book)) == OK
 
 
 def test_unreachable_location(tmp_path):

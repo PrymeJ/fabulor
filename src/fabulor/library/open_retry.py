@@ -10,7 +10,11 @@ result, with its token, on the main thread.
 """
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, QTimer, Signal
 
+import logging
+
 from . import open_check
+
+logger = logging.getLogger(__name__)
 
 NOT_RELINKED = None
 
@@ -56,9 +60,19 @@ class OpenRetry(QObject):
         self._book_id = book_id
         self._small_started = False
         self._waiting_for_full = False
-        self._timer.start(self.TIMEOUT_MS)
+        self._arm_timeout()
+        logger.warning(f"[OPEN-RETRY] start token={self._token} book_id={book_id}")
         self._scanner.start_small()
         return self._token
+
+    def _arm_timeout(self):
+        """The timeout runs only while no full scan is: a Rescan (running, or queued ahead
+        of the small scan) can take far longer than it, and its relinks count. It starts
+        again once that scan has finished and the small scan can run."""
+        if self._scanner.is_full_scan_running():
+            self._timer.stop()
+        else:
+            self._timer.start(self.TIMEOUT_MS)
 
     def cancel(self):
         """The user moved on: forget this retry, emit nothing."""
@@ -68,6 +82,8 @@ class OpenRetry(QObject):
 
     def _resolve(self, new_path):
         token, book_id = self._token, self._book_id
+        logger.warning(f"[OPEN-RETRY] resolved token={token} book_id={book_id} "
+                       f"new_path={new_path!r}")
         self._book_id = None
         self._timer.stop()
         self.resolved.emit(token, book_id, new_path)
@@ -85,20 +101,31 @@ class OpenRetry(QObject):
             self._small_started = True
 
     def _on_small_finished(self, _processed, cancelled):
+        logger.warning(f"[OPEN-RETRY] small scan finished cancelled={cancelled} "
+                       f"active={self.active} ours={self._small_started}")
         if not self.active or not self._small_started:
             return          # an older small scan, started before this retry asked
         if cancelled and self._scanner.is_full_scan_running():
             self._waiting_for_full = True       # a Rescan stopped it; its relinks count
+            self._timer.stop()
             return
         self._resolve(NOT_RELINKED)
 
     def _on_full_finished(self, _processed, _cancelled):
-        if self.active and self._waiting_for_full:
+        if not self.active:
+            return
+        if self._waiting_for_full:
             self._resolve(NOT_RELINKED)
+        else:
+            self._arm_timeout()                 # our small scan can run now
 
     def _on_timeout(self):
-        if self.active:
-            self._resolve(NOT_RELINKED)
+        if not self.active:
+            return
+        if self._scanner.is_full_scan_running():
+            self._timer.stop()                  # rearmed when that scan finishes
+            return
+        self._resolve(NOT_RELINKED)
 
 
 class _CheckSignals(QObject):
