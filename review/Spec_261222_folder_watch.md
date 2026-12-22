@@ -324,6 +324,25 @@ pinned by `tests/test_realapp_open_recovery.py`, which runs each scenario in its
 - **A second missing pick while the loaded book waits** keeps the dead loaded book guarded; if the
   pick isn't found, the dead book is unloaded (unflagged, `last_book_id` kept).
 
+**Live-check fixes** (*Pryme*, 2026-12-22; positions, retry, Restart and "let it play" passed):
+- **A rename keeps the picture:** see the identity spec, section 4 (`thumbnails/` covers stay).
+  The Library reloads a relinked book's picture when its active cover file did change.
+- **Added covers never overwrite another book's:** they get a filename no file uses
+  (`cover_manager.unused_cover_path`); the old `md5(path)_slot` name could be reused by a book
+  that later sat at a renamed book's old path.
+- **The user's failed seek is finished after the retry:** `Player._failed_seek_target` (the one
+  player.py field allowed: set where the two error paths clear `_seek_target`, cleared by
+  `load_book`) travels with the wait; the reload restores the guarded position, then, once the
+  restore has settled and a book coming back playing reports playing, the original seek is
+  issued. A failed file boundary has no target. Any seek control (`_trigger_undo`) or picking
+  another book during the wait drops it.
+- **The banner:** a reload of the same book with the same picture (compared by content, since a
+  relink renames the thumbnail) skips the cover pass, so no cover-theme fade starts (the theme
+  is built with random jitter). A relink no longer re-applies the main cover either. When a fade
+  does run, the banner is hidden for the snapshot and raised above the overlay (confirmed on the
+  real app first: the snapshot matched the screen with the banner, 10800/10800 pixels). Only the
+  slider-animation fade path is changed; the Themes-tab fade path can't run during a reload.
+
 **Screen state** (*Pryme*): a loaded book keeps its player controls when it was the only visible
 book and gets flagged (`compute_library_state` no longer returns "empty" while a book is loaded).
 Refreshes after a small scan wait until animations and panels have settled

@@ -145,8 +145,17 @@ database (its inputs are read on the main thread; a test fails if a pool thread 
 rebuild planned in TODO.md, not done: both `LD_PRELOAD` and the libcaca shim look like conda
 artifacts (the system Python 3.13.18 loads libmpv with neither in a clean environment).
 
-**Next session starts here:** Pryme's live checks of step 3, then the venv rebuild (TODO.md),
-then step 4. Then step 3 (failed-open retry
+**Live checks of step 3 (Pryme):** positions, retry, Restart and "let it play" passed. Fixed
+from them (spec 5.0 "Live-check fixes"): a rename replaced a pre-`89f0595` locked cover with the
+folder's art (Doctor Zhivago) and the Library kept the old picture; added-cover filenames could be
+reused; the user's failed seek wasn't finished after the retry (one `player.py` field added, as
+allowed); the "Looking for…" banner broke up in a theme fade's snapshot (confirmed on the real
+app), and a same-cover reload started a fade at all. The real-app test for the finished seek found
+one more race: issued before the unpause reached `player.pause`, the seek's stop-and-load landed
+paused; it now waits for playing.
+
+**Next session starts here:** Pryme reviews these fixes, then the venv rebuild (TODO.md), then
+step 4. Then step 3 (failed-open retry
 and 5.1), after Pryme's live check that a deleted playing book's file keeps playing through the
 FUSE mount. Pryme's live check before step 3: a deleted playing book's file keeps
 playing through the FUSE NTFS mount. Still untested from the identity list: Rescan with the drive

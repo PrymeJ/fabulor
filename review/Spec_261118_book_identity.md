@@ -248,7 +248,13 @@ For a matched (gone row `old`, new folder at `new_path`):
    reinserts), with the old `book_path` rows deleted.
 4. Covers:
    - The scanner thumbnail is regenerated under the new path's hash and the locked slot-0 row is
-     repointed to it; the thumbnail filed under the old path's hash is deleted.
+     repointed to it; the thumbnail filed under the old path's hash is deleted. **Changed
+     2026-12-22 (Pryme's live check):** only when the locked cover is itself a current-scanner
+     thumbnail (`thumbnails_v2`) or its file is gone. Otherwise (a book added before `89f0595`,
+     whose locked cover is in `thumbnails/`, made from the art inside the files) it keeps its
+     path and the new thumbnail is deleted: a rename must not change the picture. Doctor
+     Zhivago's cover had changed to its folder's `cover.jpg`. A relink that does change the
+     active cover file reports it (`covers_changed`) and the Library reloads that picture.
    - Any `book_covers.file_path` under `old_path` is prefix-swapped. **"Under" means
      `Path(p).is_relative_to(old_path)`, never a bare `startswith`**: `/Audiobooks/Dune` would
      otherwise match `/Audiobooks/Dune Messiah/cover.jpg`, and the swap would produce a path that
