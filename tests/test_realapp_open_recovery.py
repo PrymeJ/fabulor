@@ -286,9 +286,8 @@ def test_a_book_picked_during_the_launch_scan_is_not_replaced(tmp_path_factory):
 
 def test_a_rescan_during_the_launch_scan_drops_the_restore(tmp_path_factory):
     r = _run("launch_rescan_during", tmp_path_factory)
-    assert r["scanning_at_rescan"]
-    assert r["events"]["scan_finished"] <= r["events"]["relinked"], "the Rescan relinked it"
-    assert r["current_file_is"] == ""
+    assert r["scanning_at_rescan"] and "relinked" in r["events"]
+    assert r["current_file_is"] == "", "relinked, but not loaded: the Rescan dropped it"
     _positions_held(r, ("after_launch", "after_restore", "after_quit"))
 
 
@@ -581,3 +580,41 @@ def test_open_library_50_arrivals_into_5000(tmp_path_factory):
     for key, c in r.items():
         if "|" in key:
             assert c["ok"] and c["shown"] == 50 and c["resets"] == 0, key
+
+
+# --- the change-aware Rescan and its banner (Plan_261223 section 2) ------------------------
+
+def test_every_rescan_banner_text_fits_one_row(tmp_path_factory):
+    r = _run("rescan_fit", tmp_path_factory)
+    dump = os.environ.get("RESCAN_FIT_DUMP")
+    if dump:
+        with open(dump, "w") as fh:
+            json.dump(r, fh, indent=1)
+    for name, c in r["cases"].items():
+        assert c["font"][1] == 15, name
+        assert c["hint_w"] <= c["room"] and c["label_w"] >= c["hint_w"], (name, c)
+        assert c["label_right"] <= c["close_left"], (name, c)
+        assert c["one_row"], (name, c)
+        assert c["text"].endswith(" · Full scan")
+    cases = r["cases"]
+    assert cases["nothing"]["text"] == "No changes found · Full scan"
+    for name in ("unreachable_short", "unreachable_long", "unreachable_long_3digit",
+                 "two_unreachable_3digit"):
+        assert "not reachable" in cases[name]["text"] and "No changes" not in cases[name]["text"]
+
+
+def test_a_rescan_reports_its_result_with_the_full_scan_link(tmp_path_factory):
+    r = _run("rescan_flow", tmp_path_factory, stall_s=150)
+    assert r["link_shown"] and r["link1"]["text"] == "1 new · 1 changed · 1 missing"
+    assert r["a_files"] == 3, "the changed book was re-read before the banner"
+    assert r["timer1"] == [True, 3000]
+    assert r["timer_while_in"] is False and r["shown_after_3_5_s_in"]
+    assert r["timer_after_leave"] == [True, 3000]
+    assert r["hover"] == [True, True] and r["unhover"] == [False, False]
+    assert r["replaced"] == [True, "Another message.", True, False]
+    assert r["link2_shown"] and r["text2"] == "No changes found"
+    assert r["timer2"] == [True, 8000] and r["hides_after_8"]
+    assert r["full_started"]
+    assert r["full_text"][0].startswith("Full scan: ") and r["full_text"][1]
+    assert r["cancel"] == ["Scan cancelled.", True, True]
+    assert r["right_click_full"]

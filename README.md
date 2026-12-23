@@ -51,6 +51,8 @@ And a player should be worth looking at. Each named theme is tuned by hand, the 
   generated cover with their title and author.
 * **Library hygiene**: exclude books you don't want to see, and books whose folders disappear are
   detected on rescan. Listening history survives either way.
+* **Quick rescans.** Rescan adds new books, finds missing and moved ones, and re-reads only the
+  books whose files changed. Right-click Rescan for a full scan that re-reads every book.
 
 ### Stats
 

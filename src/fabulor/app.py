@@ -1,6 +1,7 @@
 # THEME_ANIM_TODO: MainWindow, TitleBar, ChapterList, SpeedControlsPanel,
 # AudioSettingsTab, SleepTimerPanel, StatsPanel, BookDetailPanel,
 # status_banner, sidebar, vol_container
+import html
 import logging
 import os
 from datetime import datetime, timedelta
@@ -14,7 +15,8 @@ from PySide6.QtCore import (
     Signal, QObject, QElapsedTimer, QSize, QVariantAnimation, QThreadPool,
     QItemSelectionModel, QAbstractAnimation,
 )
-from PySide6.QtGui import QPixmap, QColor, QIcon, QPainter, QKeyEvent, QCursor, QHoverEvent
+from PySide6.QtGui import (QPixmap, QColor, QIcon, QPainter, QKeyEvent, QCursor, QHoverEvent,
+                           QFontMetrics)
 
 from .player import Player, _CHAPTER_BOUNDARY_EPSILON, _CHAPTER_WALK_TOLERANCE
 from .config import Config
@@ -40,6 +42,7 @@ from .db import LibraryDB
 from .library.scanner import LibraryScanner
 from .library import open_check
 from .library.open_retry import OpenRetry, run_check_async
+from .ui.rescan_banner import BannerHoverWatch
 from mpv import ShutdownError
 from .settings_controller import SettingsController
 from .session_recorder import SessionRecorder
@@ -160,6 +163,7 @@ class UIInterface:
     def hide_carousel(self): self._main._hide_carousel()
     def set_bg_suppressed(self, v): self._main._set_bg_suppressed(v)
     def set_scan_buttons_enabled(self, v): self._main._set_scan_buttons_enabled(v)
+    def show_rescan_result(self, *a): self._main._show_rescan_result(*a)
     def set_prompt_text(self, text): self._main.library_prompt_label.setText(text)
     def set_library_btn_visible(self, v):
         self._main.library_trigger_btn.setVisible(v)
@@ -172,6 +176,7 @@ class AppInterface:
     def get_current_file(self): return self._main.current_file
     def load_cover_art(self, path): self._main._load_cover_art(path)
     def on_book_removed(self): self._main._on_book_removed()
+    def drop_launch_restore(self): self._main._clear_launch_restore()
     def refresh_tag_manager(self) -> None: self._main.tags_panel.refresh_books()
     def refresh_stats(self) -> None: self._main.stats_panel.refresh_current_tab()
     def refresh_excluded_books(self) -> None: self._main._reload_excluded_books()
@@ -666,6 +671,17 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             busy=self._change_check_should_wait, playing_path=lambda: self.current_file,
             locations=self.db.get_scan_locations, parent=self)
         self._check_quiet_since = None
+        self.library_controller.attach_change_check(self.change_check)
+        # Right-click on Rescan: a Full scan (Plan_261223 section 2; README only, no hint).
+        self.refresh_library_btn.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.refresh_library_btn.customContextMenuRequested.connect(
+            self.library_controller._on_rescan_right_clicked)
+        # The Rescan result's "Full scan" link (_show_rescan_result).
+        self._banner_link = None
+        self.status_label.linkHovered.connect(self._on_banner_link_hovered)
+        self.status_label.linkActivated.connect(self._on_banner_link_activated)
+        self._banner_hover = BannerHoverWatch(self._on_banner_pointer)
+        self.status_banner.installEventFilter(self._banner_hover)
         self.quote_timer.timeout.connect(self.library_controller._rotate_quote)
         self.library_controller._refresh_folder_list()
 
@@ -1796,6 +1812,9 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
 
     def _update_status_banner_ui(self, text=None, show_banner=None, show_cancel=None, auto_hide=False,
                                  auto_hide_ms=3000, retire_eof_prompt=True):
+        # Any other message replaces the Rescan result, link included.
+        if text is not None or show_banner is not None:
+            self._clear_banner_link()
         # Cancel any pending hide if we are updating text or changing visibility
         if show_banner is not None:
             self.status_hide_timer.stop()
@@ -1931,6 +1950,85 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             QTimer.singleShot(450, _finish_revert)
 
         self.eof_revert_btn.play_wipe(on_finished=_on_wipe_finished)
+
+    # --- The Rescan result and its "Full scan" link (Plan_261223 section 2) ---------------
+
+    def _banner_text_room(self):
+        """Pixels the status label can have beside the banner's ✕ on one row."""
+        lay = self.status_banner.layout()
+        m = lay.contentsMargins()
+        return (self.width() - m.left() - m.right() - self.eof_close_btn.width()
+                - max(lay.spacing(), 0))
+
+    def _show_rescan_result(self, result, read, copying, locations):
+        """A Rescan's result, " · Full scan" and the ✕. Hides after 3 s if something was
+        found, 8 s if nothing was, never while the pointer is on the banner."""
+        from .ui.rescan_banner import LINK, NO_CHANGES, SEP, rescan_banner_text, rescan_counts
+        self.status_label.ensurePolished()
+        fm = QFontMetrics(self.status_label.font())
+        counts = rescan_counts(result, read, copying)
+        text, shortened = rescan_banner_text(
+            counts, result.get("unreachable", []), self._banner_text_room(),
+            fm.horizontalAdvance, lambda t, px: fm.elidedText(t, Qt.ElideMiddle, px))
+        if shortened:
+            logger.warning(f"[RESCAN] banner shortened ({shortened}): {text!r}")
+        found = text != NO_CHANGES
+        self._update_status_banner_ui(text=text, show_banner=True, show_cancel=False)
+        self._banner_link = {"text": text, "locations": locations,
+                             "ms": 3000 if found else 8000, "sep": SEP, "link": LINK}
+        self.status_label.setTextFormat(Qt.RichText)
+        self.status_label.setTextInteractionFlags(Qt.LinksAccessibleByMouse)
+        self._render_banner_link(False)
+        self._set_eof_close_handler(self._dismiss_status_banner)
+        self.eof_close_btn.show()
+        if not self._banner_hover.inside:
+            self.status_hide_timer.start(self._banner_link["ms"])
+
+    def _render_banner_link(self, hovered):
+        link = self._banner_link
+        if link is None:
+            return
+        color = self.status_label.palette().color(self.status_label.foregroundRole()).name()
+        deco = "underline" if hovered else "none"
+        self.status_label.setText(
+            f"{html.escape(link['text'])}{html.escape(link['sep'])}"
+            f"<a href=\"full\" style=\"color: {color}; text-decoration: {deco};\">"
+            f"{html.escape(link['link'])}</a>")
+
+    def _clear_banner_link(self):
+        if self._banner_link is None:
+            return
+        self._banner_link = None
+        self.status_label.setTextFormat(Qt.PlainText)
+        self.status_label.setTextInteractionFlags(Qt.NoTextInteraction)
+        self.status_label.unsetCursor()
+        self.eof_close_btn.hide()
+
+    def _on_banner_link_hovered(self, href):
+        if self._banner_link is None:
+            return
+        self._render_banner_link(bool(href))
+        if href:
+            self.status_label.setCursor(Qt.PointingHandCursor)
+        else:
+            self.status_label.unsetCursor()
+
+    def _on_banner_link_activated(self, _href):
+        link = self._banner_link
+        if link is None:
+            return
+        locations = link["locations"]
+        self._update_status_banner_ui(show_banner=False)
+        self.library_controller.start_full_scan(locations)
+
+    def _on_banner_pointer(self, inside):
+        """The Rescan result never hides while the pointer is on the banner."""
+        if self._banner_link is None or not self.status_banner.isVisible():
+            return
+        if inside:
+            self.status_hide_timer.stop()
+        else:
+            self.status_hide_timer.start(self._banner_link["ms"])
 
     def _dismiss_status_banner(self) -> None:
         """Plain dismiss for banner states with no DB-affecting action left to

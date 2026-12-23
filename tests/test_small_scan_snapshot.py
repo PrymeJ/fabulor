@@ -321,7 +321,7 @@ def _req(locations=None, ready=None, wait=True, flag_gone=None, reread=None,
          reread_settled=None):
     return {"locations": locations, "ready": ready or {}, "wait": wait, "flag_gone": flag_gone,
             "reread": reread or {},
-            "reread_settled": reread_settled or []}
+            "reread_settled": reread_settled or [], "check_all": False}
 
 
 def test_merging_keeps_every_callers_request():

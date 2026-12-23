@@ -33,6 +33,25 @@ class LibraryController(QObject):
         # Set by _on_scan_failed (scanner.failed arrives just before finished) and read
         # by _on_scan_finished, so a scan that raised reads as a failure, not a success.
         self._scan_failed = False
+        # A Rescan in progress (Plan_261223 section 2): its small scan, then the batch
+        # re-reads of the changed books it found. None when no Rescan runs.
+        self._rescan = None
+        self._rescan_poll = QTimer(self)
+        self._rescan_poll.setInterval(200)
+        self._rescan_poll.timeout.connect(self._poll_rescan)
+        # A Full scan Pryme started (right-click on Rescan, or the banner's link) reports
+        # its own result.
+        self._full_scan_by_user = False
+        self.change_check = None
+
+    def attach_change_check(self, change_check):
+        """The change check's batches re-read a Rescan's changed books (set after both
+        exist)."""
+        self.change_check = change_check
+        self.scanner.small_scan_started.connect(self._on_rescan_scan_started)
+        self.scanner.small_scan_result.connect(self._on_rescan_scan_result)
+        self.scanner.small_scan_failed.connect(self._on_rescan_scan_failed)
+        self.scanner.small_scan_finished.connect(self._on_rescan_scan_finished)
 
     def _on_scan_failed(self, reason):
         logger.warning(f"[SCAN-FAILED] reported to the UI: {reason}")
@@ -134,19 +153,140 @@ class LibraryController(QObject):
                 self.app.scan_locations_changed()
 
     def _on_rescan_clicked(self):
-        """Rescans selected paths, or all configured paths if none selected."""
+        """Rescan (left-click): the selected locations, or all if none are selected, as a
+        change-aware small scan (start_rescan)."""
         if not self.db.get_scan_locations():
             return
-        selected = self.browser.get_selected_folders()
+        self.start_rescan(self.browser.get_selected_folders() or None)
+
+    def _on_rescan_right_clicked(self, *_a):
+        """Right-click on Rescan: today's Full scan (every book re-read) of the same
+        locations a Rescan would cover."""
+        if not self.db.get_scan_locations():
+            return
+        self.start_full_scan(self.browser.get_selected_folders() or None)
+
+    def start_full_scan(self, locations=None):
+        """Every book under ``locations`` (None: all) re-read: the forced full scan."""
+        if self._rescan is not None or self.scanner.is_full_scan_running():
+            return
         state = self.apply_current_state()
-        if selected:
-            self.handle_background_tasks(state, manual=True, force_refresh=True, locations=selected)
+        self._full_scan_by_user = True
+        self.handle_background_tasks(state, manual=True, force_refresh=True,
+                                     locations=list(locations) if locations else None)
+
+    # --- the change-aware Rescan (Plan_261223 section 2) -----------------------------------
+
+    def start_rescan(self, locations=None):
+        """New, missing, moved and returning books (the small scan), plus every known
+        book's fingerprint compared; changed books are re-read in batches of 20. The banner
+        shows the result once the scan and its batches are done."""
+        if self._rescan is not None or self.change_check is None:
+            return
+        if self.scanner.is_full_scan_running():
+            return
+        locations = list(locations) if locations else None
+        # As when a Rescan was a full scan (which stopped the launch scan): a Rescan during
+        # the launch scan drops the pending restore of a moved last-played book.
+        self.app.drop_launch_restore()
+        self._rescan = {"locations": locations, "running": False, "result": None,
+                        "pending": set(), "read": set(), "copying": set()}
+        n = len(locations) if locations else 0
+        msg = (f"Rescanning {n} folder{'s' if n != 1 else ''}..." if locations
+               else "Rescanning all folders...")
+        self.ui.update_status(msg, show_banner=True, show_cancel=True)
+        self.ui.set_scan_buttons_enabled(False)
+        self._scan_cancel_requested = False
+        logger.warning(f"[RESCAN] start locations={locations}")
+        self.scanner.start_small(locations=locations, wait=True, check_all=True)
+        self._rescan_poll.start()
+
+    def _on_rescan_scan_started(self):
+        s = self._rescan
+        req = self.scanner.running_request or {}
+        if s is not None and s["result"] is None and req.get("check_all"):
+            s["running"] = True
+
+    def _on_rescan_scan_result(self, result):
+        s = self._rescan
+        if s is None:
+            return
+        if s["result"] is None:
+            if not result.get("request", {}).get("check_all"):
+                return
+            s["result"] = result
+            changed, copying = result.get("changed", []), result.get("copying", [])
+            s["pending"] = set(changed)
+            s["copying"] |= set(copying)
+            if changed:
+                self.change_check.reread_now(changed)
+            if copying:
+                self.change_check.recheck(copying)
+            logger.warning(f"[RESCAN] scan done: {len(changed)} changed to re-read, "
+                           f"{len(copying)} still being written")
+            return
+        # The batch re-reads that follow.
+        for p in result.get("reread", []):
+            if p in s["pending"]:
+                s["pending"].discard(p)
+                s["read"].add(p)
+        for p in result.get("reread_skipped", []):
+            if p in s["pending"]:
+                s["pending"].discard(p)
+                s["copying"].add(p)
+
+    def _on_rescan_scan_failed(self, _reason):
+        s = self._rescan
+        if s is not None and s["running"] and s["result"] is None:
+            self._end_rescan("failed")
+
+    def _on_rescan_scan_finished(self, _processed, cancelled):
+        s = self._rescan
+        if s is not None and s["running"] and s["result"] is None:
+            # Ours ended without a result: stopped by something else (a folder removed).
+            self._end_rescan("cancelled")
+
+    def _poll_rescan(self):
+        s = self._rescan
+        if s is None:
+            self._rescan_poll.stop()
+            return
+        if s["result"] is None:
+            if not s["running"] and not self.scanner.has_pending_work():
+                self._end_rescan("cancelled")     # the queued request was dropped (stop())
+            return
+        # A book no longer waiting or being re-read (a full scan took it over) is done.
+        for p in [p for p in s["pending"] if p not in self.change_check.rereads]:
+            s["pending"].discard(p)
+            s["read"].add(p)
+        if not s["pending"]:
+            self._end_rescan("done")
+
+    def _end_rescan(self, how):
+        s, self._rescan = self._rescan, None
+        self._rescan_poll.stop()
+        self.ui.set_scan_buttons_enabled(True)
+        if how == "failed":
+            self.ui.update_status("Scan failed.", show_banner=True, show_cancel=False,
+                                  auto_hide=True)
+        elif how == "cancelled":
+            if not self._scan_cancel_requested:
+                self.ui.update_status("Scan cancelled.", show_banner=True, show_cancel=False,
+                                      auto_hide=True)
         else:
-            self.handle_background_tasks(state, manual=True, force_refresh=True)
+            self.ui.show_rescan_result(s["result"], s["read"], s["copying"], s["locations"])
+        logger.warning(f"[RESCAN] end ({how}): read={len(s['read'])} "
+                       f"copying={len(s['copying'])}")
 
     def _on_cancel_scan_clicked(self):
         """Stops the current scan."""
         self._scan_cancel_requested = True
+        s = self._rescan
+        if s is not None:
+            # The Rescan's changed books not yet re-read are dropped from the batches.
+            self.change_check.rereads.discard(s["pending"] | set(
+                (s["result"] or {}).get("changed", [])))
+            self._end_rescan("cancelled")
         self.scanner.stop()
         self.ui.set_scan_buttons_enabled(True)
         self.ui.update_status("Scan cancelled.", show_banner=True, show_cancel=False, auto_hide=True)
@@ -184,8 +324,10 @@ class LibraryController(QObject):
             # Everything below (teardown/refreshes) still runs regardless: any books upserted
             # before the cancel was noticed are real, committed DB state and should be
             # reflected either way.
-            self.ui.update_status(f"Library updated: {total} books.",
-                                 show_banner=None, show_cancel=False, auto_hide=True)
+            text = (f"Full scan: {total} books read." if self._full_scan_by_user
+                    else f"Library updated: {total} books.")
+            self.ui.update_status(text, show_banner=None, show_cancel=False, auto_hide=True)
+        self._full_scan_by_user = False
 
         # If a scan flagged the currently-loaded book as either missing OR
         # excluded, it's gone from the library but still open in the player.

@@ -267,7 +267,8 @@ def merge_small_requests(queued, new):
     scan can make up; a request to flag (a retry, the watcher's 30 s mark) must not be lost
     to a later request that would have held, or the gone rows wait for another event.
     ``reread`` ({path: snapshot}) is merged like ``ready``; ``reread_settled`` (re-reads
-    the watcher shouldn't re-check after) is joined."""
+    the watcher shouldn't re-check after) is joined; ``check_all`` (a Rescan's fingerprint
+    check) holds if either asked for it."""
     if queued is None:
         return dict(new)
     if queued["locations"] is None or new["locations"] is None:
@@ -283,7 +284,8 @@ def merge_small_requests(queued, new):
                        for p, snap in {**queued.get("reread", {}),
                                        **new.get("reread", {})}.items()},
             "reread_settled": sorted(set(queued.get("reread_settled", []))
-                                     | set(new.get("reread_settled", [])))}
+                                     | set(new.get("reread_settled", []))),
+            "check_all": queued.get("check_all", False) or new.get("check_all", False)}
 
 
 class ScannerWorker(QObject):
@@ -319,7 +321,7 @@ class ScannerWorker(QObject):
     result = Signal(dict)
 
     def __init__(self, db_path, force_refresh=False, locations=None, ready=None, wait=True,
-                 flag_gone=None, reread=None, reread_settled=None):
+                 flag_gone=None, reread=None, reread_settled=None, check_all=False):
         super().__init__()
         self.db_path = db_path
         self._running = threading.Event()
@@ -342,6 +344,10 @@ class ScannerWorker(QObject):
         # The change check's batch re-reads (Plan_261223 section 1): reported back in the
         # result's request, so the watcher starts no re-check for them.
         self._reread_settled = sorted(reread_settled or [])
+        # A Rescan (Plan_261223 section 2): after the small scan's own work, compare every
+        # known book under the reachable locations with its stored fingerprint, and report
+        # the changed ones (re-read by the app's batches) and those still being written.
+        self._check_all = check_all
 
     def stop(self):
         self._running.clear()
@@ -452,10 +458,15 @@ class ScannerWorker(QObject):
                               else list(self._locations),
                               "ready": sorted(self._ready), "flag_gone": self._flag_gone,
                               "reread": sorted(self._reread),
-                              "reread_settled": list(self._reread_settled)}}
+                              "reread_settled": list(self._reread_settled),
+                              "check_all": self._check_all},
+                  # A Rescan's fingerprint check: books to re-read, books still being
+                  # written, and the locations that couldn't be reached.
+                  "changed": [], "copying": [], "unreachable": []}
 
         listed, skipped, new_dirs, reread_dirs, walked = self._list_locations(
             db, locations, known_paths, flagged)
+        result["unreachable"] = [loc for loc in locations if loc not in walked]
         gone = set()
         for loc in walked:
             gone |= db.get_non_deleted_book_paths_under(loc) - listed - skipped
@@ -574,7 +585,45 @@ class ScannerWorker(QObject):
         if to_flag:
             db.mark_books_missing(to_flag)
         result["flagged"] = to_flag
+        if self._check_all:
+            if not self._check_known(db, reachable, result):
+                return self._small_end(result, processed, True)
+            # A location that dropped out during the scan is reported, not judged.
+            result["unreachable"] = [loc for loc in locations if loc not in reachable]
         return self._small_end(result, processed, False)
+
+    def _check_known(self, db, locations, result):
+        """A Rescan's change check: every known book under ``locations`` (reachable), not
+        read by this scan, against its stored fingerprint (freshness.check_folder, the same
+        judgement as the launch pass). Clock-shifted fingerprints and missing shapes are
+        stored here; changed books go to result["changed"] or, while still being written,
+        result["copying"]. Returns False if the scan was stopped."""
+        from .freshness import check_folder
+        read = (set(result["inserted"]) | set(result["reread"])
+                | {new for _, _, new in result["relinked"]} | set(result["flagged"]))
+        rows = [r for r in db.get_fingerprint_rows(locations=sorted(locations))
+                if r["path"] not in read]
+        stop = lambda: not self._running.is_set()
+        writes = []
+        for r in rows:
+            if stop():
+                return False
+            kind, data = check_folder(r["path"], r["content_sig"], r["content_shape"],
+                                      self.AUDIO_EXTS, stop=stop)
+            if kind == "unchanged" and data and data != r["content_shape"]:
+                writes.append((r["path"], r["content_sig"], data, r["content_sig"]))
+            elif kind == "shifted":
+                logger.warning(f"[FP-SHIFT] {r['path']!r}: file times moved by whole quarter "
+                               f"hours; fingerprint updated, no re-read")
+                writes.append((r["path"], data[0], data[1], r["content_sig"]))
+            elif kind == "changed":
+                result["copying" if data else "changed"].append(r["path"])
+        if writes:
+            db.set_fingerprints(writes)
+        logger.warning(f"[RESCAN-CHECK] {len(rows)} book(s) checked: "
+                       f"{len(result['changed'])} changed, {len(result['copying'])} still "
+                       f"being written")
+        return True
 
     def _small_end(self, result, processed, cancelled):
         """Report what the small scan did (result, before finished), then finish."""
@@ -1478,6 +1527,7 @@ class LibraryScanner(QObject):
         self._mode = None             # "full" / "small" for the scan that is running
         self._queued_full = None      # (force_refresh, locations) waiting to start
         self._queued_small = None     # merged small-scan request (merge_small_requests)
+        self.running_request = None   # the running small scan's request (None: full or idle)
         # True from _launch until _start_queued has handled that scan's thread. The thread
         # can end before its finished signal reaches the main thread; a start in that gap
         # used to replace _worker_thread, and _start_queued then waited, on the main thread,
@@ -1535,14 +1585,15 @@ class LibraryScanner(QObject):
         return self._mode if self._busy else None
 
     def start_small(self, locations=None, ready=None, wait=True, flag_gone=None, reread=None,
-                    reread_settled=None):
+                    reread_settled=None, check_all=False):
         """A small scan. Requests made while a scan runs are merged into one queued request
         (merge_small_requests) that keeps every caller's locations and ready folders, and
         waits to settle if any caller asked for that (spec 5.3)."""
         request = {"locations": None if locations is None else list(locations),
                    "ready": dict(ready or {}), "wait": wait, "flag_gone": flag_gone,
                    "reread": dict(reread or {}),
-                   "reread_settled": sorted(reread_settled or [])}
+                   "reread_settled": sorted(reread_settled or []),
+                   "check_all": check_all}
         if self._busy:
             self._queued_small = merge_small_requests(self._queued_small, request)
             return
@@ -1556,7 +1607,8 @@ class LibraryScanner(QObject):
         extra = {} if request is None else {
             "ready": request["ready"], "wait": request["wait"],
             "flag_gone": request["flag_gone"], "reread": request.get("reread", {}),
-            "reread_settled": request.get("reread_settled", [])}
+            "reread_settled": request.get("reread_settled", []),
+            "check_all": request.get("check_all", False)}
         self.worker = ScannerWorker(self.db_path, force_refresh=force_refresh,
                                     locations=locations, **extra)
         self.worker.moveToThread(self._worker_thread)
@@ -1571,6 +1623,7 @@ class LibraryScanner(QObject):
             self.worker.finished.connect(self._relay_full_finished)
         else:
             self._worker_thread.started.connect(self.worker.run_small_scan)
+            self.running_request = request
             self.small_scan_started.emit()
             self.worker.result.connect(self.small_scan_result.emit)
             self.worker.failed.connect(self.small_scan_failed.emit)
@@ -1596,6 +1649,7 @@ class LibraryScanner(QObject):
             return
         thread.wait()
         self._busy = False
+        self.running_request = None
         if self._queued_full is not None:
             force_refresh, locations = self._queued_full
             self._queued_full = None

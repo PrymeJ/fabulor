@@ -357,6 +357,17 @@ class RereadQueue:
             return
         self.add(left, front=True)
 
+    def __contains__(self, path):
+        return path in self._waiting or path in self._in_flight
+
+    def discard(self, paths):
+        """Drop books that haven't been re-read (a cancelled Rescan). A batch already
+        running finishes, but its books aren't put back."""
+        paths = set(paths)
+        self._paths = deque(p for p in self._paths if p not in paths)
+        self._waiting -= paths
+        self._in_flight -= paths
+
     def clear(self):
         self._paths.clear()
         self._waiting.clear()

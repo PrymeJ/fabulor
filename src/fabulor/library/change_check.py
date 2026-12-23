@@ -113,6 +113,17 @@ class ChangeCheck(QObject):
         self._submit(items)
         return len(items)
 
+    def recheck(self, paths):
+        """Books still being written: the watcher re-reads them once they hold still."""
+        if paths:
+            self._watcher.recheck_changed(list(paths))
+
+    def reread_now(self, paths):
+        """Re-read these books first (a Rescan's changed books), in batches."""
+        self.rereads.add(list(paths), front=True)
+        if paths and not self._timer.isActive() and not self._stopped:
+            self._timer.start()
+
     def _submit(self, items, front=False):
         if not items:
             return

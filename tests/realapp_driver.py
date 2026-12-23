@@ -984,6 +984,127 @@ def main():
             out["unreachable"] = unreachable
             mw.close()
 
+    elif scenario.startswith("rescan_"):
+        # The change-aware Rescan and its banner (Plan_261223 section 2).
+        import shutil
+        from PySide6.QtCore import QEvent, Qt
+        from PySide6.QtGui import QFont, QFontDatabase, QFontMetrics
+        from fabulor.library import freshness
+        from fabulor.ui.rescan_banner import rescan_banner_text, rescan_counts
+        # The app's font, as main.py sets it (the banner's QSS only sets 15px).
+        fonts = os.path.join(os.path.dirname(HERE), "src", "fabulor", "assets", "fonts")
+        fid = QFontDatabase.addApplicationFont(os.path.join(fonts,
+                                                            "OpenSans-CondensedRegular.ttf"))
+        fams = QFontDatabase.applicationFontFamilies(fid)
+        app.setFont(QFont(next(f for f in fams if "Condensed" in f), 11))
+        freshness.COPYING_RECENT_S = 0.5
+        kind = scenario[len("rescan_"):]
+        if kind == "fit":
+            mw = start()
+            mw.change_check._launch_done = True
+            settle(0.5)
+            long_loc = "/media/drive/Audiobooks - Raw Imports From The Old Laptop Drive"
+            cases = {
+                "one_each": ({"inserted": [1], "flagged": [1]}, {1}, set(), []),
+                "two_3digit": ({"inserted": list(range(123))}, set(range(456)), set(), []),
+                "three_3digit": ({"inserted": list(range(123)), "flagged": list(range(789))},
+                                 set(range(456)), set(), []),
+                "all_six_3digit": ({"inserted": list(range(101)), "flagged": list(range(102)),
+                                    "relinked": list(range(103)),
+                                    "unflagged": list(range(104))},
+                                   set(range(105)), set(range(106)), []),
+                "copying_3digit": ({}, set(), set(range(345)), []),
+                "nothing": ({}, set(), set(), []),
+                "unreachable_short": ({}, set(), set(), ["/media/Audiobooks - Raw"]),
+                "unreachable_long": ({}, set(), set(), [long_loc]),
+                "unreachable_long_3digit": ({"inserted": list(range(123))}, set(range(456)),
+                                            set(), [long_loc]),
+                "two_unreachable_3digit": ({"inserted": list(range(123))}, set(range(456)),
+                                           set(), ["/a/One", "/b/Two"]),
+            }
+            out["cases"] = {}
+            for name, (res, read, copying, unreach) in cases.items():
+                res = {**res, "unreachable": unreach}
+                mw._show_rescan_result(res, read, copying, None)
+                settle(0.4)
+                fm = QFontMetrics(mw.status_label.font())
+                room = mw._banner_text_room()
+                text, how = rescan_banner_text(
+                    rescan_counts(res, read, copying), unreach, room, fm.horizontalAdvance,
+                    lambda t, px: fm.elidedText(t, Qt.ElideMiddle, px))
+                lab, close = mw.status_label.geometry(), mw.eof_close_btn.geometry()
+                out["cases"][name] = {
+                    "text": mw._banner_link["text"] + " · Full scan", "how": how,
+                    "hint_w": mw.status_label.sizeHint().width(), "label_w": lab.width(),
+                    "label_right": lab.x() + lab.width(), "close_left": close.x(),
+                    "room": room, "banner_w": mw.status_banner.width(),
+                    "font": [mw.status_label.font().family(),
+                             mw.status_label.font().pixelSize()],
+                    "one_row": fm.height() * 2 > lab.height() >= fm.height()}
+            mw.close()
+        elif kind == "flow":
+            a = make_book("A - Changed", 2, 2)
+            g = make_book("G - Gone", 1, 2)
+            ScannerWorker(str(db.db_path)).run_scan()
+            mw = start()
+            mw.change_check._launch_done = True       # the Rescan finds the change itself
+            mw.folder_watcher.stop()                  # nor the watcher
+            write_mp3(os.path.join(a, "03.mp3"), 2)
+            shutil.rmtree(g)
+            make_book("N - New", 1, 2)
+            settle(1.2)
+            ctl = mw.library_controller
+            ctl._on_rescan_clicked()
+            out["link_shown"] = wait_until(lambda: mw._banner_link is not None, 60)
+            out["text1"] = mw.status_label.text()
+            out["link1"] = dict(mw._banner_link or {}, locations=None)
+            out["a_files"] = len(db.get_book_files(a))
+            out["timer1"] = [mw.status_hide_timer.isActive(), mw.status_hide_timer.interval()]
+            QApplication.sendEvent(mw.status_banner, QEvent(QEvent.Type.Enter))
+            out["timer_while_in"] = mw.status_hide_timer.isActive()
+            settle(3.5)
+            out["shown_after_3_5_s_in"] = mw._banner_link is not None
+            QApplication.sendEvent(mw.status_banner, QEvent(QEvent.Type.Leave))
+            out["timer_after_leave"] = [mw.status_hide_timer.isActive(),
+                                        mw.status_hide_timer.interval()]
+            mw.status_label.linkHovered.emit("full")
+            out["hover"] = ["underline" in mw.status_label.text(),
+                            mw.status_label.cursor().shape() == Qt.PointingHandCursor]
+            mw.status_label.linkHovered.emit("")
+            out["unhover"] = ["underline" in mw.status_label.text(),
+                              mw.status_label.cursor().shape() == Qt.PointingHandCursor]
+            mw._update_status_banner_ui("Another message.", show_banner=True)
+            out["replaced"] = [mw._banner_link is None, mw.status_label.text(),
+                               mw.status_label.textFormat() == Qt.PlainText,
+                               mw.eof_close_btn.isVisible()]
+            settle(0.5)
+            # Nothing changed: the 8 s form, and the link starts a Full scan.
+            ctl._on_rescan_clicked()
+            out["link2_shown"] = wait_until(lambda: mw._banner_link is not None, 60)
+            out["text2"] = (mw._banner_link or {}).get("text")
+            out["timer2"] = [mw.status_hide_timer.isActive(), mw.status_hide_timer.interval()]
+            out["hides_after_8"] = wait_until(lambda: not mw.status_banner.isVisible(), 10)
+            ctl._on_rescan_clicked()
+            wait_until(lambda: mw._banner_link is not None, 60)
+            mw.status_label.linkActivated.emit("full")
+            out["full_started"] = mw.scanner.is_full_scan_running()
+            wait_until(lambda: not mw.scanner.is_full_scan_running(), 60)
+            settle(0.5)
+            out["full_text"] = [mw.status_label.text(), mw._banner_link is None]
+            # A cancelled Rescan: no link.
+            settle(3.5)
+            ctl._on_rescan_clicked()
+            ctl._on_cancel_scan_clicked()
+            settle(1.0)
+            out["cancel"] = [mw.status_label.text(), mw._banner_link is None,
+                             ctl._rescan is None]
+            # Right-click on Rescan: a Full scan.
+            settle(3.5)
+            ctl._on_rescan_right_clicked()
+            out["right_click_full"] = mw.scanner.is_full_scan_running()
+            wait_until(lambda: not mw.scanner.is_full_scan_running(), 60)
+            mw.close()
+
     elif scenario == "watch_reread_loaded_panel":
         # Item 7: a watcher re-read of the loaded book while a panel is open is held until
         # no panel is open (Pryme: the Library mustn't close by itself). Meanwhile the saved
