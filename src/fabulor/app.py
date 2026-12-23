@@ -3744,8 +3744,12 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         if old is None or (old.title, old.author) != (book.title, book.author):
             if self._cover_placeholder.is_showing:
                 self._show_cover_placeholder(book.title or "", book.author or "")
-        self.library_panel._book_model.update_book_metadata(
-            book.id, book.title, book.author, book.narrator, book.year)
+        if not self.library_panel.isVisible():
+            # An open Library gets the new row from the queued row update instead, at its
+            # next quiet moment with its click block (Pryme, 2026-12-23: re-sorting here moved
+            # the row under a moving pointer from "Book 518" to "Book 519").
+            self.library_panel._book_model.update_book_metadata(
+                book.id, book.title, book.author, book.narrator, book.year)
         if self.book_detail_panel.isVisible():
             self.book_detail_panel.on_book_reread(path)
         if self._cover_identity(path) != getattr(self, "_shown_cover_identity", None):

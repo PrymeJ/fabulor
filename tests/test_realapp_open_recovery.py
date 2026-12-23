@@ -644,6 +644,14 @@ def test_book_detail_on_a_book_not_loaded_shows_its_reread(tmp_path_factory):
     assert r["db_title2"] and r["while_editing"] == [True, "Typed"]
 
 
+def test_the_loaded_book_reread_under_a_moving_pointer_waits(tmp_path_factory):
+    r = _run("check_retag_library", tmp_path_factory)
+    assert r["loaded"] and r["library_opened"] and r["pointer_seen"]
+    assert r["reread"] and r["player_title"]
+    assert r["while_moving"] == ["Book 518"], "no row moved while the pointer moved"
+    assert r["queued"] and r["applied"]
+
+
 def test_the_launch_pass_at_5000_books(tmp_path_factory):
     """Plan_261223 step 7. OFFSCREEN timings (they read ~25% high for widget work); the
     numbers are written to CHECK_SCALE_DUMP for the as-built notes."""

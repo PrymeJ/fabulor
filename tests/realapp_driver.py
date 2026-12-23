@@ -1045,6 +1045,75 @@ def main():
             settle(1.0)
             out["while_editing"] = [panel._editing, panel._title_label.text()]
             mw.close()
+        elif kind == "retag_library":
+            # Fix 3 (Pryme, 2026-12-23): the loaded book is re-read while the pointer moves
+            # over the open Library. Its row must not move at once (the book under the
+            # pointer changed from "Book 518" to "Book 519", with no click block); the queued
+            # row update moves it once the pointer has been still 2 s.
+            from mutagen.id3 import ID3, TIT2
+            from PySide6.QtCore import QEvent, QPoint
+            from PySide6.QtCore import QTimer as _QTimer
+            from PySide6.QtGui import QCursor
+            from fabulor.ui.library import ROLE_BOOK
+            paths = {n: make_book(f"Writer - Book {n}", 1, 2) for n in range(500, 530)}
+            ScannerWorker(str(db.db_path)).run_scan()
+            loaded = paths[505]
+            save_position(loaded, 0.5)
+            mw = start()
+            mw.change_check._launch_done = True
+            out["loaded"] = mw.current_file == loaded
+            lp = mw.library_panel
+            view, model = lp._list_view, lp._book_model
+            lp.style_combo.setCurrentIndex(lp.style_combo.findData("List"))
+            lp.sort_combo.setCurrentIndex(lp.sort_combo.findData("Title"))
+            if not getattr(lp, "_sort_ascending", True):
+                lp._toggle_sort_direction()
+            mw.panel_manager._open_library_flow()
+            out["library_opened"] = wait_until(lambda: lp.isVisible() and not lp._is_animating,
+                                               5)
+            settle(0.5)
+            row = next(r for r, b in enumerate(model._filtered) if b.title == "Book 518")
+            view.scrollTo(model.index(row, 0))
+            settle(0.3)
+            rect = view.visualRect(model.index(row, 0))
+            centre = view.viewport().mapToGlobal(rect.center())
+            QCursor.setPos(centre)
+            QApplication.sendEvent(view.viewport(), QEvent(QEvent.Type.Enter))
+            settle(0.3)
+            out["pointer_seen"] = lp._pointer_pos_in_list() is not None
+
+            def under():
+                idx = view.indexAt(view.viewport().mapFromGlobal(QCursor.pos()))
+                book = idx.data(ROLE_BOOK) if idx.isValid() else None
+                return book.title if book else None
+            seen, step = [], [0]
+
+            def wiggle():                               # the pointer keeps moving in the row
+                step[0] += 1
+                QCursor.setPos(centre + QPoint(step[0] % 3 - 1, 0))
+                seen.append(under())
+            mover = _QTimer()
+            mover.timeout.connect(wiggle)
+            mover.start(100)
+            tags = ID3()
+            tags.add(TIT2(encoding=3, text="Book 599"))
+            tags.save(os.path.join(loaded, "01.mp3"))
+            settle(1.0)                                 # past COPYING_RECENT_S
+            prev = lp.last_row_update
+            mw.change_check._last_single.clear()
+            mw.change_check.check_book(loaded)
+            out["reread"] = wait_until(lambda: db.get_book(loaded).title == "Book 599", 20)
+            out["player_title"] = wait_until(
+                lambda: mw._current_book is not None and mw._current_book.title == "Book 599",
+                5)
+            settle(2.0)                                 # still moving: nothing may move
+            mover.stop()
+            out["while_moving"] = sorted(set(seen))
+            out["queued"] = bool(lp._pending_paths)
+            out["applied"] = wait_until(lambda: lp.last_row_update is not prev, 10)
+            out["click_blocked"] = time.monotonic() < lp._click_block_until
+            out["after"] = under()
+            mw.close()
         elif kind == "scale":
             # Plan_261223 step 7: the launch pass on 5000 books, 600 of them changed, while a
             # book plays and the Library slides open and shut. The main thread's worst gap
