@@ -1,3 +1,4 @@
+import pytest
 """VT cross-file seek settle — regression for the permanent chapter-UI freeze.
 
 Root cause (captured 2026-06-15, /tmp/fabulor_vtboth.log): `_on_file_loaded`'s
@@ -509,11 +510,12 @@ def test_seek_async_vt_samefile_near_end_redirects_to_next_file():
     assert p.instance.commands == []           # no in-file seek command — redirected instead
     assert p.instance.play_calls == ["f01.mp3"]  # jumped straight to the next file
     assert p._is_seeking is True
-    assert p._seek_target == 47.2               # next file's cumulative_start (GLOBAL)
-    assert p._logical_pos == 47.2
+    # 2026-12-23 (Player._vt_keep_off_file_ends): the next file's start plus 0.05 s, GLOBAL.
+    assert p._seek_target == pytest.approx(47.25)
+    assert p._logical_pos == pytest.approx(47.25)
+    assert p._pending_local_pos == pytest.approx(0.05)
     assert p._current_vt_index == 1
     assert p._file_offset == 47.2
-    assert p._pending_local_pos == 0.0
     assert p._is_vt_file_switch is True
 
 
