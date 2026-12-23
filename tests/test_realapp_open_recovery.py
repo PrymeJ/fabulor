@@ -324,10 +324,29 @@ def test_opening_2_5_s_before_a_files_end_lands_there(tmp_path_factory):
     assert r["opened_at"] == pytest.approx(117.5, abs=0.3)
 
 
-@pytest.mark.xfail(strict=True, reason="player.py abandons a cross-file seek into a file's last "
-                   "2 s and plays the file from its start; fix proposed, awaiting Pryme's OK")
-def test_opening_within_2_s_of_a_files_end_does_not_restart_that_file(tmp_path_factory):
-    """Pryme's review: 60/60/30 s files saved at 119 open at 60.0 (mpv 0.37; reproduced on
-    0.42.0 here)."""
-    r = _run("near_file_end_119", tmp_path_factory)
-    assert r["opened_at"] > 118
+@pytest.mark.parametrize("state", ["paused", "playing"])
+@pytest.mark.parametrize("action", ["open", "skip", "wheel", "click"])
+def test_a_seek_into_a_files_last_2_s_goes_to_the_next_file(tmp_path_factory, action, state):
+    """Pryme's review: 60/60/30 s files saved at 119 opened at 60.0 (mpv 0.37; 0.42.0 here).
+    Opening, a skip forward, a chapter-slider wheel step and a progress click all aimed at
+    119 now land at the start of 03.mp3 (plus 0.05 s), settled, in the same play state."""
+    r = _run(f"file_end_{action}_{state}", tmp_path_factory)
+    assert r["vt_index"] == 2 and 119.5 < r["time_pos"] < 123
+    assert r["seeking"] is False
+    assert r["paused"] is (state == "paused")
+    if state == "playing":
+        assert r["advanced"] > 0.5
+    else:
+        assert r["time_pos"] < 119.8, "03's start plus 0.05 s (the files are 59.84 s)"
+
+
+@pytest.mark.parametrize("state", ["paused", "playing"])
+def test_short_rewinds_from_a_files_start_are_not_trapped(tmp_path_factory, state):
+    """1 s rewinds from 120.6: one landing in 02's last 2 s goes just before that zone, not
+    forward to where it came from, and later ones keep going back."""
+    r = _run(f"file_end_rewind_{state}", tmp_path_factory)
+    positions = [p for p, _ in r["rewinds"]]
+    assert r["rewinds"][-1][1] == 1 and positions[-1] < 119.0
+    assert r["seeking"] is False and r["paused"] is (state == "paused")
+    if state == "paused":
+        assert positions == pytest.approx([117.63, 116.63, 115.63, 114.63], abs=0.1)

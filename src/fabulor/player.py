@@ -58,6 +58,9 @@ _CHAPTER_WALK_TOLERANCE = 0.5
 # instead. Do not reuse this for position->index walks — use
 # _CHAPTER_WALK_TOLERANCE for those.
 _CHAPTER_BOUNDARY_EPSILON = 0.35
+# A multi-file seek kept out of a file's last 2 s lands this far into the next file
+# (Player._vt_keep_off_file_ends; the same margin relink.convert_position uses).
+_NEXT_FILE_MARGIN_S = 0.05
 
 # SEEK-side offset applied to embedded-M4B chapter-nav targets only. Measured
 # 2026-06-13 across 5 M4Bs (67 chapter seeks): mpv's exact seek overshoots the
@@ -993,6 +996,34 @@ class Player(QObject):
             self.instance.time_pos = value
             self._eof = False
 
+    def _vt_keep_off_file_ends(self, pos: float) -> float:
+        """A multi-file seek never lands in a file's last 2 s, where mpv hangs and the
+        near-EOF guards drop the seek: opening at 119 in files of 60, 60 and 30 s played
+        02.mp3 from its start (Pryme, 2026-12-23; mpv 0.37 and 0.42). Forward, it goes to the
+        next file's start plus _NEXT_FILE_MARGIN_S, which playback would reach within 2 s
+        anyway. Backward (a target before the believed position), it goes just before that
+        zone instead: sent to the next file, a rewind from just after a file's start would
+        land back where it came from, and repeated rewinds could never leave that file.
+        The last file keeps today's behaviour (the guards refuse the seek)."""
+        vt = self._virtual_timeline
+        current = self.time_pos
+        backward = current is not None and pos < current
+        for _ in range(len(vt)):
+            i = self._resolve_vt_index(pos)
+            f = vt[i]
+            if f['duration'] - (pos - f['cumulative_start']) >= 2.0 or i + 1 >= len(vt):
+                return pos
+            if backward:
+                moved = f['cumulative_start'] + max(0.0, f['duration'] - 2.0 - _NEXT_FILE_MARGIN_S)
+            else:
+                moved = vt[i + 1]['cumulative_start'] + _NEXT_FILE_MARGIN_S
+            logger.warning(f"[VT-FILE-END] seek {pos:.2f} is within 2 s of file {i}'s end; "
+                           f"{'back' if backward else 'forward'} to {moved:.2f}")
+            if backward:
+                return moved
+            pos = moved
+        return pos
+
     def _resolve_vt_index(self, global_pos: float) -> int:
         for i in range(len(self._virtual_timeline) - 1, -1, -1):
             if global_pos >= self._virtual_timeline[i]['cumulative_start']:
@@ -1100,6 +1131,7 @@ class Player(QObject):
         if pos < 0.05:
             pos = 0.05
         if self._virtual_timeline is not None:
+            pos = self._vt_keep_off_file_ends(pos)
             target_idx = self._resolve_vt_index(pos)
             target_file = self._virtual_timeline[target_idx]
             local_pos = pos - target_file['cumulative_start']

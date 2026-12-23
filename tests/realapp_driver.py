@@ -839,6 +839,73 @@ def main():
         out["finished"] = mw._eof_event_written
         mw.close()
 
+    elif scenario.startswith("file_end_"):
+        # A multi-file seek landing in a file's last 2 s (Player._vt_keep_off_file_ends,
+        # Pryme's approval 2026-12-23): files of 60, 60 and 30 s. file_end_<action>_<state>,
+        # action: open (saved at 119), skip (forward 10 s from 108.5), rewind (four 1 s
+        # rewinds from 120.6), wheel (a chapter-slider step up from 109), click (the progress
+        # bar at 119); state: playing or paused.
+        from PySide6.QtCore import QPoint, QPointF, Qt
+        from PySide6.QtGui import QWheelEvent
+        from PySide6.QtTest import QTest
+        action, state = scenario[len("file_end_"):].rsplit("_", 1)
+        playing = state == "playing"
+        book = os.path.join(lib, "A - Parts")
+        os.makedirs(book)
+        for name, secs in (("01.mp3", 60), ("02.mp3", 60), ("03.mp3", 30)):
+            write_mp3(os.path.join(book, name), secs)
+        ScannerWorker(str(db.db_path)).run_scan()
+        saved = {"open": 119.0, "skip": 108.5, "rewind": 120.6, "wheel": 109.0,
+                 "click": 100.0}[action]
+        save_position(book, saved)
+        config.set_skip_duration(1 if action == "rewind" else 10)
+        mw = start()
+
+        def still():
+            return mw.player.time_pos is not None and not mw.player.is_seeking
+
+        wait_until(still, 10)
+        settle(1.0)
+        if playing:
+            mw.toggle_play_pause()
+            out["played"] = wait_playing(mw)
+            settle(0.3)
+        out["before"] = mw.player.time_pos
+        if action == "skip":
+            mw.handle_forward()
+        elif action == "rewind":
+            out["rewinds"] = []
+            for _ in range(4):
+                mw.handle_rewind()
+                wait_until(still, 5)
+                settle(0.5)
+                out["rewinds"].append([round(mw.player.time_pos, 2),
+                                       mw.player._current_vt_index])
+        elif action == "wheel":
+            for name in ("visual_area", "volume_slider", "muted_icon_label", "speed_button",
+                         "progress_slider"):
+                getattr(mw, name).underMouse = lambda: False
+            mw.chapter_progress_slider.underMouse = lambda: True
+            bar = mw.chapter_progress_slider
+            centre = QPointF(bar.mapTo(mw, bar.rect().center()))
+            mw.wheelEvent(QWheelEvent(centre, centre, QPoint(0, 0), QPoint(0, 120), Qt.NoButton,
+                                      Qt.NoModifier, Qt.NoScrollPhase, False))
+        elif action == "click":
+            bar = mw.progress_slider
+            x = round(bar.width() * 119.0 / 150.0)
+            QTest.mouseClick(bar, Qt.LeftButton, Qt.NoModifier, QPoint(x, bar.height() // 2))
+        wait_until(still, 10)
+        settle(1.5)
+        out["time_pos"] = mw.player.time_pos
+        out["vt_index"] = mw.player._current_vt_index
+        out["seeking"] = mw.player.is_seeking
+        out["paused"] = bool(mw.player.pause)
+        if playing:
+            first = mw.player.time_pos
+            settle(1.0)
+            out["advanced"] = (mw.player.time_pos or 0) - (first or 0)
+        mw.close()
+
     print("RESULT " + json.dumps(out), flush=True)
     os._exit(0)
 
