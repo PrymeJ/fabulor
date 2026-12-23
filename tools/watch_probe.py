@@ -11,6 +11,7 @@ Read-only: it never writes, renames or deletes anything. Output goes to stdout.
 """
 import argparse
 import os
+import signal
 import sys
 import time
 
@@ -98,6 +99,10 @@ def main():
     timer.timeout.connect(poll)
     timer.start(100)
     QTimer.singleShot(int(args.seconds * 1000), lambda: (log("STOP"), app.quit()))
+    # Ctrl+C stops the probe. Python's default raises KeyboardInterrupt inside whatever slot
+    # is running (poll), where Qt prints it and carries on. The 100 ms poll timer is what lets
+    # Python run this handler while Qt's loop waits.
+    signal.signal(signal.SIGINT, lambda *_: (log("STOP (Ctrl+C)"), app.quit()))
     app.exec()
 
 
