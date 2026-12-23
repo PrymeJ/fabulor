@@ -1,3 +1,44 @@
+## Session Summary — 2026-12-23 Session 2 — Fourth step 5 review, the watcher connected
+
+Branch `feature/book-identity`. Commits: `c0fb607` and `e4844af` (seek off a file's last 2 s),
+`8ff99b2` (a flagged book that comes back), `ae8fc60` (lost requests), `bdac95d` (the re-check's
+baseline), `92a26ae` (`._fab_tmp_`), then the wiring.
+
+**Trial run before Pryme's Rescan (item 1): not run.** The script copies his DB and config to a
+scratch folder, guards every write outside it with an audit hook, and runs a forced scan of his
+real locations; the auto-mode check blocked running it against his real library, so it waits for
+his OK. Script in the session's scratch folder (`trial_rescan.py`).
+
+**seek_async (approved):** a multi-file seek into a file's last 2 s goes to the next file's start
+plus 0.05 s; backward, to just before the zone, so rewinds from a file's start aren't trapped.
+Real-app tests for open at 119 in 60/60/30, skip, repeated rewinds, chapter-slider wheel and
+progress click, playing and paused; the expected-to-fail test now passes.
+
+**Flagged book back as a copy:** unflagged at once if its fingerprint matches, otherwise settled
+like a new folder; re-read books get the re-check. **Lost requests:** results echo their request;
+an unanswered request with no scan running or queued, or a failed scan, is made again.
+**Baseline:** the re-check starts from the snapshot taken before the files were read.
+**`._fab_tmp_`:** confirmed as Fabricator's save output (`src/main/ffmpeg.ts`); now a temporary
+name, skipped by the scanner's audio lists and fingerprint. The player and `open_check` still
+count it (player change not asked for).
+
+**The watcher, connected.** Started held before the launch scan (which no longer waits and
+hands copying folders over), released when it ends; Settings' add/remove; stopped at quit.
+Re-reads go to the scanner with the snapshot that held still; the launch comparison re-checks
+books added in the last day that changed while closed; a small scan's reload of the loaded book
+waits for open panels, saving the converted position meanwhile; the list refresh waits while the
+Library is open. Real-app tests for items 3, 4 and 7 (spec 5.3 lists them); the item 3 and 4
+tests fail with their fixes reverted. The row-by-row Library update is next.
+
+**A test-only segfault, found by a full run that printed no summary.** About 1 run in 10 of
+`test_watch_integration.py` crashed in `QSocketNotifier::setEnabled` (core dump, main thread in
+glib dispatch), at HEAD too, so since the integration tests were added this round. The
+parentless `FolderWatcher` sits in a reference cycle and was collected later on whatever thread
+ran the collector, deleting its `QFileSystemWatcher` off the main thread (my reading of the
+stack; the fix is consistent with it: 40 clean runs after, a crash by run 9 before). Teardown now
+deletes the watcher and scanner on the main thread. The app's watcher has `MainWindow` as
+parent; `closeEvent` now stops it before waiting on the shared thread pool.
+
 ## Session Summary — 2026-12-23 Session 1 — Failed-seek bar, relinked cover, launch small scan
 
 Branch `feature/book-identity`. Commits: `34d0917` (step 4 plan), `aaacedd`, `6fd8ce1`,

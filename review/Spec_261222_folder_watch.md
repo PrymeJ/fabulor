@@ -984,19 +984,64 @@ Real-app tests (the subprocess driver, real watcher, temp locations):
 4. `FolderWatcher`: roots, debounce, tracked folders, snapshots, pending (and its 10-minute
    retry for partly readable books), the re-check, the existence check, the slow root
    device/inode check (item 8); wired to Settings' add/remove. **Built 2026-12-23 (`fd2b7f9`),
-   not connected** (Pryme: unit tests first). `library/folder_watch.py`: `WatchCore` holds the
+   connected after Pryme's fourth review (below).** `library/folder_watch.py`: `WatchCore` holds the
    rules with the clock, watches, disk work and scanner passed in; `FolderWatcher` is the Qt
    shell (one single-shot timer rearmed to the next due time, pool tasks for snapshots and root
    checks, the disk reporting a folder's age so the core's clock can be monotonic).
-   `tests/test_folder_watch.py`: 31 tests. Left for the wiring:
-   - **Re-reading a known book:** the re-check emits `reread_requested(paths)`; the small scan
-     re-reads only flagged books today, so the scanner needs a way to re-read given paths.
-   - **The launch comparison** for books added in the last day (correction 3) is scanner/DB
-     work, not the watcher's.
-   - **The full scan's inserted list** for `start_rechecks`.
-   - **A watcher re-read of the loaded book while a panel is open** (Pryme's item 5): held until
-     no panel is open, so the Library doesn't close by itself; a Rescan may still reload at once.
-     `_adopt_new_files` needs to know which kind of scan changed the files.
+   `tests/test_folder_watch.py`: 31 tests at the time.
+   **Pryme's fourth review (2026-12-23), then connected.** Fixed first, each in its own commit:
+   - `seek_async` (approved): a multi-file seek landing in a file's last 2 s goes to the next
+     file's start plus 0.05 s; a backward one goes to just before that 2 s zone, so short
+     rewinds from a file's start aren't sent back; the last file keeps today's guard
+     (`c0fb607`, real-app tests for open, skip, rewinds, chapter-wheel and progress click,
+     playing and paused).
+   - A flagged book that comes back: unflagged at once if its fingerprint is the stored one,
+     otherwise settled like a new folder and re-read after; re-read books get the re-check
+     (`8ff99b2`).
+   - Lost requests: each small-scan result echoes its request; a watcher request with no
+     answer while no scan runs or is queued (`has_pending_work`), or a failed scan, is made
+     again: awaiting folders go back to copying, unsent flags are due at once (`ae8fc60`).
+   - The re-check's baseline is the snapshot taken before the scan read the files (small scan
+     `read_snapshots`, full scan `inserted_books`), not one taken after the report (`bdac95d`).
+   - Fabricator's `._fab_tmp_<ms>.m4b` (its save's temporary output, renamed over the target)
+     is a temporary name, and the scanner's audio lists and fingerprint skip temporary names
+     (`92a26ae`). `Player._resolve_playlist` and `open_check` still count it; they agree with
+     each other, and changing the player needs Pryme's OK.
+
+   **The wiring, as built:**
+   - **Re-reading a known book:** the re-check asks the scanner directly,
+     `start_small(locations=[], ready={}, wait=False, reread={path: snapshot})`. The scan
+     re-reads a book only if its folder still has that snapshot, else reports it as
+     `reread_skipped` and the re-check asks again once it holds still. A lost re-read request
+     is made again like the others. `reread_requested(paths)` stays as a notification.
+   - **The launch comparison:** the launch scan passes `compare_recent=True`; books with a
+     `date_added` in the last day whose `content_sig` differs from their folder come back as
+     `changed_recent`, and the watcher re-checks them already marked changed: re-read once
+     they hold still for 5 s, so a book still copying at launch isn't read half-done.
+   - **The full scan's inserted books** (`inserted_books`, with their pre-read snapshots) start
+     the re-check.
+   - **Start and stop:** `MainWindow._start_folder_watch` watches every location's root just
+     before the launch scan lists them, held; the launch scan runs with `wait=False` and hands
+     its unsettled folders over; `release()` when it ends. With no location, or a first launch
+     running its full scan, the watcher starts unheld. Settings' add and remove call
+     `_sync_watch_locations` (an added location isn't scanned by the watcher: the controller's
+     full scan covers it). `closeEvent` stops the watcher before the scanner.
+   - **The loaded book's re-read while a panel is open:** `files_changed` from a small scan
+     (`LibraryScanner.mode == "small"`) with a panel open or sliding is held
+     (`_hold_files_reload`) and adopted when none is open; a Rescan reloads at once. While
+     held, the tick saves the position converted into the new files, never the old files'
+     seconds over the scan's conversion.
+   - **The list refresh** after a small scan is today's `library_panel.refresh()`, held while
+     the Library is open.
+   - **Real-app tests** (`tests/test_realapp_open_recovery.py`): the flagged copy with a 4 s
+     pause ends with both files; a dropped and a failed insert request are made again; a
+     recent book changed while closed is re-read at launch and an older one isn't; a re-read
+     of the loaded book waits for Settings to close and lands at the converted position; a new
+     book waits for the open Library's refresh; a location added in Settings is watched and
+     dropped on removal; a playing multi-file book renamed in place is relinked within about
+     1 s, before its next file, with no failed open. Item 3's and item 4's tests fail with
+     their fixes reverted. `multifile_boundary` now stops the watcher: it tests the
+     failed-open path, which the watcher otherwise heads off.
    - **Timing as built:** a folder event, or the first minute, gives a confirming snapshot 5 s
      after the change was seen. Past the first minute, growth that sends no event is seen at
      the 10 s cadence and confirmed 10 s later: up to about 20 s, not 16.
