@@ -33,7 +33,15 @@ What the check found (the same in every run):
 - 3 aren't books (no audio at the top level, only subfolders: the Realm of the Elderlings,
   Black Company and Amber compilations). Listed and skipped, as today.
 
-## Pryme's library, cold: not measured yet
+## Pryme's library, cold (Pryme's run, 2026-12-23)
+
+After dropping the kernel's caches (`sync; echo 3 | sudo tee /proc/sys/vm/drop_caches`), the check
+took **0.504 s** for the 474 folders: median 0.79 ms a folder, slowest 38 ms.
+The warm run straight after it took 0.189 s. So cold costs about 2.5 times warm on this SSD,
+and even cold the whole library checks in half a second, about 100 times less than the 49 s
+full Rescan.
+
+<details><summary>The command used</summary>
 
 A cold run needs the kernel's caches dropped, which takes root. **Command for Pryme**, with
 Fabulor closed (closing it isn't required for the drop, but a running Fabulor warms the drive):
@@ -50,6 +58,8 @@ The first line of each pair is the cold run, the second warm. ntfs-3g may keep a
 own inside its process, which dropping the kernel's caches doesn't touch (unverified). The
 coldest case is a fresh mount, `sudo umount /mnt/DriveD && sudo mount /mnt/DriveD`, before the
 same commands.
+
+</details>
 
 ## 5000 synthetic books
 

@@ -834,9 +834,10 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
     Library list can show an old title or cover until one of those runs. A background check at
     launch only if measured cheap on the real drive.
     - **Measured and planned 2026-12-23** (`review/Report_261223_fingerprint_check_cost.md`,
-      `review/Plan_261223_change_aware_rescan.md`, waiting for Pryme's OK): checking all 474
-      folders takes 0.16 s warm on Pryme's drive and 0.3 s for 5000 synthetic books; cold not yet
-      measured (needs sudo, command in the report). Plan: a launch-time check of every book on its
+      `review/Plan_261223_change_aware_rescan.md`): checking all 474
+      folders takes 0.16 s warm on Pryme's drive, 0.504 s cold, and 0.3 s for 5000 synthetic
+      books. Approved with changes 2026-12-23; steps 1-5 and 7 built, step 6 (the locked-field
+      notice) is its own round. Plan: a launch-time check of every book on its
       own thread outside the scanner (replaces the one-day `compare_recent`), Rescan as the same
       check plus new and missing books with counts, right-click for a Full scan, `"!"`-marked
       fingerprints for unreadable books, a second time-shift-proof fingerprint for FAT/exFAT, the
