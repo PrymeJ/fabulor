@@ -104,3 +104,24 @@ def test_a_book_whose_folder_becomes_hidden_keeps_its_progress(tmp_path):
     assert not db.is_book_missing(str(a))
     assert db.get_book(str(a)).progress == 55.0
     assert len(db.get_book_files(str(a))) == 2
+
+
+def test_extract_cover_skips_a_macos_partner(tmp_path):
+    """Player.extract_cover (the cover fallback) took the first audio file by name, which
+    is "._01.mp3" when the partner exists: no cover."""
+    import io
+    from mutagen.id3 import APIC, ID3
+    from PIL import Image
+    from PySide6.QtWidgets import QApplication
+    from fabulor.player import Player
+    QApplication.instance() or QApplication([])
+    d = tmp_path / "C - From A Mac"
+    d.mkdir()
+    _write_mp3(d / "01.mp3", 5)
+    buf = io.BytesIO()
+    Image.new("RGB", (16, 16), (200, 40, 40)).save(buf, "PNG")
+    tags = ID3()
+    tags.add(APIC(encoding=3, mime="image/png", type=3, desc="cover", data=buf.getvalue()))
+    tags.save(str(d / "01.mp3"))
+    (d / "._01.mp3").write_bytes(APPLEDOUBLE)
+    assert not Player.extract_cover(None, str(d)).isNull()

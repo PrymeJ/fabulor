@@ -6,6 +6,7 @@ import time
 import warnings
 from pathlib import Path
 from PySide6.QtCore import QObject, Signal, QRunnable, QThreadPool
+from .library.scanner import is_hidden_name   # the one hidden-name rule (Pryme, 2026-12-23)
 from PySide6.QtGui import QPixmap
 
 logger = logging.getLogger(__name__)
@@ -466,7 +467,6 @@ class Player(QObject):
     _AUDIO_EXTENSIONS = {'.m4b', '.mp3', '.m4a', '.flac'}
 
     def _resolve_playlist(self, path: str) -> tuple:
-        from .library.scanner import is_hidden_name
         # Hidden files are never the book's audio or cue (macOS "._01.mp3" partners):
         # the same rule as the scanner and open_check (Pryme, 2026-12-23).
         files = sorted(
@@ -951,7 +951,7 @@ class Player(QObject):
         target_file = file_path
         if os.path.isdir(file_path):
             audio_exts = {'.m4b', '.mp3', '.flac', '.m4a'}
-            files = sorted([f for f in os.listdir(file_path) if os.path.splitext(f)[1].lower() in audio_exts])
+            files = sorted([f for f in os.listdir(file_path) if os.path.splitext(f)[1].lower() in audio_exts and not is_hidden_name(f)])
             if not files: return pixmap
             target_file = os.path.join(file_path, files[0])
 
