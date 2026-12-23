@@ -1,3 +1,20 @@
+## Session Summary — 2026-12-23 Session 5 — the change check and the change-aware Rescan
+
+Branch `feature/book-identity`. Built from `review/Plan_261223_change_aware_rescan.md` with
+Pryme's corrections; details and measurements in its "As built". Commits: `7a4d9fa` (plan),
+`a3acc68` (click block), `63e2abe` (sleep hint), `fd99ff0`, `2ac341e`, `6734995`, `6a2d996`,
+`d625bd1`, `142ec03` (steps 1-5 and 7). Step 6 (file-tag columns, the locked-field notice) waits
+for its own round.
+
+Every book is checked at launch (loaded book first, then by last played), on load and on each
+Book Detail opening (at most every 30 s); changed books are re-read in batches of 20 that let
+other requests in between. Rescan is now that check plus new and missing books, with a result
+banner and a "Full scan" link; right-click Rescan runs a Full scan. A re-read of the loaded book
+updates its labels and cover without reloading it. `compare_recent` is gone.
+
+Found on the way: the banner font is Open Sans Condensed, not Inter; a closed Library refreshed
+in full after every re-read batch (now held while the check runs).
+
 ## Session Summary — 2026-12-23 Session 4 — extract_cover, stale rows, the open Library row by row
 
 Branch `feature/book-identity`. Commits: `3cfb9b6` (extract_cover), `2f76e92` (stale rows),

@@ -246,3 +246,38 @@ the next real click do nothing.
    while it plays is re-read with no gap in playback.
 7. Measurements: the launch pass on 5000 synthetic books (main-thread worst gap while it runs
    during playback and a panel slide).
+
+## As built (2026-12-23 Session 5)
+
+Commits: `a3acc68` (click block), `63e2abe` (sleep hint), `fd99ff0` (step 1), `2ac341e`
+(step 2), `6734995` (step 3), `6a2d996` (step 4), `d625bd1` (step 5), `142ec03` (step 7).
+Step 6 is not built.
+
+- **The banner's font is Open Sans Condensed 15 px, not Inter.** `main.py` sets it as the app
+  font and no stylesheet overrides it for the banner; Inter isn't installed here (`fc-match
+  Inter` gives Roboto). Everything was measured in the real font, room 264 px of the 300 px
+  banner (the ✕ and margins take the rest).
+- **Measured texts.** Fit as they are: `1 new · 1 changed · 1 missing · Full scan`,
+  `123 new · 456 changed · Full scan`, `123 new · 456 changed · 789 missing · Full scan`
+  (242 px), `345 still copying · Full scan`, `No changes found · Full scan`,
+  `Audiobooks - Raw not reachable · Full scan`. Shortened:
+  - all six counts at three digits: `621 changes · Full scan`;
+  - a long location name: `Audiobooks …aptop Drive not reachable · Full scan`;
+  - a long name with three-digit counts: `579 changes · Audi…rive not reachable · Full scan`
+    (counts combine first, then the name is shortened);
+  - two unreachable locations: `579 changes · 2 locations not reachable · Full scan`.
+- **The link** takes the banner text's own colour and is underlined only on hover.
+- **A Rescan during the launch scan** still drops the launch restore, as the old Rescan did
+  (the new one doesn't stop the launch scan, so it now does this explicitly).
+- **README only** for right-click Full scan; no tooltip, KEYBINDINGS.md not touched.
+- **Refreshes during the launch pass.** Each re-read batch used to refresh a closed Library in
+  full (125-186 ms each, 15 during a 600-book pass). A closed Library's refresh now waits while
+  the check is still finding or re-reading books, up to 10 s.
+- **Step 7, 5000 synthetic books, 600 changed, 1 ms added per folder, during playback and a
+  panel slide (OFFSCREEN, which reads high):** check 8.0 s, re-reads 8.1 s; worst main-thread
+  gap 192 ms against 248 ms in a control run without the check; 2 full refreshes. Starting the
+  pass costs 65-87 ms on the main thread (building 5000 items); left as is.
+- **Cold run on Pryme's drive** (read-only): 474 folders in 0.504 s (median 0.79 ms, slowest
+  38 ms a folder); the warm run after it 0.189 s.
+- **The FAT/exFAT shift handling has not been tested on a real drive**, only with synthetic
+  stats (section 4).
