@@ -520,7 +520,37 @@ until a Rescan or the step 5 watcher (4.3, existence check while absent).
 - also: a book picked during the scan isn't replaced by the restore; Rescan during it drops the
   restore; quitting during it exits cleanly; the startup flow animation isn't interrupted.
 
-### 5.3 Step 5 plan: the watcher (proposed 2026-12-23, awaiting Pryme's OK)
+### 5.3 Step 5 plan: the watcher (approved by Pryme 2026-12-23, with corrections)
+
+**Pryme's corrections, which override the plan below where they differ:**
+1. **A re-read must not move the listener or the saved position.** Pryme forced a scan on a
+   loaded book that had gained a file: the DB went to 120 s and 2 files while the player stayed
+   at 60 s, and when the late file sorted before the playing one, the saved position pointed
+   into the wrong file at the next launch. Requirements: the listener stays in the same file at
+   the same offset; a saved position is converted by file and offset, not kept as a total; the
+   book isn't marked finished at its old, short end. The same applies to a book with saved
+   progress that isn't loaded, and the Rescan has the same problem today: one fix for both.
+   Design below ("Re-reading a book with a position"), to be approved before coding.
+2. **Watch the roots before the launch scan lists them**, not after it finishes (that scan can
+   wait up to 30 s; anything arriving between its listing and `addPath` would be missed). Events
+   are held until the launch scan ends. With the watcher on, the launch scan doesn't wait to
+   settle: it hands its unsettled folders to the watcher (`wait=False`, built in the scanner).
+   Its own book relinks in the first pass, before any waiting, so the launch restore is unchanged.
+3. **Re-check every recently added book**, not only those the watcher inserted: a Rescan, the
+   scan after adding a location, or the launch scan can also insert a half-copied folder. The
+   10 minutes restart whenever the folder changes. If Fabulor quits inside the window, the next
+   launch compares fingerprints once for books added in the last day (`date_added`).
+4. **The scanner's queue must carry each request.** It was a flag, and `_start_queued` launched
+   with no locations, so `locations`, `ready` and `wait` would be lost. Requests are merged and
+   kept; a failed-open retry queued with a watcher scan still gets its own settling (built).
+5. **Smaller points.** The pending hour counts from the folder's last change, not from when
+   tracking began. The row-by-row Library update replaces only `library_panel.refresh()`; the
+   other calls in `_refresh_when_settled` stay, including `apply_current_state()`, so the first
+   book added to an empty library updates the main screen.
+
+**Pryme's answers:** 10 minutes for both the abandoned-temporary-file limit and the re-check
+window; new books just appear (no highlight); the Rescan stays as it is for unreadable audio;
+yes to the scripted probe (done, below).
 
 **Main purpose (Pryme):** a book copied into a location appears in the Library without a Rescan.
 Pryme copies with Dolphin; other people may use anything (a file manager, `cp`, rsync, a browser
@@ -539,17 +569,28 @@ once a folder is ready.
 Every `addPath` is preceded by `removePath` for the same path: a renamed and recreated folder
 leaves Qt holding a dead watch whose `addPath` returns False (4.3).
 
-- **Location roots.** Added for every reachable location when the launch scan finishes (so the
-  launch scan and the watcher's first scan don't both run at startup); for a location added in
-  Settings, right after `add_scan_location`; for an absent location when it returns. Removed when
-  the location is removed in Settings; when the root's own event shows it gone (the root no
-  longer lists), which starts the existence check below; and at quit.
+- **Location roots.** Added for every reachable location **before the launch scan lists them**
+  (correction 2); their events are held until the launch scan ends, then handled as one
+  debounced scan. Also added for a location added in Settings, right after
+  `add_scan_location`, and for an absent location when it returns. Removed when the location is
+  removed in Settings; when a root stops listing, which starts the existence check below; and at
+  quit.
+- **Each location's parent folder**, for the roots' existence only. The probe showed that
+  renaming a watched root gives **no event at all**, and neither does recreating it (below). A
+  watch on the parent sees the root go and come back; its events only trigger a check of the
+  roots under it, never a scan. One watch per distinct parent (Pryme's two locations share
+  `/mnt/DriveD`). What an unmount sends is not known yet (not tested, to keep the drive mounted).
 - **Unknown folders still empty or being written** (not in `books`, found under a root).
   Added when a scan reports such a folder as not ready. Removed when it is inserted or relinked,
   when it vanishes, when it is judged not to be a book (unchanged, no audio, not empty), when an
   empty one has stayed empty for 30 minutes (Dolphin's "New Folder" may wait a while for a
-  drag), when its location is removed, and for a book kept pending (below) after an hour. A
-  folder's watch only gives early notice of a new file inside it; the snapshots decide.
+  drag), when its location is removed, and for a book kept pending (below) an hour after the
+  folder's last change. A folder's watch only gives early notice of a new file inside it; the
+  snapshots decide. **A watch follows the folder, not its name** (probe): after a tracked folder
+  was renamed, then deleted from another location, the delete arrived as events on its old path,
+  and Qt kept listing the dead watch. So the watch of a folder that stops listing under its
+  path is removed at once, and an event is always checked against a listing, never trusted
+  for its path.
 - **Never the known book folders**, including books the watcher added a moment ago (the
   re-check below polls those instead).
 
@@ -567,7 +608,8 @@ watches, far below the inotify limit (`max_user_watches`, 8192 or more).
   only the folders the watcher has passed as ready (re-checking each one's snapshot against the
   watcher's, inserting only on a match), and reports every other unknown folder back as
   `unsettled` without waiting. The watcher tracks those. The scan's own settle wait stays for
-  the callers without a watcher (the failed-open retry, the launch scan).
+  the failed-open retry, and for the launch scan when the watcher is off; with the watcher on,
+  the launch scan hands its unsettled folders over (correction 2).
 - **Flagging gone rows** keeps the 30 s rule (section 3, step 4): a watcher scan flags gone rows
   only when the watcher tracks no unknown folder, or a row has been gone for 30 s. Otherwise it
   reports them, and the watcher requests a flagging scan at the 30 s mark if still needed.
@@ -600,14 +642,19 @@ file under a temporary name would look finished. `content_sig` stays what it is,
 - **Audio that can't be read, or has no length:** not inserted. The folder stays tracked (with
   its watch) as *pending*, and is tried again when it changes, for up to an hour. The full
   Rescan is unchanged and still inserts such a folder as today (question 3).
-- **The re-check:** for **10 minutes** after the watcher inserts a book, its folder is
-  snapshotted every 30 s (polled, not watched: it's a known folder now). If it changed and then
-  holds still (the same two-snapshot rule), the book is re-read: tags, duration and `book_files`
-  rebuilt, same id (the re-read path flagged books already use). Why: a copy can pause longer
-  than the snapshot gap while it waits on something other than the disk. Dolphin's "file already
-  exists" question waits for an answer, and a second batch of files may follow from another
-  source. The book then went in with only its first files. 10 minutes covers those. After that,
-  a change inside a known folder waits for a Rescan, as today.
+- **The re-check (correction 3):** every book inserted by any scan (the watcher's, the launch
+  scan, a Rescan, the scan after adding a location) is re-checked for **10 minutes**, restarted
+  whenever its folder changes: its folder is snapshotted every 30 s (polled, not watched: it's a
+  known folder now). If it changed and then holds still (the same two-snapshot rule), the book
+  is re-read: tags, duration and `book_files` rebuilt, same id, its saved position converted
+  (correction 1). Why: a copy can pause longer than the snapshot gap while it waits on something
+  other than the disk. Dolphin's "file already exists" question waits for an answer, and a
+  second batch of files may follow from another source. The book then went in with only its
+  first files. The full scan and the small scan report what they inserted (the full scan gains
+  that list); the watcher starts the window for each. **Across a quit:** at launch, books with a
+  `date_added` in the last day get one fingerprint comparison (`content_sig` against the folder),
+  and a changed one is re-read. After the window, a change inside a known folder waits for a
+  Rescan, as today.
 
 #### Timing: how soon a book appears
 
@@ -624,6 +671,60 @@ snapshot to 5 s later, whatever the back-off. From the last byte written:
 covers every tracked folder in turn, so 50 folders don't put 50 tasks in the pool. Snapshots
 stat files only; they don't read or decode them.
 
+#### Re-reading a book with a position (correction 1, design for approval)
+
+**What goes wrong today.** A position is one number: seconds into the whole book (config,
+keyed by id, and `books.progress`). For a multi-file book that number means "file *k*, offset
+*t*" only through `book_files`' cumulative starts. A re-read that rebuilds `book_files` (a file
+added, removed, or a different length) keeps the number and changes what it means. The loaded
+book is worse: the player keeps the timeline it loaded, so the listener hears the old layout
+while the DB holds the new one; every save writes old-layout seconds into the new layout; and
+the player reaches the end of its old last file and writes "finished".
+
+**One conversion, used everywhere.** `relink.convert_position(old_files, new_files, pos)`, pure:
+find the file and offset `pos` falls in under the old rows (the last file if `pos` is past the
+end), then the same file **by name** under the new rows, and return its new cumulative start
+plus the offset (clamped to that file's new length). A file that's gone: the start of the next
+file in the new order, else the start of the last file. A book with no `book_files` rows
+(single file): the position, clamped to the new duration. Unit-tested on its own, including a
+file that sorts in before the playing one.
+
+**Where it runs: in the scanner's write step, shared by every scan.** `_write_results` (the
+full scan, the Rescan, the small scan's re-reads and relinks) reads a re-read book's old
+`book_files` before rewriting them. If the list of (name, length) changed, it converts the
+saved position in the same transaction (`books.progress`) and in config
+(`Config().set_last_position`). Config is written from the scanner thread: `QSettings` is
+reentrant, and Qt documents distinct objects in different threads, on the same file, as safe.
+After the commit the worker emits `files_changed` [(book_id, old_files, new_files)]. One fix, so
+Rescan and the watcher's re-read both get it. A relink (same files, new folder) changes nothing
+here: names, lengths and order are the same.
+
+**The loaded book (the app, on `files_changed`).** No player.py change; the failed-open
+machinery already does each part:
+1. Hold its position writes: the open guard (`_open_guard`), which `_sync_persistence` already
+   honours, set for that book with the converted position.
+2. Convert the **live** position (the player's, in the old layout it is still playing) with
+   the same function, and save it to config and the DB. This is the last write, so a save the
+   200 ms tick made between the scanner's commit and this handler is overwritten.
+3. Reload through the retry's reload path (`_on_book_selected_from_library(reload=True)`):
+   playing or paused as it was, the bars held still (built), restored from config. The
+   listener lands in the same file at the same offset, after a short gap in the audio.
+4. **Not finished at the old end:** while the reload is pending, the EOF branch doesn't write
+   "finished". Also, before any "finished" write, the EOF branch compares the player's duration
+   with the DB's; if the DB's is longer by more than a second, it converts and reloads instead
+   (the end of the old last file is the start of the next one).
+
+**Remaining gap, stated:** a book that reaches its old end before any scan has seen the new file
+(the copy still running, unnoticed) is still marked finished; the revert banner undoes it. An
+in-place timeline swap in the player would avoid the audio gap of step 3; that is player.py
+work and not proposed without Pryme's OK. Session history keeps its old positions (history).
+
+**Tests:** the conversion (a file added before, after and at the playing file; removed;
+lengthened; single file); a Rescan of an unloaded book whose files changed (config and DB
+converted, same file and offset at the next launch); the loaded book playing and paused (same
+file, same offset, nothing written between, never "finished" at the old end); a real-app test
+of Pryme's case (60 s book, a file sorting before it added, forced scan, then quit and launch).
+
 #### The open Library
 
 Not `LibraryPanel.refresh()`: that goes through `BookModel.set_books`, a model reset, which
@@ -637,6 +738,9 @@ clears the selection and the current row. I haven't checked whether it keeps the
   books through inserts and removes. Scroll: the first visible book and its offset are recorded
   before the change and put back after, so a book sorting in above the view doesn't push the
   list down. A removed current book hands the current row to the next one.
+- **Only `refresh()` is replaced** (correction 5): `_refresh_when_settled`'s other calls stay,
+  `apply_current_state()` included, so the first book added to an empty library moves the main
+  screen out of the empty state.
 - **Nothing during an animation:** changes wait while `_ui_busy()` holds (theme fade, flow
   animation, panel slide) or the Library's own scroll/slide runs, then go in together.
 - **What Pryme sees:** a new book appears in its sorted place without animation, its cover
@@ -677,17 +781,41 @@ and an existence check runs every 10 s on a pool thread (a stat on a dead FUSE m
 never on the main thread). It runs only while some location is absent. When the root lists again:
 `removePath` + `addPath`, then a small scan of that location.
 
-#### A real check on Pryme's NTFS drive, before building the rest
+#### A real check on Pryme's NTFS drive
 
-A probe script, `tools/watch_probe.py`: it watches a given folder and every folder created inside
-it, logs each Qt event with a millisecond timestamp, and lists new folders every 100 ms (names
-and sizes). Run on the FUSE NTFS mount for:
-1. a new folder; a file added to it; a rename; a delete; a move between the two locations;
-2. **a multi-file book copied in with Dolphin**, recording every file name that appears on the
-   way (temporary names, the order files arrive in, the gaps between them).
+`tools/watch_probe.py` watches the given folders and every folder created directly inside
+them, logs each Qt event with a millisecond timestamp, and lists them two levels deep every
+100 ms (names and sizes). Read-only.
 
-I can run the scripted part (1) in a scratch folder on the drive if Pryme agrees; the Dolphin
-copy (2) needs Pryme. Its results set the temporary-name list, the 5 s gap and the debounce.
+**Scripted, run 2026-12-23** in a new scratch folder `/mnt/DriveD/fabulor-watch-probe-261223`
+(outside both locations, not in the Fabulor library, removed afterwards), with two subfolders
+standing in for locations:
+- **New folder:** one event on its root, ~60 ms after.
+- **A file added to a watched new folder:** one event on that folder; nothing on the root.
+- **A file growing in place:** no event at all. Growth is seen only by snapshots.
+- **Rename:** one event on the root. Qt kept listing the watch of the old name.
+- **Move between the two roots:** one event on each root, at the same moment.
+- **Delete:** one event on the root, plus two events on the **old path of the folder before its
+  rename**, from the watch that had followed it (see "A watch follows the folder").
+- **A root renamed away: no event.** Recreated: no event. A folder made in the recreated root:
+  no event (the watch was dead). Hence the parent-folder watch above.
+- **A KIO copy** (`kioclient copy`, the copy machinery Dolphin uses) of a 3-file book of
+  150 MB files plus a cover, local disk to the drive: done in under a second; every file
+  appeared **under its final name**, no `.part`; each new file gave one event on the book's
+  folder; sizes grew with no events. The temporary-name list therefore stays as proposed, to be
+  set from Pryme's Dolphin copy below: a local KIO copy uses none, and the full-snapshot rule
+  covers files growing under their final names anyway.
+
+**Dolphin copy, for Pryme** (needs a real Dolphin; a slow source shows more than a fast one):
+1. In a terminal: `cd ~/Coding/Python/fabulor && source fabulorenv/bin/activate`
+2. `mkdir /mnt/DriveD/fabulor-dolphin-probe` (outside both Audiobooks folders)
+3. `python tools/watch_probe.py /mnt/DriveD/fabulor-dolphin-probe --seconds 900 --quiet-sizes | tee ~/dolphin_probe.txt`
+4. In Dolphin, **copy** (Ctrl+C, Ctrl+V; not move) a multi-file book into
+   `/mnt/DriveD/fabulor-dolphin-probe`. Best from another drive (`/mnt/DriveC`, a USB stick or
+   your home folder), and a large book, so the copy takes a while. If you can, copy a second
+   book from inside `/mnt/DriveD` too (a same-drive copy).
+5. When Dolphin is done, wait ~10 s, then Ctrl+C the probe.
+6. Delete `/mnt/DriveD/fabulor-dolphin-probe` and send `~/dolphin_probe.txt`.
 
 #### Tests
 
@@ -709,11 +837,20 @@ Real-app tests (the subprocess driver, real watcher, temp locations):
   and back; unreadable audio kept pending; an abandoned `.part` past a shortened limit; a
   deleted book flagged after the 30 s rule.
 
-#### Order of work, once approved
+#### Order of work
 
-1. The probe on the real drive (above), and its results recorded here.
-2. The snapshot rule in the small scan (full snapshot, temporary files, 5 s), with its tests.
+1. The probe on the real drive. **Scripted part done 2026-12-23; the Dolphin copy is Pryme's.**
+2. The snapshot rule in the small scan (full snapshot, temporary files, 5 s). **Built
+   2026-12-23**: `folder_snapshot`, `is_temporary_name`, `ABANDONED_TEMP_S`,
+   `SETTLE_INTERVAL_S` 5 s; new folders with unreadable or zero-length audio are kept pending
+   (small scans only; the Rescan is unchanged).
 3. `start_small(..., ready, wait=False)` and the watcher's flagging rule in the scanner.
+   **Built 2026-12-23**: `start_small(locations, ready, wait, flag_gone)`; a no-wait scan
+   inserts only ready folders whose snapshot still matches and reports the rest (with their
+   snapshots); it leaves gone rows unflagged while any of its new folders is unsettled, or when
+   asked (`flag_gone=False`), and reports them as `gone_unflagged`; queued requests are merged
+   (`merge_small_requests`). Tests: `tests/test_small_scan_snapshot.py`.
+3a. Correction 1 (re-reading a book with a position), once its design is approved.
 4. `FolderWatcher`: roots, debounce, tracked folders, snapshots, pending, the re-check, the
    existence check; wired to Settings' add/remove.
 5. The Library's row-by-row update.

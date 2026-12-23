@@ -1,7 +1,8 @@
 ## Session Summary — 2026-12-23 Session 1 — Failed-seek bar, relinked cover, launch small scan
 
 Branch `feature/book-identity`. Commits: `34d0917` (step 4 plan), `aaacedd`, `6fd8ce1`,
-`a65f6b1` (step 4), `4747dcd` (no carousel flash), the step 5 plan. All pushed.
+`a65f6b1` (step 4), `4747dcd` (no carousel flash), the step 5 plan and its first pieces. All
+pushed.
 
 **Chapter bar jumping back after a failed open** (`aaacedd`, Pryme's patch reviewed and applied):
 `_pending_seek_display` also holds the bars at `player._failed_seek_target` for the moment before
@@ -32,6 +33,17 @@ last-played book armed, the launch scan starts at once and the window waits for 
 ended, or 1.5 s): relinked in time, the window opens on the player with the book, no carousel
 flash; otherwise the carousel as before and a late relink restores. The step 5 (watcher) plan is
 in the spec as 5.3, awaiting Pryme's OK; no watcher code yet.
+
+**Step 5, corrected plan and first pieces.** Pryme approved 4747dcd and the step 5 plan with five
+corrections (spec 5.3). The scripted probe ran on `/mnt/DriveD` in a scratch folder (removed
+after): a file growing in place sends no event, a watch follows its folder after a rename (events
+then arrive on the old path), and a renamed or recreated root sends nothing, so the watcher will
+also watch each location's parent. A KIO copy wrote final names, no `.part`. Pryme's Dolphin copy
+is still to run (steps in 5.3). Built: the snapshot rule in the small scan (every file, temporary
+and abandoned files, 5 s), pending for unreadable audio, and `start_small(locations, ready, wait,
+flag_gone)` with a merged queue. Correction 1 (re-reading a book with a position, which Rescan
+also gets wrong today) is designed in 5.3 and waits for Pryme's OK. FolderWatcher and the Library
+update not started.
 
 **Earlier note, now done: Pryme's live checks**, listed in TESTING.md under "Launch small scan, relinked
 cover, failed-seek bar — 2026-12-23 Session 1". None of the three changes has been checked live
