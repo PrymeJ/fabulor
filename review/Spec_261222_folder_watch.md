@@ -548,6 +548,31 @@ until a Rescan or the step 5 watcher (4.3, existence check while absent).
    other calls in `_refresh_when_settled` stay, including `apply_current_state()`, so the first
    book added to an empty library updates the main screen.
 
+**Pryme's second review (2026-12-23), on 069794f and the correction 1 design:**
+- **Scanner fix 1, flagging.** An explicit `flag_gone=True` was ignored while folders were
+  unsettled, so the watcher's 30 s request would never flag. `flag_gone` is now three-way:
+  `True` flags, `False` reports instead, `None` (the default) flags unless a no-wait scan still
+  has folders settling. Merging: the stronger request wins, True over None over False
+  (holding is a deferral a later scan makes up; a lost request to flag leaves the gone rows
+  waiting for another event). **Built.**
+- **Scanner fix 2, one bad file.** A finished 3-file book with one unreadable MP3 had an
+  empty `content_sig`, stayed pending and would be dropped after the hour. Now it stays
+  pending only while it may still be copying: once it has some readable length and its
+  folder hasn't changed for 10 minutes (`UNREADABLE_QUIET_S`, the newest mtime **or ctime**
+  of the folder and its entries: a copy keeps the source's mtime, but ctime is when the file
+  was written here, checked on the NTFS drive), it goes in as a Rescan would. A folder with
+  no readable audio stays out. **Built.**
+- **Correction 1 changes** (3-7), all **built**, in the design section below: a single file
+  becoming several finds the old file by name (the loaded book: the player knows it) or, for
+  an unloaded book, by the one new file of the old length, else keeps the position and logs;
+  the end-of-book check compares file lists, never lengths, and reloads at most once per
+  change; config is written after the commit, the DB and config each converted from its own
+  value; quitting between the commit and `files_changed` is covered; no player.py change.
+- **Plan item 8, an unmount that sends no event:** a slow check of every root (below, "A
+  location that goes away and returns").
+- **Probe:** Ctrl+C now stops `watch_probe.py` (it was raised inside the poll slot, printed by
+  Qt, and the loop went on).
+
 **Pryme's answers:** 10 minutes for both the abandoned-temporary-file limit and the re-check
 window; new books just appear (no highlight); the Rescan stays as it is for unreadable audio;
 yes to the scripted probe (done, below).
@@ -612,7 +637,10 @@ watches, far below the inotify limit (`max_user_watches`, 8192 or more).
   the launch scan hands its unsettled folders over (correction 2).
 - **Flagging gone rows** keeps the 30 s rule (section 3, step 4): a watcher scan flags gone rows
   only when the watcher tracks no unknown folder, or a row has been gone for 30 s. Otherwise it
-  reports them, and the watcher requests a flagging scan at the 30 s mark if still needed.
+  reports them, and the watcher requests a flagging scan (`flag_gone=True`) at the 30 s mark if
+  still needed; that request flags even with folders still being copied. The default
+  (`flag_gone=None`) holds while a no-wait scan has unsettled folders; `False` always holds.
+  Merged requests keep the strongest (True, then None, then False).
 - Scans coalesce in the scanner's queue (built); a Rescan still stops a small scan.
 
 #### When a new folder is finished (Pryme's rule)
@@ -639,9 +667,13 @@ file under a temporary name would look finished. `content_sig` stays what it is,
 
 #### Still wrong after that
 
-- **Audio that can't be read, or has no length:** not inserted. The folder stays tracked (with
-  its watch) as *pending*, and is tried again when it changes, for up to an hour. The full
-  Rescan is unchanged and still inserts such a folder as today (question 3).
+- **Audio that can't be read, or has no length:** not inserted while it may still be copying.
+  The folder stays tracked (with its watch) as *pending*, and is tried again when it changes,
+  for up to an hour. **Some of its audio readable** (a finished book with one bad file): once
+  its folder has been unchanged for 10 minutes (newest mtime or ctime of the folder and its
+  entries), it goes in as a Rescan would put it, so the watcher tries it once more at that
+  mark. **No readable audio:** stays out. The full Rescan is unchanged and still inserts such a
+  folder as today (question 3).
 - **The re-check (correction 3):** every book inserted by any scan (the watcher's, the launch
   scan, a Rescan, the scan after adding a location) is re-checked for **10 minutes**, restarted
   whenever its folder changes: its folder is snapshotted every 30 s (polled, not watched: it's a
@@ -671,59 +703,94 @@ snapshot to 5 s later, whatever the back-off. From the last byte written:
 covers every tracked folder in turn, so 50 folders don't put 50 tasks in the pool. Snapshots
 stat files only; they don't read or decode them.
 
-#### Re-reading a book with a position (correction 1, design for approval)
+#### Re-reading a book with a position (correction 1, built 2026-12-23)
 
-**What goes wrong today.** A position is one number: seconds into the whole book (config,
-keyed by id, and `books.progress`). For a multi-file book that number means "file *k*, offset
-*t*" only through `book_files`' cumulative starts. A re-read that rebuilds `book_files` (a file
-added, removed, or a different length) keeps the number and changes what it means. The loaded
-book is worse: the player keeps the timeline it loaded, so the listener hears the old layout
-while the DB holds the new one; every save writes old-layout seconds into the new layout; and
-the player reaches the end of its old last file and writes "finished".
+**What went wrong.** A position is one number: seconds into the whole book (config, keyed by
+id, and `books.progress`). For a multi-file book that number means "file *k*, offset *t*" only
+through `book_files`' cumulative starts. A re-read that rebuilt `book_files` (a file added,
+removed, or a different length) kept the number and changed what it meant. The loaded book was
+worse: the player keeps the timeline it loaded, so every save wrote old-layout seconds into the
+new layout, and the player reached the end of its old last file and wrote "finished".
 
-**One conversion, used everywhere.** `relink.convert_position(old_files, new_files, pos)`, pure:
-find the file and offset `pos` falls in under the old rows (the last file if `pos` is past the
-end), then the same file **by name** under the new rows, and return its new cumulative start
-plus the offset (clamped to that file's new length). A file that's gone: the start of the next
-file in the new order, else the start of the last file. A book with no `book_files` rows
-(single file): the position, clamped to the new duration. Unit-tested on its own, including a
-file that sorts in before the playing one.
+**Layouts and one conversion** (`library/relink.py`, pure). A layout is a book's files in play
+order, `[(name, seconds)]`: from its `book_files` rows, or one entry for a single-file book,
+whose name is unknown (`None`) when it comes from the books row alone.
+`convert_position(old, new, pos)` finds the file and offset `pos` falls in under `old` (the last
+file if past the end), then that file **by name** under `new`, and returns its new start plus
+the offset, clamped to the file's new length.
+- The old file is gone: the start of the first new file that sorts after it, else the start of
+  the last file.
+- **The old file's name is unknown** (Pryme's point 3: `02.mp3` alone, then `01.mp3` arrives):
+  the loaded book uses the player's own file name, which it knows; an unloaded book takes the
+  one new file whose length matches the old duration within 2 s. None or several: the position
+  is kept (clamped to the new end) and logged (`[FILES-CHANGED]`).
+- A position of 0 stays 0: an unstarted book must not look started.
 
-**Where it runs: in the scanner's write step, shared by every scan.** `_write_results` (the
-full scan, the Rescan, the small scan's re-reads and relinks) reads a re-read book's old
-`book_files` before rewriting them. If the list of (name, length) changed, it converts the
-saved position in the same transaction (`books.progress`) and in config
-(`Config().set_last_position`). Config is written from the scanner thread: `QSettings` is
-reentrant, and Qt documents distinct objects in different threads, on the same file, as safe.
-After the commit the worker emits `files_changed` [(book_id, old_files, new_files)]. One fix, so
-Rescan and the watcher's re-read both get it. A relink (same files, new folder) changes nothing
-here: names, lengths and order are the same.
+**The scan, shared by every scan** (the full scan, the Rescan, the small scan's re-reads and
+relinks).
+- Extraction no longer writes `book_files`. It hands them to `apply_scan_writes`, which writes
+  them in the scan's transaction. A book down to one file gets `[]`, so its old rows go: they
+  used to stay, and the player kept playing the old list.
+- `_write_results` reads each re-read's (and relink's) old rows and duration before the write,
+  in one connection (`get_layout_sources`: a forced Rescan asks for every book). If the names,
+  the count or a length (beyond 0.5 s) changed, `books.progress` is converted **inside the
+  transaction**, read and written there.
+- **After the commit** (Pryme's point 5), config is converted from its **own** value (it can
+  differ from the DB's: the player writes config every 0.1%). `QSettings` is used from the
+  scanner thread; instances in one process share their data (checked: the main thread's
+  object read a value another thread's object had just written).
+- Then `files_changed` [(book_id, old, new)] is emitted, relayed by `LibraryScanner`.
+- A scan stopped before writing leaves the old rows with the old position, since both are now
+  written together.
 
-**The loaded book (the app, on `files_changed`).** No player.py change; the failed-open
-machinery already does each part:
-1. Hold its position writes: the open guard (`_open_guard`), which `_sync_persistence` already
-   honours, set for that book with the converted position.
-2. Convert the **live** position (the player's, in the old layout it is still playing) with
-   the same function, and save it to config and the DB. This is the last write, so a save the
-   200 ms tick made between the scanner's commit and this handler is overwritten.
-3. Reload through the retry's reload path (`_on_book_selected_from_library(reload=True)`):
-   playing or paused as it was, the bars held still (built), restored from config. The
-   listener lands in the same file at the same offset, after a short gap in the audio.
-4. **Not finished at the old end:** while the reload is pending, the EOF branch doesn't write
-   "finished". Also, before any "finished" write, the EOF branch compares the player's duration
-   with the DB's; if the DB's is longer by more than a second, it converts and reloads instead
-   (the end of the old last file is the start of the next one).
+**The loaded book (`MainWindow._on_files_changed` → `_adopt_new_files`).** No player.py change;
+the failed-open machinery does each part:
+1. The open guard is set for the book, holding the **converted live** position: the player's
+   (in the files it loaded, read off its timeline or its one file), converted to the new files.
+   `_sync_persistence` and `_save_current_progress` write nothing while it holds.
+2. The listening session is paused; it resumes when the reload has loaded, as after a retry.
+3. `_reload_current` writes the converted position to config and the DB (the last write, so a
+   save a tick made between the commit and this handler is overwritten) and reloads through
+   `_on_book_selected_from_library(reload=True)`: playing or paused as it was. The listener
+   lands in the same file at the same offset, after a short gap. Like the retry's reload, it
+   closes any open panel.
+4. If a retry or reload is already on its way, only the guarded position is converted; after
+   any reload has loaded, `_check_loaded_files` compares again.
 
-**Remaining gap, stated:** a book that reaches its old end before any scan has seen the new file
-(the copy still running, unnoticed) is still marked finished; the revert banner undoes it. An
-in-place timeline swap in the player would avoid the audio gap of step 3; that is player.py
-work and not proposed without Pryme's OK. Session history keeps its old positions (history).
+**The end of the book (Pryme's point 4).** Before writing "finished", `_eof_files_reload`
+compares the **file list** the player loaded with the stored one: names only, never lengths
+(for one file the scanner and mpv measure differently, and that must never stop a book from
+finishing or make it reload). If they differ, it reloads in the new files instead (the old last
+file's end is where the next one starts), at most once per file list (`_files_reloaded_for`). A
+reload on its way also holds the finish.
 
-**Tests:** the conversion (a file added before, after and at the playing file; removed;
-lengthened; single file); a Rescan of an unloaded book whose files changed (config and DB
-converted, same file and offset at the next launch); the loaded book playing and paused (same
-file, same offset, nothing written between, never "finished" at the old end); a real-app test
-of Pryme's case (60 s book, a file sorting before it added, forced scan, then quit and launch).
+**Quitting between the commit and `files_changed`** (Pryme's point 6). `closeEvent` now stops
+and joins the scanner **before** it saves the position: after that, no commit can happen
+behind the save. `_save_current_progress` (and the guard's position at quit) converts the
+player's position into the stored files whenever their file lists differ, so a commit whose
+signal was never delivered still gets a position in the new files.
+
+**A narrow case, noted:** the save-at-quit and end-of-book paths build the stored layout from
+the DB, which doesn't keep a single-file book's file name. So for a multi-file book reduced to
+one file, a quit inside the milliseconds between the commit and `files_changed` assumes the
+remaining file is the one that was playing. The scan's own conversion and the `files_changed`
+reload know the name and are right.
+
+**Remaining gap, accepted by Pryme:** a book that reaches its old end before any scan has seen
+the new file (the copy still running, unnoticed) is still marked finished; the revert banner
+undoes it. No in-place timeline swap in the player (point 7). Session history keeps its old
+positions.
+
+**Tests:** `tests/test_convert_position.py` (the conversion: added before, after and in the
+middle, removed, longer, shorter, past the end, unstarted, by length, no unique match, single to
+single); `tests/test_files_changed.py` (a Rescan of an unloaded book, single and multi-file, DB
+and config each from its own value; a book down to one file; unchanged files; the loaded book
+playing and paused, nothing written until the reload loads; quitting before `files_changed`; no
+finish at the old end, one reload per change; lengths alone never hold a finish); the real-app
+test `test_a_file_added_before_the_playing_one_keeps_the_listener_in_place` (Pryme's case:
+`02.mp3` playing at 30.9 s, `01.mp3` of 19.9 s added, Rescan: back in `02.mp3` at offset 31.0,
+playing; saved at quit 51.9 in config and the DB). Each conversion was disabled in turn to check
+the tests fail.
 
 #### The open Library
 
@@ -781,6 +848,15 @@ and an existence check runs every 10 s on a pool thread (a stat on a dead FUSE m
 never on the main thread). It runs only while some location is absent. When the root lists again:
 `removePath` + `addPath`, then a small scan of that location.
 
+**An unmount may send no event (Pryme's item 8).** A root rename sends none, so an unmount can't
+be relied on to: the drive would come back with a dead watch and nothing would notice. So a
+**slow check of every root** runs on a pool thread all the time, every 60 s: it records each
+root's device and inode (`st_dev`, `st_ino`) when its watch is added, and if either has changed
+(a remount, or a root renamed and recreated), or the root no longer lists, it does
+`removePath` + `addPath` and requests a small scan of that location (or, if it doesn't list,
+starts the existence check above). One `stat` per location, so its cost doesn't grow with the
+library. The parent-folder watch stays as the fast path for the cases that do send an event.
+
 #### A real check on Pryme's NTFS drive
 
 `tools/watch_probe.py` watches the given folders and every folder created directly inside
@@ -802,9 +878,25 @@ standing in for locations:
 - **A KIO copy** (`kioclient copy`, the copy machinery Dolphin uses) of a 3-file book of
   150 MB files plus a cover, local disk to the drive: done in under a second; every file
   appeared **under its final name**, no `.part`; each new file gave one event on the book's
-  folder; sizes grew with no events. The temporary-name list therefore stays as proposed, to be
-  set from Pryme's Dolphin copy below: a local KIO copy uses none, and the full-snapshot rule
-  covers files growing under their final names anyway.
+  folder; sizes grew with no events.
+
+**Pryme's Dolphin copies, 2026-12-23** (`~/dolphin_probe.txt`, three copies into
+`/mnt/DriveD/fabulor-dolphin-probe`):
+- **Doctor Zhivago (Unabridged), 260 MP3s and two images, from an external drive:** took 31 s.
+  Every file appeared **under its final name**, at 0 bytes or partly written, and grew there;
+  no temporary name, nothing renamed or removed. About two folder events per new file; growth
+  sent none. The two images came last.
+- **The same book from DriveD itself:** 4.4 s; files mostly appeared at full size (5 size changes
+  in all), 69 events.
+- **Crime and Punishment, one 957 MB M4B plus `.cue`, `.jpg`, `.nfo`, from DriveD:** the `.cue`,
+  `.jpg` and the M4B appeared together; the M4B grew for about 3.5 s with **no event at all**
+  (one event for the folder, when the `.nfo` arrived last).
+- **Temporary-name list, set from this:** Dolphin (KIO) writes no temporary names on this
+  drive, from either source. The list stays as above (`.part`, `.crdownload`, `.tmp`,
+  `.partial`, `.download`, `.filepart`, `.!qB`, `.opdownload`, rsync's `.<name>.<6 chars>`)
+  for the other tools people use; it costs nothing when unused. What holds a Dolphin copy back
+  is the full snapshot: files growing under their final names, the M4B's 3.5 s of silent
+  growth included, change the snapshot every 5 s check.
 
 **Dolphin copy, for Pryme** (needs a real Dolphin; a slow source shows more than a fast one):
 1. In a terminal: `cd ~/Coding/Python/fabulor && source fabulorenv/bin/activate`
@@ -814,7 +906,8 @@ standing in for locations:
    `/mnt/DriveD/fabulor-dolphin-probe`. Best from another drive (`/mnt/DriveC`, a USB stick or
    your home folder), and a large book, so the copy takes a while. If you can, copy a second
    book from inside `/mnt/DriveD` too (a same-drive copy).
-5. When Dolphin is done, wait ~10 s, then Ctrl+C the probe.
+5. When Dolphin is done, wait ~10 s, then Ctrl+C the probe (fixed 2026-12-23: it used to print
+   the interrupt and carry on, until `--seconds` ran out).
 6. Delete `/mnt/DriveD/fabulor-dolphin-probe` and send `~/dolphin_probe.txt`.
 
 #### Tests
@@ -850,9 +943,14 @@ Real-app tests (the subprocess driver, real watcher, temp locations):
    snapshots); it leaves gone rows unflagged while any of its new folders is unsettled, or when
    asked (`flag_gone=False`), and reports them as `gone_unflagged`; queued requests are merged
    (`merge_small_requests`). Tests: `tests/test_small_scan_snapshot.py`.
-3a. Correction 1 (re-reading a book with a position), once its design is approved.
-4. `FolderWatcher`: roots, debounce, tracked folders, snapshots, pending, the re-check, the
-   existence check; wired to Settings' add/remove.
+   **Fixed after Pryme's second review (2026-12-23):** `flag_gone` three-way with the stronger
+   request winning a merge; a book with some unreadable audio goes in once unchanged for 10
+   minutes.
+3a. Correction 1 (re-reading a book with a position). **Built 2026-12-23**, with Pryme's
+   changes 3-7 (design section above).
+4. `FolderWatcher`: roots, debounce, tracked folders, snapshots, pending (and its 10-minute
+   retry for partly readable books), the re-check, the existence check, the slow root
+   device/inode check (item 8); wired to Settings' add/remove.
 5. The Library's row-by-row update.
 6. Real-app tests, measurements (main-thread share while 50 folders copy in; worst frame gap
    during a burst, with and without an open Library), live checks for Pryme.

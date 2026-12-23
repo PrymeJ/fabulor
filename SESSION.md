@@ -45,6 +45,23 @@ flag_gone)` with a merged queue. Correction 1 (re-reading a book with a position
 also gets wrong today) is designed in 5.3 and waits for Pryme's OK. FolderWatcher and the Library
 update not started.
 
+**Pryme's second review of step 5's pieces (069794f works, two fixes; correction 1 approved
+with changes).** Fixed: an explicit `flag_gone=True` now flags even while folders are copying
+(three-way, the stronger request winning a merge), and a book with some unreadable audio goes in
+once its folder has been unchanged for 10 minutes (mtime or ctime: a copy keeps the source's
+mtime; ctime checked on the NTFS drive in a scratch folder, removed). Built correction 1: a
+re-read that changes a book's files converts its saved position by file and offset (in the
+scan's transaction for the DB, after the commit for config), `book_files` are now written in that
+transaction (a book down to one file loses its stale rows), and the loaded book is reloaded in
+its new files at the same place, holds its finish at the old end (file lists only, one reload
+per change), and saves in the new files if the app quits before `files_changed` arrives
+(`closeEvent` now stops the scanner before saving). Real-app test of Pryme's case: back in
+`02.mp3` at the same offset, playing. Pryme's Dolphin recording: no temporary names from KIO,
+files grow under their final names; the list stays for other tools. The spec gained the slow
+root device/inode check (item 8). `watch_probe.py` stops on Ctrl+C. FolderWatcher and the
+Library update are still not started. **A reload after a file change closes any open panel**,
+like the retry's reload: worth knowing for the watcher's re-check.
+
 **Earlier note, now done: Pryme's live checks**, listed in TESTING.md under "Launch small scan, relinked
 cover, failed-seek bar — 2026-12-23 Session 1". None of the three changes has been checked live
 yet: the launch restore (a rename while closed, with a multi-file book, with the Library or
