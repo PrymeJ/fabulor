@@ -1331,6 +1331,31 @@ def main():
                                    for p in passes],
                         "hidden_lists_ms": list(hidden),
                         "worst_gap_ms": round(max(gaps) * 1000, 1) if gaps else None}
+        elif group == "left":
+            # The pointer leaves the window over a row (Pryme copying in Dolphin): on Wayland
+            # QCursor.pos() keeps its last value. Simulated as a Leave on the viewport with the
+            # position left where it was. An insert must neither wait nor hover that row.
+            from PySide6.QtCore import QEvent
+            from PySide6.QtWidgets import QApplication
+            setup("3 per row", "Title", True, "")
+            scroll_rows(10)
+            first = lp._first_visible_row()
+            rect = view.visualRect(model.index(first + 4, 0))
+            QCursor.setPos(view.viewport().mapToGlobal(rect.center()))
+            settle(0.3)
+            out["pointer_seen"] = lp._pointer_pos_in_list() is not None
+            QApplication.sendEvent(view.viewport(), QEvent(QEvent.Type.Leave))
+            settle(0.2)
+            out["seen_after_leave"] = lp._pointer_pos_in_list() is not None
+            prev = lp.last_row_update
+            add_books([book_at(first + 1).title + "5"])
+            out["inserted"] = wait_until(lambda: lp._pending_paths, 30)
+            t_queued = time.monotonic()
+            out["applied"] = wait_applied(prev)
+            out["waited_s"] = round(time.monotonic() - t_queued, 2)
+            settle(0.5)
+            out["hovered_id"] = model._hovered_path
+            out["hovered_path"] = getattr(lp, "_hovered_book_path", None)
         elif group == "drift":
             # Three add-and-remove cycles of one book above the view, pointer away, no
             # visible current book: each mode ends where it started (Pryme, 2026-12-23: a

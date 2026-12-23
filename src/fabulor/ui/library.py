@@ -592,6 +592,10 @@ class LibraryPanel(QFrame):
         # The last pass's anchor (book id, its y, scrollbar value, current book id): reused by
         # the next pass while nothing moved, so a grid doesn't drift (_capture_anchor).
         self._kept_anchor = None
+        # Whether the pointer is really over the list, from the viewport's own Enter, Leave
+        # and mouse moves: on Wayland QCursor.pos() keeps its last value once the pointer
+        # leaves the window (checked live 2026-12-23), so a position alone can't tell.
+        self._pointer_in_list = False
         self._evict_sized_on_load: set = set()
         self.last_row_update = None                # timings of the last pass, for tests
 
@@ -1336,6 +1340,10 @@ class LibraryPanel(QFrame):
         # keyboard mode is active. Once it's off, this is authoritative again, same as always.
         if self._kbdnav_hover_active:
             return
+        # Rows moving under a pointer that has left the window still fire `entered` at its
+        # last known position: no hover from that (Pryme, 2026-12-23, copying in Dolphin).
+        if not self._pointer_in_list:
+            return
         book = index.data(ROLE_BOOK)
         prev_path = getattr(self, '_hovered_book_path', None)
         self._hovered_book_path = book.path if book else None
@@ -1415,7 +1423,10 @@ class LibraryPanel(QFrame):
         if obj is self._list_view.viewport():
             if self._click_block_swallows(event):
                 return True        # the rows just moved under the pointer (spec 5.3)
-            if event.type() == QEvent.Type.MouseMove:
+            if event.type() == QEvent.Type.Enter:
+                self._pointer_in_list = True
+            elif event.type() == QEvent.Type.MouseMove:
+                self._pointer_in_list = True
                 pos = event.position().toPoint()
                 self._delegate._hover_pos = pos
                 idx = self._list_view.indexAt(pos)
@@ -1446,6 +1457,7 @@ class LibraryPanel(QFrame):
             elif event.type() == QEvent.Type.Resize:
                 self._kept_anchor = None
             elif event.type() == QEvent.Type.Leave:
+                self._pointer_in_list = False
                 self._list_view.viewport().setCursor(Qt.ArrowCursor)
                 self._delegate._hover_book = None
                 self._on_view_left()
@@ -1669,9 +1681,11 @@ class LibraryPanel(QFrame):
 
     def _pointer_pos_in_list(self):
         """The pointer's position in the list's viewport, or None when it isn't over the
-        list (or something such as Book Detail covers the list there)."""
+        list (or something such as Book Detail covers the list there). Only while the
+        viewport has the pointer (_pointer_in_list): on Wayland QCursor.pos() is the last
+        position inside the window, wherever the pointer is now."""
         vp = self._list_view.viewport()
-        if not vp.isVisible():
+        if not self._pointer_in_list or not vp.isVisible():
             return None
         g = QCursor.pos()
         p = vp.mapFromGlobal(g)
@@ -2442,6 +2456,7 @@ class LibraryPanel(QFrame):
         QTimer.singleShot(0, _reapply_view_mode_after_layout_settles)
 
     def hideEvent(self, event):
+        self._pointer_in_list = False
         self._progress_timer.stop()
         super().hideEvent(event)
         self._book_model.set_hovered(None)

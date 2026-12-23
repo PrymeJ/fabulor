@@ -524,6 +524,15 @@ def test_open_library_waits_for_a_still_pointer(tmp_path_factory):
     assert r["click_blocked"] and r["click_unblocked"]
 
 
+def test_open_library_pointer_gone_from_the_window(tmp_path_factory):
+    # A Leave with QCursor.pos() unchanged (Wayland, pointer in another window): the insert
+    # applies at once, and no book gets the hover.
+    r = _run("rows_left", tmp_path_factory)
+    assert r["pointer_seen"] and not r["seen_after_leave"]
+    assert r["inserted"] and r["applied"] and r["waited_s"] < 1.0
+    assert r["hovered_id"] is None and r["hovered_path"] is None
+
+
 def test_open_library_add_and_remove_cycles_dont_drift(tmp_path_factory):
     # One book added above the view and removed again, three times: every view mode ends at
     # the same scrollbar value and first visible book after each cycle.
