@@ -176,3 +176,29 @@ def test_metadata_edit_moves_the_row_with_signals(qapp):
     assert moved == [1]
     assert _shown(model)[-1] == first.id
     assert view.currentIndex().data(Qt_UserRole_Book).id == first.id
+
+
+def test_a_swallowed_press_takes_its_release_with_it(qapp, monkeypatch):
+    """Pryme, 2026-12-23: the click block swallowed a press inside its 0.5 s but let the
+    release through after it, which could arm a click-to-filter for the next click."""
+    from types import SimpleNamespace
+    from PySide6.QtCore import QEvent, QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+    from fabulor.ui import library as lib
+    from fabulor.ui.library import LibraryPanel
+
+    def ev(kind):
+        return QMouseEvent(kind, QPointF(5, 5), QPointF(5, 5), Qt.MouseButton.LeftButton,
+                           Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+    now = [100.0]
+    monkeypatch.setattr(lib.time, "monotonic", lambda: now[0])
+    panel = SimpleNamespace(_click_block_until=100.5, _swallow_release=False)
+    swallows = lambda kind: LibraryPanel._click_block_swallows(panel, ev(kind))
+    P, R = QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease
+    assert swallows(P)                       # inside the window
+    now[0] = 101.0                           # the window is over
+    assert swallows(R)                       # ...but its release still goes with it
+    assert not swallows(P) and not swallows(R)   # a later click goes through whole
+    now[0] = 100.2
+    panel._click_block_until = 100.5
+    assert not swallows(R)                   # a release whose press got through: kept

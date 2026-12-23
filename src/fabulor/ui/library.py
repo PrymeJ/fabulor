@@ -587,6 +587,7 @@ class LibraryPanel(QFrame):
         self._pending_poll_state = None
         self._pending_still_since = 0.0
         self._click_block_until = 0.0
+        self._swallow_release = False              # a swallowed press's release is due
         self._layout_change_until = 0.0
         self._evict_sized_on_load: set = set()
         self.last_row_update = None                # timings of the last pass, for tests
@@ -1388,11 +1389,25 @@ class LibraryPanel(QFrame):
             self._delegate._kbd_expand_field = None
             self._list_view.viewport().update()
 
+    def _click_block_swallows(self, event) -> bool:
+        """The 0.5 s after a row update moved visible rows: a press is swallowed, and so is
+        its release, whenever it comes. A release let through on its own, after the window,
+        could arm a click-to-filter on an author's name for the next click (Pryme,
+        2026-12-23). A release whose press got through is never swallowed."""
+        kind = event.type()
+        if kind in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick):
+            if time.monotonic() < self._click_block_until:
+                self._swallow_release = True
+                return True
+            return False
+        if kind == QEvent.Type.MouseButtonRelease and self._swallow_release:
+            self._swallow_release = False
+            return True
+        return False
+
     def eventFilter(self, obj, event):
         if obj is self._list_view.viewport():
-            if (event.type() in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease,
-                                 QEvent.Type.MouseButtonDblClick)
-                    and time.monotonic() < self._click_block_until):
+            if self._click_block_swallows(event):
                 return True        # the rows just moved under the pointer (spec 5.3)
             if event.type() == QEvent.Type.MouseMove:
                 pos = event.position().toPoint()
