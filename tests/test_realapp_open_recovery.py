@@ -524,6 +524,16 @@ def test_open_library_waits_for_a_still_pointer(tmp_path_factory):
     assert r["click_blocked"] and r["click_unblocked"]
 
 
+def test_open_library_add_and_remove_cycles_dont_drift(tmp_path_factory):
+    # One book added above the view and removed again, three times: every view mode ends at
+    # the same scrollbar value and first visible book after each cycle.
+    r = _run("rows_drift", tmp_path_factory, stall_s=600)
+    for mode in ("List", "1 per row", "2 per row", "3 per row", "Square"):
+        c = r[mode]
+        assert c["applied"], mode
+        assert all(tuple(s) == tuple(c["start"]) for s in c["after"]), (mode, c)
+
+
 def test_open_library_removed_current_book(tmp_path_factory):
     r = _run("rows_remove", tmp_path_factory)
     assert r["applied"] and r["removed"] and r["resets"] == 0

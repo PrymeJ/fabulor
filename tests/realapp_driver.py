@@ -1331,6 +1331,29 @@ def main():
                                    for p in passes],
                         "hidden_lists_ms": list(hidden),
                         "worst_gap_ms": round(max(gaps) * 1000, 1) if gaps else None}
+        elif group == "drift":
+            # Three add-and-remove cycles of one book above the view, pointer away, no
+            # visible current book: each mode ends where it started (Pryme, 2026-12-23: a
+            # grid drifted a row per cycle).
+            for mode in ("List", "1 per row", "2 per row", "3 per row", "Square"):
+                setup(mode, "Title", True, "")
+                scroll_rows(30)
+                view.selectionModel().clearCurrentIndex()
+                QCursor.setPos(away)
+                settle(0.3)
+                start_state = (sb.value(), book_at(lp._first_visible_row()).id)
+                states, ok = [], True
+                for cycle in range(3):
+                    prev = lp.last_row_update
+                    [d] = add_books([book_at(2).title + "5"])
+                    ok = wait_applied(prev) and ok
+                    settle(0.3)
+                    prev = lp.last_row_update
+                    shutil.rmtree(d)
+                    ok = wait_applied(prev) and ok
+                    settle(0.3)
+                    states.append((sb.value(), book_at(lp._first_visible_row()).id))
+                out[mode] = {"applied": ok, "start": start_state, "after": states}
         elif group == "remove":
             setup("List", "Title", True, "")
             scroll_rows(30)

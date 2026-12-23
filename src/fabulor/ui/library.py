@@ -589,6 +589,9 @@ class LibraryPanel(QFrame):
         self._click_block_until = 0.0
         self._swallow_release = False              # a swallowed press's release is due
         self._layout_change_until = 0.0
+        # The last pass's anchor (book id, its y, scrollbar value, current book id): reused by
+        # the next pass while nothing moved, so a grid doesn't drift (_capture_anchor).
+        self._kept_anchor = None
         self._evict_sized_on_load: set = set()
         self.last_row_update = None                # timings of the last pass, for tests
 
@@ -758,6 +761,9 @@ class LibraryPanel(QFrame):
         self._list_view.customContextMenuRequested.connect(self._on_context_menu)
         self._list_view.entered.connect(self._on_view_entered)
         self._list_view.viewport().installEventFilter(self)
+        # A scroll, or a sort or search (each a model reset), ends the kept anchor.
+        self._list_view.verticalScrollBar().valueChanged.connect(self._drop_kept_anchor)
+        self._book_model.modelReset.connect(self._drop_kept_anchor)
         self._list_view.verticalScrollBar().valueChanged.connect(self._load_visible_covers)
         self._list_view.viewport().setMouseTracking(True)
         self.main_layout.addWidget(self._list_view)
@@ -1437,6 +1443,8 @@ class LibraryPanel(QFrame):
                 else:
                     self._list_view.viewport().setCursor(Qt.ArrowCursor)
                     self._delegate._hover_book = None
+            elif event.type() == QEvent.Type.Resize:
+                self._kept_anchor = None
             elif event.type() == QEvent.Type.Leave:
                 self._list_view.viewport().setCursor(Qt.ArrowCursor)
                 self._delegate._hover_book = None
@@ -1543,6 +1551,7 @@ class LibraryPanel(QFrame):
 
     def _on_view_mode_changed(self, _):
         self._layout_change_until = time.monotonic() + 0.5   # row updates wait (spec 5.3)
+        self._kept_anchor = None
         mode = self.style_combo.currentData()
         self.config.set_library_view_mode(mode)
         self._resolve_theme_colors()
@@ -1585,6 +1594,7 @@ class LibraryPanel(QFrame):
         import time
         _t0 = time.perf_counter()
         logger.debug(f"[STUTTER-TRACE] t={_t0:.6f} LibraryPanel.refresh: ENTRY")
+        self._kept_anchor = None
         self._resolve_theme_colors()
         self._rebuild_sort_combo()
         # Sync model's filter/sort state from UI without triggering a reset, then
@@ -1706,11 +1716,33 @@ class LibraryPanel(QFrame):
         if still >= (self._POINTER_STILL_S if pos is not None else 0.0):
             self._apply_pending_changes()
 
+    def _current_book_id(self):
+        cur = self._list_view.currentIndex()
+        book = cur.data(ROLE_BOOK) if cur.isValid() else None
+        return book.id if book else None
+
+    def _drop_kept_anchor(self, *_):
+        self._kept_anchor = None
+
+    def _keep_anchor(self, anchor) -> None:
+        """After a pass: remember the anchor it used, with the scrollbar value and current
+        book it left, for the next pass."""
+        at_top, book_id, y = anchor
+        if at_top or book_id is None:
+            self._kept_anchor = None
+            return
+        self._kept_anchor = (book_id, y, self._list_view.verticalScrollBar().value(),
+                             self._current_book_id())
+
     def _capture_anchor(self):
         """(at_top, book_id, y): the book to keep in place. The pointer's book, else the
-        current book if visible, else the first visible one. A list scrolled to the top
-        stays at the top whatever the anchor (Pryme: else a new book in "Last added" lands
-        out of sight above)."""
+        last pass's anchor while nothing has moved since, else the current book if visible,
+        else the first visible one. A list scrolled to the top stays at the top whatever the
+        anchor (Pryme: else a new book in "Last added" lands out of sight above).
+
+        The kept anchor stops a grid drifting: after a book is added above, the first
+        visible book is a different one, so picking it afresh moved the view a row per
+        add-and-remove cycle (Pryme, 2026-12-23: 39, 36, 33, 30 in 3 per row)."""
         view = self._list_view
         sb = view.verticalScrollBar()
         at_top = sb.value() <= sb.minimum()
@@ -1718,6 +1750,12 @@ class LibraryPanel(QFrame):
         pos = self._pointer_pos_in_list()
         if pos is not None:
             idx = view.indexAt(pos)
+        if (idx is None or not idx.isValid()) and self._kept_anchor is not None:
+            k_id, k_y, k_sb, k_cur = self._kept_anchor
+            if (sb.value() == k_sb and self._current_book_id() == k_cur
+                    and any(b.id == k_id for b in self._book_model._filtered)):
+                return (at_top, k_id, k_y)
+            self._kept_anchor = None
         if idx is None or not idx.isValid():
             cur = view.currentIndex()
             if cur.isValid() and view.visualRect(cur).intersects(view.viewport().rect()):
@@ -1773,6 +1811,7 @@ class LibraryPanel(QFrame):
             anchor = self._capture_anchor()
             self.refresh(force=True)
             self._restore_anchor(anchor)
+            self._keep_anchor(anchor)
             self.last_row_update = {"kind": "sort-reset", "ms": (time.perf_counter() - t0) * 1000}
             return
         fetched = self.db.get_visible_books_by_paths(paths)
@@ -1800,6 +1839,7 @@ class LibraryPanel(QFrame):
             self._restore_anchor(anchor)
         finally:
             view.setUpdatesEnabled(True)
+        self._keep_anchor(anchor)
         t_end = time.perf_counter()
         t_pass = (t_end - t0) * 1000
         stages = {"prep": round((t_prep - t0) * 1000, 1),
