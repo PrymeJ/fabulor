@@ -105,6 +105,19 @@ def test_a_renamed_multi_file_book_carries_on_past_the_boundary(tmp_path_factory
         assert 43 <= r["stored"][where] <= 55
 
 
+def test_the_watcher_relinks_a_renamed_playing_book_before_its_next_file(tmp_path_factory):
+    """Folder-watch spec 5.3, connected: renamed in place while playing at 36 s of two 45 s
+    parts. The watcher's scan relinks it within a few seconds; part 2 opens from the new
+    path, with no failed open."""
+    r = _run("watch_rename_playing", tmp_path_factory)
+    assert r["played"] and r["relinked"] and r["relinked_after_s"] < 5
+    assert r["pos_at_relink"] < 45, "relinked before the boundary"
+    assert r["past_boundary"] and r["vt_index"] == 1
+    assert r["load_failures"] == [] and r["paused"] is False and r["missing"] is False
+    assert 45 < r["stored"]["config"] < 60, "the tick saves past the boundary"
+    assert 36 <= r["stored"]["db"] < 60, "the DB is written on saves, not every tick"
+
+
 def test_quitting_during_the_banner_writes_the_guarded_position(tmp_path_factory):
     """A slider's seek target (999 here) must not survive a quit during the wait."""
     r = _run("quit_during_banner", tmp_path_factory)
@@ -285,11 +298,16 @@ def test_quitting_during_the_launch_scan_keeps_the_book_and_its_position(tmp_pat
 
 
 def test_the_restore_does_not_wait_for_another_folder_still_settling(tmp_path_factory):
-    """Restored on books_relinked, not on the final result (6 s settle limit here)."""
+    """Restored on books_relinked. With the watcher on, the launch scan doesn't wait for the
+    folder still being copied: it hands it over, and the watcher inserts it once the copy
+    stops (correction 2)."""
     r = _run("launch_other_settling", tmp_path_factory)
     assert r["restored"] and r["current_file_is"] == "moved"
     assert r["restored_at"] < r["events"]["relinked"] + 2
-    assert r["events"]["scan_finished"] > r["restored_at"] + 3
+    assert r["events"]["scan_finished"] < r["events"]["relinked"] + 2, "the scan didn't wait"
+    assert r["e_tracked_at_scan_end"] and not r["e_in_db_at_scan_end"]
+    assert not r["e_in_db_while_copying"]
+    assert r["e_inserted"] and r["e_inserted_after_copy_s"] < 25
     assert r["flow_done_before_refresh"]
     _positions_held(r, ("after_launch", "after_restore", "after_quit"))
 
@@ -350,3 +368,51 @@ def test_short_rewinds_from_a_files_start_are_not_trapped(tmp_path_factory, stat
     assert r["seeking"] is False and r["paused"] is (state == "paused")
     if state == "paused":
         assert positions == pytest.approx([117.63, 116.63, 115.63, 114.63], abs=0.1)
+
+
+# --- The folder watcher, connected (review/Spec_261222_folder_watch.md 5.3) -------------------
+
+def test_a_flagged_book_coming_back_as_a_copy_ends_with_all_its_files(tmp_path_factory):
+    """Pryme's run (item 3): one 30 s file, a 4 s pause, a second file."""
+    r = _run("watch_flagged_copy", tmp_path_factory)
+    assert r["reported_unsettled"], "settled like a new folder, not read at once"
+    assert r["two_files"] and r["duration"] > 55
+
+
+@pytest.mark.parametrize("how", ["drop", "fail"])
+def test_a_lost_insert_request_is_made_again(tmp_path_factory, how):
+    """Item 4: a dropped request (stop() clears the queue) or a failed scan sends no
+    result; the folder used to stay awaiting for good."""
+    r = _run(f"watch_lost_{how}", tmp_path_factory)
+    assert r["lost"] and r["inserted"] and r["awaiting_left"] == []
+    assert r["inserted_after_loss_s"] < 20
+
+
+def test_a_recent_book_changed_while_closed_is_re_read_at_launch(tmp_path_factory):
+    r = _run("watch_launch_changed", tmp_path_factory)
+    assert r["a_reread"] and r["a_after_s"] < 20
+    assert r["c_files"] == 2, "added two days ago: waits for a Rescan"
+
+
+def test_a_re_read_of_the_loaded_book_waits_for_the_open_panel(tmp_path_factory):
+    r = _run("watch_reread_loaded_panel", tmp_path_factory)
+    assert r["played"] and r["panel_opened"] and r["files_changed"]
+    assert r["held"] and r["panel_still_open"], "the panel didn't close by itself"
+    assert r["player_files_while_held"] == 2 and r["db_files"] == 3
+    # Saved converted into the new files: 00.mp3 (~30 s) now comes first.
+    assert r["config_while_held"] == pytest.approx(r["live_while_held"] + 29.9, abs=1.5)
+    assert r["reloaded"] and not r["held_after"] and r["playing_after"]
+    assert r["time_pos_after"] == pytest.approx(r["live_while_held"] + 29.9, abs=4)
+
+
+def test_a_new_book_waits_for_the_open_library_to_refresh(tmp_path_factory):
+    r = _run("watch_new_book_library_open", tmp_path_factory)
+    assert r["library_opened"] and r["inserted"]
+    assert not r["forced_refresh_while_open"] and not r["in_list_while_open"]
+    assert r["refreshed_after_close"] and r["in_list_after_close"]
+
+
+def test_a_location_added_in_settings_is_watched_and_dropped_when_removed(tmp_path_factory):
+    r = _run("watch_location_added", tmp_path_factory)
+    assert r["watched"] and r["inserted"]
+    assert r["unwatched"] and r["still_watching_lib"]

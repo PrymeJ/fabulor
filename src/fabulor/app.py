@@ -173,6 +173,7 @@ class AppInterface:
     def refresh_tag_manager(self) -> None: self._main.tags_panel.refresh_books()
     def refresh_stats(self) -> None: self._main.stats_panel.refresh_current_tab()
     def refresh_excluded_books(self) -> None: self._main._reload_excluded_books()
+    def scan_locations_changed(self) -> None: self._main._sync_watch_locations()
 
 class BrowserInterface:
     def __init__(self, main):
@@ -644,6 +645,15 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         self._open_retry = OpenRetry(self.scanner, self)
         self._open_retry.resolved.connect(self._on_open_retry_resolved)
         self.scanner.small_scan_result.connect(self._on_small_scan_result)
+        # The folder watcher (review/Spec_261222_folder_watch.md 5.3). Started by the launch
+        # scan (_start_folder_watch), held until that scan ends; stopped in closeEvent.
+        from .library.folder_watch import FolderWatcher
+        from .library.scanner import ScannerWorker
+        self.folder_watcher = FolderWatcher(self.scanner, ScannerWorker.AUDIO_EXTS, parent=self)
+        self._watch_started = False
+        self.scanner.small_scan_result.connect(self.folder_watcher.on_scan_result)
+        self.scanner.small_scan_failed.connect(self.folder_watcher.on_scan_failed)
+        self.scanner.inserted_books.connect(self.folder_watcher.on_inserted_books)
         self.quote_timer.timeout.connect(self.library_controller._rotate_quote)
         self.library_controller._refresh_folder_list()
 
@@ -2960,7 +2970,43 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         book_id = self._current_book_id()
         for changed_id, _old, new in changes:
             if changed_id == book_id and self.current_file:
-                self._adopt_new_files(new)
+                if self.scanner.mode == "small" and self._panels_open():
+                    self._hold_files_reload(new)
+                else:
+                    self._adopt_new_files(new)
+
+    def _panels_open(self):
+        pm = self.panel_manager
+        return (pm.is_any_panel_visible() or pm.is_any_panel_animating()
+                or self.library_panel._ui_busy())
+
+    def _hold_files_reload(self, new):
+        """A watcher-triggered re-read changed the loaded book's files while a panel is
+        open (Pryme): the reload closes panels, so it waits until none is open. A Rescan
+        still reloads at once. Meanwhile the tick saves the position converted into the new
+        files (_sync_persistence), never the old files' seconds over the scan's conversion."""
+        loaded = self._player_layout()
+        if loaded is None:
+            return
+        first = self._files_reload_held is None
+        self._files_reload_held = (self._current_book_id(), loaded, new)
+        if first:
+            logger.warning("[FILES-CHANGED] loaded book's files changed; reload held while "
+                           "a panel is open")
+            QTimer.singleShot(200, self._try_held_files_reload)
+
+    def _try_held_files_reload(self):
+        if self._files_reload_held is None:
+            return
+        if self._files_reload_held[0] != self._current_book_id():
+            self._files_reload_held = None          # another book now: nothing to reload
+            return
+        if self._panels_open():
+            QTimer.singleShot(200, self._try_held_files_reload)
+            return
+        self._files_reload_held = None
+        logger.warning("[FILES-CHANGED] panels closed; reloading the loaded book")
+        self._check_loaded_files()
 
     def _adopt_new_files(self, new):
         """Reload the loaded book in the files ``new`` (a layout), at its live position
@@ -2970,6 +3016,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         loaded = self._player_layout()
         if book_id is None or loaded is None:
             return
+        self._files_reload_held = None          # this reload is the one that was held
         self._files_reloaded_for = (book_id, layout_names(new))
         waiting = (self._reload_pending is not None
                    and self._reload_pending["book_id"] == book_id) or (
@@ -3059,6 +3106,9 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         # (book_id, file names) the loaded book was last reloaded for after its files
         # changed: at most one reload per change (_adopt_new_files).
         self._files_reloaded_for = None
+        # (book_id, player's layout, stored layout) while a watcher re-read's reload of the
+        # loaded book waits for panels to close (_hold_files_reload).
+        self._files_reload_held = None
         self._settled_refresh_pending = False
         # The small scan at launch (folder-watch spec 5.2). _launch_restore: the id of a
         # last-played book whose folder moved while the app was closed, to load if the launch
@@ -3451,6 +3501,11 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         if self.library_panel._preload_paused():
             QTimer.singleShot(100, self._refresh_when_settled)
             return
+        if self.library_panel.isVisible():
+            # Not while the Library is open: the whole list would redraw under the pointer.
+            # The row-by-row update (next step) replaces this refresh.
+            QTimer.singleShot(200, self._refresh_when_settled)
+            return
         self._settled_refresh_pending = False
         self.library_panel.refresh(force=True)
         self.tags_panel.refresh_books()
@@ -3530,6 +3585,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
     def _maybe_start_launch_scan(self):
         if not self.db.get_scan_locations() or self.scanner.is_full_scan_running():
             # No library, or a first launch already running its full scan: nothing to do.
+            self._start_folder_watch(held=False)
             self._clear_launch_restore()
             self._reveal_window()
             return
@@ -3540,7 +3596,11 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         self._launch_scan_active = True
         self.scanner.small_scan_finished.connect(self._on_launch_scan_finished)
         logger.warning(f"[LAUNCH-SCAN] start (restore armed: {self._launch_restore})")
-        self.scanner.start_small()
+        # The roots are watched before the scan lists them (correction 2). With the watcher
+        # on, the scan doesn't wait to settle: unsettled folders are handed to the watcher.
+        # compare_recent: books added in the last day that changed while closed (correction 3).
+        self._start_folder_watch(held=True)
+        self.scanner.start_small(wait=False, compare_recent=True)
 
     def _on_launch_scan_finished(self, _processed, cancelled):
         """The launch scan ended (finished, cancelled by a Rescan, or failed: failed still
@@ -3549,7 +3609,28 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         self._launch_scan_active = False
         self._launch_restore = None              # a relink would already have moved it on
         logger.warning(f"[LAUNCH-SCAN] finished cancelled={cancelled}")
+        self.folder_watcher.release()
         self._reveal_window()                    # no relink in time: the carousel, as before
+
+    def _start_folder_watch(self, held):
+        """Watch every scan location's root. ``held``: their events wait for release() (the
+        launch scan's end), then become one scan."""
+        if self._watch_started:
+            return
+        self._watch_started = True
+        self.folder_watcher.start(self.db.get_scan_locations(), held=held)
+
+    def _sync_watch_locations(self):
+        """Settings added or removed a location: watch the new roots, drop the old. A new
+        one isn't scanned by the watcher: the controller's full scan covers it."""
+        if not self._watch_started:
+            return
+        locs = set(self.db.get_scan_locations())
+        watched = set(self.folder_watcher.core._roots)
+        for loc in sorted(watched - locs):
+            self.folder_watcher.remove_location(loc)
+        for loc in sorted(locs - watched):
+            self.folder_watcher.add_location(loc, scan=False)
 
     def _try_launch_restore(self):
         """Load the relinked last-played book, paused at its saved position, the way Book
@@ -4258,7 +4339,12 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
                     self._last_saved_pct = new_pct
                     self._last_saved_pos = pos
                     self._load_pos_known = True
-                    self.config.set_last_position(self._current_book_id(), pos)
+                    saved = pos
+                    held = self._files_reload_held
+                    if held is not None and held[0] == self._current_book_id():
+                        from .library.relink import convert_position
+                        saved = convert_position(held[1], held[2], pos)
+                    self.config.set_last_position(self._current_book_id(), saved)
                     if self.library_panel.isVisible():
                         self.library_panel.update_current_book_progress()
 
@@ -8055,6 +8141,9 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         # share this one global pool, so this covers all of them, not just the
         # preloader. See NOTES.md 2026-08-12 "Signal source has been deleted" on close.
         self.library_panel.cancel_preload()
+        # The watcher's snapshot tasks share the pool: stop it first, so no new one starts
+        # after the wait (a pool thread still running Python at exit can crash it).
+        self.folder_watcher.stop()
         QThreadPool.globalInstance().waitForDone(2000)
         # Everything is saved BEFORE the scanner is stopped: if its drive hangs, the wait
         # below never ends, and nothing after it would run (Pryme). A scan that commits

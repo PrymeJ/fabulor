@@ -308,8 +308,10 @@ def test_flag_gone_false_reports_instead_of_flagging(tmp_path):
 
 # --- the merged queue -----------------------------------------------------------------------
 
-def _req(locations=None, ready=None, wait=True, flag_gone=None):
-    return {"locations": locations, "ready": ready or {}, "wait": wait, "flag_gone": flag_gone}
+def _req(locations=None, ready=None, wait=True, flag_gone=None, reread=None,
+         compare_recent=False):
+    return {"locations": locations, "ready": ready or {}, "wait": wait, "flag_gone": flag_gone,
+            "reread": reread or {}, "compare_recent": compare_recent}
 
 
 def test_merging_keeps_every_callers_request():
@@ -317,6 +319,15 @@ def test_merging_keeps_every_callers_request():
     other = _req(["/b"], {"/b/y": "s2", "/a/x": "s3"}, wait=False, flag_gone=True)
     m = merge_small_requests(merge_small_requests(None, watcher), other)
     assert m == _req(["/a", "/b"], {"/a/x": "s3", "/b/y": "s2"}, wait=False, flag_gone=True)
+
+
+def test_merging_keeps_re_reads_and_the_launch_comparison():
+    launch = _req(compare_recent=True)
+    watcher = _req([], reread={"/a/x": "s1"}, wait=False)
+    later = _req([], reread={"/a/x": "s2", "/a/y": "s3"}, wait=False)
+    m = merge_small_requests(merge_small_requests(merge_small_requests(None, launch),
+                                                  watcher), later)
+    assert m["reread"] == {"/a/x": "s2", "/a/y": "s3"} and m["compare_recent"] is True
 
 
 def test_a_request_to_flag_survives_a_later_one_that_would_hold():
@@ -483,3 +494,52 @@ def test_a_full_scan_reports_its_inserted_books_with_those_snapshots(tmp_path, m
     worker.inserted_books.connect(got.append)
     worker.run_scan()
     assert got == [{str(d): before}], "known books re-read by the Rescan aren't listed"
+
+
+# --- the watcher's re-read of given books, and the launch comparison ---------------------
+
+def _grown(tmp_path):
+    """Book A (two 40 s files) gains a third file after it was read."""
+    db, loc, (a, _b) = _library(tmp_path)
+    _write_mp3(a / "03.mp3", 40)
+    return db, a
+
+
+def test_a_re_read_asked_with_the_folders_snapshot_rebuilds_the_book(tmp_path):
+    db, a = _grown(tmp_path)
+    snap = folder_snapshot(a, AUDIO)[1]
+    worker = _small(db, locations=[], wait=False, reread={str(a): snap})
+    got = _results(worker)
+    worker.run_small_scan()
+    assert got[0]["reread"] == [str(a)] and got[0]["reread_skipped"] == []
+    assert got[0]["read_snapshots"] == {str(a): snap}
+    assert got[0]["request"]["reread"] == [str(a)]
+    assert len(db.get_book_files(str(a))) == 3
+
+
+def test_a_re_read_of_a_folder_that_changed_again_is_skipped(tmp_path):
+    db, a = _grown(tmp_path)
+    worker = _small(db, locations=[], wait=False, reread={str(a): "an older snapshot"})
+    got = _results(worker)
+    worker.run_small_scan()
+    assert got[0]["reread"] == [] and got[0]["reread_skipped"] == [str(a)]
+    assert len(db.get_book_files(str(a))) == 2
+
+
+def test_the_launch_comparison_reports_a_recent_book_that_changed(tmp_path):
+    db, a = _grown(tmp_path)
+    worker = _small(db, wait=False, compare_recent=True)
+    got = _results(worker)
+    worker.run_small_scan()
+    assert got[0]["changed_recent"] == [str(a)]
+    assert len(db.get_book_files(str(a))) == 2, "reported, not re-read: the watcher does that"
+
+
+def test_the_launch_comparison_leaves_out_books_added_before_the_last_day(tmp_path):
+    db, a = _grown(tmp_path)
+    with db._get_conn() as conn:
+        conn.execute("UPDATE books SET date_added = datetime('now', '-25 hours')")
+    worker = _small(db, wait=False, compare_recent=True)
+    got = _results(worker)
+    worker.run_small_scan()
+    assert got[0]["changed_recent"] == []

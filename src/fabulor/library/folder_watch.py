@@ -10,7 +10,8 @@ Two parts:
   mount can hang, so never on the main thread). Nothing here opens the database: database
   work stays in the scanner's small scans.
 
-Not connected to the app yet (Pryme, 2026-12-23: build it with its unit tests first).
+Connected in app.py (MainWindow._start_folder_watch): started held before the launch scan,
+released when it ends, stopped at quit.
 """
 import hashlib
 import logging
@@ -91,8 +92,9 @@ class WatchCore:
       monotonic); ``ident(path)`` -> (st_dev, st_ino) or None if it doesn't list. Both
       run inside ``run_async``.
     - ``run_async(fn, callback)``: fn on a pool thread, callback(result) on this thread.
-    - ``scanner``: ``start_small(locations, ready, wait, flag_gone)``.
-    - ``reread(paths)``: known books whose folder changed and settled within their window.
+    - ``scanner``: ``start_small(locations, ready, wait, flag_gone, reread)``.
+    - ``reread(paths)``: told which known books it asked the scanner to re-read (their
+      folder changed and settled within the re-check window).
     - ``clock()``: seconds (monotonic).
     """
 
@@ -106,6 +108,7 @@ class WatchCore:
         self._rechecks = {}       # path -> _Recheck
         self._gone = {}           # path -> when first reported gone and unflagged
         self._flag_sent = {}      # path -> when a flag_gone=True request was made for it
+        self._reread_sent = {}    # path -> snapshot a re-read was asked for, until answered
         self._lost_check_at = None
         self._sched = _Scheduled()
         self._held = False
@@ -176,7 +179,7 @@ class WatchCore:
             self._drop(path, "location removed")
         for path in [p for p in self._rechecks if relink.is_under(p, loc)]:
             del self._rechecks[path]
-        for gone in (self._gone, self._flag_sent):
+        for gone in (self._gone, self._flag_sent, self._reread_sent):
             for path in [p for p in gone if relink.is_under(p, loc)]:
                 del gone[path]
         self._sched.fired.discard(loc)
@@ -194,6 +197,7 @@ class WatchCore:
         self._rechecks.clear()
         self._gone.clear()
         self._flag_sent.clear()
+        self._reread_sent.clear()
         self._lost_check_at = None
         self._roots.clear()
         self._parents.clear()
@@ -263,6 +267,23 @@ class WatchCore:
         # as a copy can be read before its last files arrive, like a new one.
         self.start_rechecks(result.get("inserted", []) + result.get("reread", []),
                             result.get("read_snapshots"))
+        # A re-read asked for and answered: done, or skipped because the folder changed again
+        # (asked again once it holds still).
+        asked = set() if result.get("request") is None else set(
+            result["request"].get("reread", []))
+        for path in asked | set(result.get("reread", [])):
+            self._reread_sent.pop(path, None)
+        for path in result.get("reread_skipped", []):
+            r = self._rechecks.get(path)
+            if r is not None:
+                r.dirty, r.next_due = True, now + CONFIRM_S
+        # Books added in the last day that changed while Fabulor was closed (the launch
+        # comparison): re-read once they hold still, like a change seen in the window.
+        changed = result.get("changed_recent", [])
+        if changed:
+            self.start_rechecks(changed)
+            for path in changed:
+                self._rechecks[path].dirty = True
         for path in result.get("held", []):
             mentioned.add(path)
             if path in self._tracks:
@@ -300,8 +321,8 @@ class WatchCore:
             self._retry_unanswered("the scan failed")
 
     def _outstanding(self):
-        return bool(self._flag_sent) or any(t.state == "awaiting"
-                                            for t in self._tracks.values())
+        return bool(self._flag_sent) or bool(self._reread_sent) or any(
+            t.state == "awaiting" for t in self._tracks.values())
 
     def _arm_lost_check(self):
         if self._lost_check_at is None and self._outstanding():
@@ -321,6 +342,12 @@ class WatchCore:
             self._gone[path] = now - FLAG_AFTER_S
         n += len(self._flag_sent)
         self._flag_sent.clear()
+        for path in self._reread_sent:
+            r = self._rechecks.get(path)
+            if r is not None:
+                r.dirty, r.next_due = True, now
+        n += len(self._reread_sent)
+        self._reread_sent.clear()
         self._lost_check_at = None
         if n:
             logger.warning(f"[WATCH] {n} request(s) unanswered ({why}); asking again")
@@ -443,7 +470,7 @@ class WatchCore:
         has_audio, snap, unfinished, _age = state
         if r.last is None:
             r.last = snap
-            r.next_due = now + IDLE_POLL_S
+            r.next_due = now + (CONFIRM_S if r.dirty else IDLE_POLL_S)
             return
         if snap != r.last:
             r.last, r.dirty = snap, True
@@ -566,6 +593,11 @@ class WatchCore:
             self._arm_lost_check()
         if reread:
             logger.warning(f"[WATCH] {len(reread)} recently added book(s) changed; re-reading")
+            snaps = {p: self._rechecks[p].last for p in sorted(reread)}
+            self._reread_sent.update(snaps)
+            self._scanner.start_small(locations=[], ready={}, wait=False, flag_gone=None,
+                                      reread=snaps)
+            self._arm_lost_check()
             self._reread(sorted(reread))
 
     def _want_ident(self, locs):
@@ -666,8 +698,13 @@ class _Task(QRunnable):
 
 class FolderWatcher(QObject):
     """The Qt shell around WatchCore. ``reread_requested`` carries known books whose folder
-    changed and settled within their re-check window; the scanner gains a way to re-read
-    them when the watcher is connected."""
+    changed and settled within their re-check window, after the scanner was asked to
+    re-read them.
+
+    Give it a parent, or delete it on the main thread: it sits in a reference cycle (the
+    core holds its signal), so Python's collector would delete it later on any thread, and
+    its QFileSystemWatcher's socket notifier deleted off the main thread crashes the main
+    loop (a test's core dump, 2026-12-23)."""
 
     reread_requested = Signal(list)
 
@@ -717,8 +754,8 @@ class FolderWatcher(QObject):
         self.core.release()
         self._rearm()
 
-    def add_location(self, loc):
-        self.core.add_location(loc)
+    def add_location(self, loc, scan=True):
+        self.core.add_location(loc, scan)
         self._rearm()
 
     def remove_location(self, loc):

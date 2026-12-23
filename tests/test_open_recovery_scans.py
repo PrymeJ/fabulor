@@ -112,12 +112,19 @@ def test_a_small_scan_refresh_waits_for_animations_and_panels(monkeypatch):
     mw._restored_path = None                 # no launch restore waiting (spec 5.2)
     mw._launch_restore_path = None
     busy = [True]
+    library_open = [False]
     mw.library_panel._preload_paused = lambda: busy[0]
+    mw.library_panel.isVisible = lambda: library_open[0]
 
     mw._on_small_scan_result({"relinked": [], "inserted": [], "reread": [], "flagged": ["/x"]})
     mw._on_small_scan_result({"relinked": [], "inserted": ["/y"], "reread": [], "flagged": []})
     assert not mw.library_panel.refresh.called and len(queued) == 1, "waits, coalesced"
     busy[0] = False
+    library_open[0] = True
+    queued.pop()()
+    assert not mw.library_panel.refresh.called and len(queued) == 1, \
+        "and waits while the Library is open"
+    library_open[0] = False
     queued.pop()()
     assert mw.library_panel.refresh.called and mw.library_controller.apply_current_state.called
 

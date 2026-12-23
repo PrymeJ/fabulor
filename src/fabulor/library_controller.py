@@ -93,6 +93,7 @@ class LibraryController(QObject):
             self.app.on_book_removed()
 
         self._refresh_folder_list()
+        self.app.scan_locations_changed()
         self._check_library_status(manual=True)
         self.ui.refresh_panel(force=True)
 
@@ -130,6 +131,7 @@ class LibraryController(QObject):
                 self.app.refresh_tag_manager()
                 self._check_library_status(manual=True)
                 self._refresh_folder_list()
+                self.app.scan_locations_changed()
 
     def _on_rescan_clicked(self):
         """Rescans selected paths, or all configured paths if none selected."""

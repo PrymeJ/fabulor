@@ -613,8 +613,18 @@ def main():
             and mw.player.time_pos is not None and not mw.player.is_seeking, 20)
         out["restored_at"] = time.monotonic() - t0
         if kind == "other_settling":
+            # With the watcher on, the launch scan doesn't wait for the copy (correction 2):
+            # it ends, and the folder being copied is handed over to the watcher.
             wait_until(lambda: "scan_finished" in events, 20)
+            settle(0.3)
+            out["e_tracked_at_scan_end"] = grow in mw.folder_watcher.core._tracks
+            out["e_in_db_at_scan_end"] = db.get_book(grow) is not None
+            settle(2)
+            out["e_in_db_while_copying"] = db.get_book(grow) is not None
             done.set()
+            stopped = time.monotonic()
+            out["e_inserted"] = wait_until(lambda: db.get_book(grow) is not None, 40)
+            out["e_inserted_after_copy_s"] = round(time.monotonic() - stopped, 1)
         else:
             wait_until(lambda: "scan_finished" in events, 20)
         if kind == "rescan_during":
@@ -718,6 +728,9 @@ def main():
         ScannerWorker(str(db.db_path)).run_scan()
         book_id = save_position(book, 41.0)
         mw = start()
+        # The failed-open path itself: without the watcher, which would relink the renamed
+        # folder before part 2 opens (scenario watch_rename_playing).
+        mw.folder_watcher.stop()
         wait_until(lambda: mw.player.time_pos is not None, 10)
         settle(1)
         mw.toggle_play_pause()          # resumes with the folder still in place: no scan
@@ -735,6 +748,193 @@ def main():
         out["time_pos"] = mw.player.time_pos
         out["missing"] = db.is_book_missing(renamed)
         out["stored"] = stored(book_id)
+
+    elif scenario == "watch_rename_playing":
+        # The watcher relinks a playing multi-file book renamed in place, before the player
+        # reaches its next file: no failed open, and it carries on past the boundary.
+        from fabulor.app import MainWindow
+        failures = []
+        real_failed = MainWindow._on_load_failed
+
+        def counted_failed(self, reason):
+            failures.append(reason)
+            real_failed(self, reason)
+
+        MainWindow._on_load_failed = counted_failed
+        book = make_book("A - Parts", 2, 45)
+        ScannerWorker(str(db.db_path)).run_scan()
+        book_id = save_position(book, 36.0)
+        mw = start()
+        wait_until(lambda: mw.player.time_pos is not None, 10)
+        settle(1)
+        mw.toggle_play_pause()
+        out["played"] = wait_playing(mw)
+        relinked = []
+        mw.scanner.books_relinked.connect(lambda pairs: relinked.append(time.monotonic()))
+        renamed = book + " (Unabridged)"
+        t_rename = time.monotonic()
+        os.rename(book, renamed)
+        out["relinked"] = wait_until(lambda: relinked and mw.current_file == renamed, 15)
+        out["relinked_after_s"] = round(relinked[0] - t_rename, 2) if relinked else None
+        out["pos_at_relink"] = mw.player.time_pos
+        out["past_boundary"] = wait_until(
+            lambda: mw.player.time_pos and mw.player.time_pos > 46.5, 20)
+        out["time_pos"] = mw.player.time_pos
+        out["vt_index"] = mw.player._current_vt_index
+        out["load_failures"] = failures
+        out["paused"] = bool(mw.player.pause)
+        out["missing"] = db.is_book_missing(renamed)
+        settle(1.5)
+        out["stored"] = stored(book_id)
+
+    elif scenario == "watch_flagged_copy":
+        # Item 3 (Pryme, 2026-12-23): book flagged, folder recreated, one 30 s file, a 4 s
+        # pause, a second file. The library stayed at 30 s and nothing re-checked it.
+        a = make_book("A - Copy", 2, 30)
+        ScannerWorker(str(db.db_path)).run_scan()
+        shutil.move(a, os.path.join(root, "away"))
+        db.mark_books_missing([a])
+        mw = start()
+        results = []
+        mw.scanner.small_scan_result.connect(results.append)
+        os.makedirs(a)
+        write_mp3(os.path.join(a, "01.mp3"), 30)
+        settle(4)
+        write_mp3(os.path.join(a, "02.mp3"), 30)
+        t = time.monotonic()
+        out["two_files"] = wait_until(
+            lambda: len(db.get_book_files(a)) == 2 and not db.is_book_missing(a), 55)
+        out["after_s"] = round(time.monotonic() - t, 1)
+        book = db.get_book(a)
+        out["duration"] = book.duration if book else None
+        out["reported_unsettled"] = any(a in r.get("unsettled", []) for r in results)
+        out["reads"] = sum(a in r.get("reread", []) for r in results)
+
+    elif scenario in ("watch_lost_drop", "watch_lost_fail"):
+        # Item 4: the watcher's insert request is lost (dropped from the queue, as stop()
+        # does) or its scan fails; a new book must still go in.
+        mw = start()
+        lost = []
+        if scenario == "watch_lost_drop":
+            real_start_small = mw.scanner.start_small
+
+            def dropping(*a, **kw):
+                if kw.get("ready") and not lost:
+                    lost.append(time.monotonic())
+                    return                                  # never queued, never answered
+                return real_start_small(*a, **kw)
+
+            mw.scanner.start_small = dropping
+        else:
+            real_ready = ScannerWorker._ready_now
+
+            def failing(self, *a, **kw):
+                if self._ready and not lost:
+                    lost.append(time.monotonic())
+                    raise RuntimeError("a failed scan (test)")
+                return real_ready(self, *a, **kw)
+
+            ScannerWorker._ready_now = failing
+        e = make_book("E - New", 1, 40)
+        out["inserted"] = wait_until(lambda: db.get_book(e) is not None, 45)
+        out["lost"] = bool(lost)
+        out["inserted_after_loss_s"] = (round(time.monotonic() - lost[0], 1) if lost else None)
+        settle(1)                       # the row is written before the result is delivered
+        out["awaiting_left"] = [p for p, t in mw.folder_watcher.core._tracks.items()
+                                if t.state == "awaiting"]
+
+    elif scenario == "watch_launch_changed":
+        # Item 7, the launch comparison (correction 3): a book added in the last day that
+        # gained a file while Fabulor was closed is re-read; an older one waits for a Rescan.
+        a = make_book("A - Recent", 2, 30)
+        c = make_book("C - Older", 2, 30)
+        ScannerWorker(str(db.db_path)).run_scan()
+        with db._get_conn() as conn:
+            conn.execute("UPDATE books SET date_added = datetime('now', '-2 days') "
+                         "WHERE path = ?", (c,))
+        write_mp3(os.path.join(a, "03.mp3"), 30)
+        write_mp3(os.path.join(c, "03.mp3"), 30)
+        mw = start()
+        t = time.monotonic()
+        out["a_reread"] = wait_until(lambda: len(db.get_book_files(a)) == 3, 30)
+        out["a_after_s"] = round(time.monotonic() - t, 1)
+        settle(3)
+        out["c_files"] = len(db.get_book_files(c))
+
+    elif scenario == "watch_reread_loaded_panel":
+        # Item 7: a watcher re-read of the loaded book while a panel is open is held until
+        # no panel is open (Pryme: the Library mustn't close by itself). Meanwhile the saved
+        # position is the one converted into the new files. 00.mp3 sorts first.
+        a = make_book("A - Loaded", 2, 45)
+        ScannerWorker(str(db.db_path)).run_scan()
+        book_id = save_position(a, 50.0)
+        write_mp3(os.path.join(a, "00.mp3"), 30)             # gained while closed
+        mw = start(wait_launch_scan=False)
+        changed = []
+        mw.scanner.files_changed.connect(changed.append)
+        wait_until(lambda: mw.player.time_pos is not None, 10)
+        settle(0.5)
+        mw.toggle_play_pause()
+        out["played"] = wait_playing(mw)
+        mw.panel_manager._open_settings_flow()
+        out["panel_opened"] = wait_until(lambda: mw.settings_panel.isVisible(), 5)
+        out["files_changed"] = wait_until(lambda: changed, 30)
+        settle(1.5)
+        out["held"] = mw._files_reload_held is not None
+        out["panel_still_open"] = mw.settings_panel.isVisible()
+        out["player_files_while_held"] = len(mw.player._virtual_timeline or [])
+        live = mw.player.time_pos
+        out["live_while_held"] = live
+        out["config_while_held"] = Config().get_last_position(book_id)
+        out["db_files"] = len(db.get_book_files(a))
+        mw.panel_manager.hide_all_panels()
+        out["reloaded"] = wait_until(
+            lambda: len(mw.player._virtual_timeline or []) == 3 and mw._open_guard is None
+            and mw._reload_pending is None and mw.player.time_pos is not None
+            and not mw.player.is_seeking, 20)
+        settle(1)
+        out["time_pos_after"] = mw.player.time_pos
+        out["playing_after"] = not mw.player.pause
+        out["held_after"] = mw._files_reload_held is not None
+
+    elif scenario == "watch_new_book_library_open":
+        # Item 7: a book copied in shows up; the list refresh waits while the Library is open.
+        mw = start()
+        mw.panel_manager._open_library_flow()
+        out["library_opened"] = wait_until(lambda: mw.library_panel.isVisible(), 5)
+        settle(1.5)
+        refreshes = []
+        real_refresh = mw.library_panel.refresh
+        mw.library_panel.refresh = lambda *a, **kw: (refreshes.append(kw.get("force", False)),
+                                                     real_refresh(*a, **kw))[1]
+        e = make_book("E - New", 1, 40)
+        out["inserted"] = wait_until(lambda: db.get_book(e) is not None, 30)
+        settle(2)
+        out["forced_refresh_while_open"] = any(refreshes)
+        out["in_list_while_open"] = any(b.path == e for b in
+                                        mw.library_panel._book_model._books)
+        mw.panel_manager.hide_all_panels()
+        out["refreshed_after_close"] = wait_until(lambda: any(refreshes), 5)
+        out["in_list_after_close"] = any(b.path == e for b in
+                                         mw.library_panel._book_model._books)
+
+    elif scenario == "watch_location_added":
+        # Item 7: a location added in Settings is watched at once; removed, it isn't.
+        mw = start()
+        more = os.path.join(root, "more")
+        os.makedirs(more)
+        mw._get_new_folder_path = lambda: more
+        mw.library_controller._on_scan_now_clicked()
+        out["watched"] = more in mw.folder_watcher.core._roots
+        wait_until(lambda: not mw.scanner.is_running(), 15)
+        f = os.path.join(more, "F - Fresh")
+        os.makedirs(f)
+        write_mp3(os.path.join(f, "01.mp3"), 40)
+        out["inserted"] = wait_until(lambda: db.get_book(f) is not None, 30)
+        mw._get_selected_folder_paths = lambda: [more]
+        mw.library_controller._on_remove_folder_clicked()
+        out["unwatched"] = more not in mw.folder_watcher.core._roots
+        out["still_watching_lib"] = lib in mw.folder_watcher.core._roots
 
     elif scenario == "quit_during_banner":
         book = make_book("A - Single", 1, 240)

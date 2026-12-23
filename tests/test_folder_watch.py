@@ -63,9 +63,12 @@ class Scanner:
     def has_pending_work(self):
         return self.busy
 
-    def start_small(self, locations=None, ready=None, wait=True, flag_gone=None):
-        self.calls.append({"locations": locations, "ready": dict(ready or {}), "wait": wait,
-                           "flag_gone": flag_gone})
+    def start_small(self, locations=None, ready=None, wait=True, flag_gone=None, reread=None):
+        call = {"locations": locations, "ready": dict(ready or {}), "wait": wait,
+                "flag_gone": flag_gone}
+        if reread:
+            call["reread"] = dict(reread)
+        self.calls.append(call)
         self.busy = True                         # running or queued until a test says not
 
 
@@ -483,6 +486,10 @@ def test_the_qt_shell_turns_a_new_folder_into_one_scan(tmp_path):
         QTimer.singleShot(50, loop.quit)
         loop.exec()
     watcher.stop()
+    from PySide6.QtCore import QThreadPool
+    import shiboken6
+    QThreadPool.globalInstance().waitForDone(2000)
+    shiboken6.delete(watcher)            # on the main thread (see test_watch_integration)
     assert scanner.calls == [{"locations": [str(loc)], "ready": {}, "wait": False,
                               "flag_gone": None}]
     assert app is not None
@@ -596,3 +603,59 @@ def test_without_a_read_snapshot_the_first_poll_is_the_baseline():
     core.start_rechecks([BOOK])
     _run(core, 120)
     assert core.rereads == []
+
+
+# --- re-reads go to the scanner (connected 2026-12-23) -----------------------------------
+
+def _changed_and_settled(core):
+    core.start_rechecks([BOOK])
+    core.fs.states[BOOK] = _state("s1")
+    _run(core, 0.1)
+    core.fs.states[BOOK] = _state("s2")
+    _run(core, fw.IDLE_POLL_S + fw.CONFIRM_S)
+    assert core.rereads == [BOOK]
+
+
+def test_a_re_read_is_asked_of_the_scanner_with_the_snapshot_that_held_still():
+    core = _core()
+    _changed_and_settled(core)
+    assert core.scanner.calls[-1] == {"locations": [], "ready": {}, "wait": False,
+                                      "flag_gone": None, "reread": {BOOK: "s2"}}
+    assert core._reread_sent == {BOOK: "s2"}
+    core.on_scan_result({"reread": [BOOK], "read_snapshots": {BOOK: "s2"},
+                         "request": {"locations": [], "ready": [], "flag_gone": None,
+                                     "reread": [BOOK]}})
+    assert core._reread_sent == {}
+
+
+def test_a_lost_re_read_request_is_asked_again():
+    core = _core()
+    _changed_and_settled(core)
+    n = len(core.scanner.calls)
+    core.scanner.busy = False                    # stop() dropped it: no answer will come
+    _run(core, fw.LOST_CHECK_S + 0.1)            # the next snapshot, unchanged, asks again
+    assert core.scanner.calls[n:] == [{"locations": [], "ready": {}, "wait": False,
+                                       "flag_gone": None, "reread": {BOOK: "s2"}}]
+
+
+def test_a_skipped_re_read_is_asked_again_once_the_folder_holds_still():
+    core = _core()
+    _changed_and_settled(core)
+    core.fs.states[BOOK] = _state("s3")          # it changed again before the scan ran
+    core.on_scan_result({"reread_skipped": [BOOK],
+                         "request": {"locations": [], "ready": [], "flag_gone": None,
+                                     "reread": [BOOK]}})
+    assert core._reread_sent == {}
+    _run(core, fw.CONFIRM_S + 0.1)               # sees s3 (changed) ...
+    _run(core, fw.CONFIRM_S + 0.1)               # ... then s3 again: asks
+    assert core.scanner.calls[-1]["reread"] == {BOOK: "s3"}
+
+
+def test_a_book_changed_while_closed_is_re_read_once_it_holds_still():
+    core = _core()
+    core.fs.states[BOOK] = _state("s1")
+    core.on_scan_result({"changed_recent": [BOOK]})
+    _run(core, 0.1)                              # the first snapshot is the baseline
+    assert core.rereads == []
+    _run(core, fw.CONFIRM_S)                     # 5 s later, still the same: re-read
+    assert core.rereads == [BOOK]

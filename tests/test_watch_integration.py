@@ -4,7 +4,8 @@ import shutil
 import time
 
 import pytest
-from PySide6.QtCore import QCoreApplication, QEventLoop, QTimer
+import shiboken6
+from PySide6.QtCore import QCoreApplication, QEventLoop, QThreadPool, QTimer
 from PySide6.QtWidgets import QApplication
 
 from fabulor.db import LibraryDB
@@ -48,6 +49,13 @@ def watched(tmp_path, monkeypatch):
     watcher.stop()
     scanner.stop()
     _spin(1, until=lambda: not scanner.is_running())
+    # Deleted here, on the main thread. Left to Python, the watcher (in a reference cycle
+    # through its core) is collected later on whatever thread runs the collector, and its
+    # QFileSystemWatcher's socket notifier deleted off the main thread crashed a later test
+    # in QSocketNotifier::setEnabled (core dump, 2026-12-23). In the app it has a parent.
+    QThreadPool.globalInstance().waitForDone(2000)
+    shiboken6.delete(watcher)
+    shiboken6.delete(scanner)
 
 
 def test_a_flagged_book_coming_back_as_a_copy_waits_and_is_re_checked(watched, tmp_path):
@@ -73,6 +81,9 @@ def test_a_flagged_book_coming_back_as_a_copy_waits_and_is_re_checked(watched, t
     _write_mp3(book / "02.mp3", 30)
     assert _spin(10, until=lambda: rereads), "the re-check saw the second file"
     assert rereads[-1] == [str(book)]
+    assert _spin(10, until=lambda: len(db.get_book_files(str(book))) == 2), \
+        "the scanner re-read it with both files"
+    assert watcher.core._reread_sent == {}
 
 
 def _slow_listing(monkeypatch, seconds, times=1):

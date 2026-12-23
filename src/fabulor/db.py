@@ -2066,6 +2066,17 @@ class LibraryDB:
                                 "WHERE content_sig IS NOT NULL AND content_sig <> ''").fetchall()
         return {p: s for p, s in rows if p in wanted}
 
+    def get_recently_added_book_paths(self, days) -> list:
+        """Paths of books whose row was added within ``days`` (date_added is UTC, like
+        CURRENT_TIMESTAMP), any flags but is_missing. For the launch comparison (folder-watch
+        spec 5.3, correction 3). Called from the scanner worker thread."""
+        with self._get_conn() as conn:
+            rows = conn.execute(
+                "SELECT path FROM books WHERE is_missing = 0 "
+                "AND date_added >= datetime('now', ?)", (f"-{float(days) * 24:.3f} hours",)
+            ).fetchall()
+        return sorted(r[0] for r in rows)
+
     def get_missing_book_paths(self) -> set:
         """Paths of books flagged is_missing=1, regardless of the other flags.
         The scanner re-reads any of these whose folder it finds again (a normal
