@@ -3702,6 +3702,8 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         """A small scan changed something: refresh the lists once animations and panels
         have settled (spec section 5). The path swap itself already happened."""
         self._on_stale_reread_result(result)
+        if self.current_file and self.current_file in result.get("reread", ()):
+            self._on_loaded_book_reread(self.current_file)
         keys = ("relinked", "inserted", "reread", "flagged", "unflagged")
         if not any(result.get(k) for k in keys):
             return
@@ -3713,6 +3715,33 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             return
         self._settled_refresh_pending = True
         self._refresh_when_settled()
+
+    def _on_loaded_book_reread(self, path):
+        """The loaded book's files were re-read (Plan_261223 section 5). Its new title and
+        author reach the no-cover placeholder, the Library row and an open Book Detail; a
+        different cover picture (compared by content) is reloaded through the usual path,
+        whose theme waits while a panel is open. Waits while an animation runs. Playback is
+        not touched: if the files' layout changed, files_changed reloads it separately."""
+        if path != self.current_file:
+            return
+        if self.library_panel._ui_busy():
+            QTimer.singleShot(200, lambda: self._on_loaded_book_reread(path))
+            return
+        book = self.db.get_book(path)
+        if book is None:
+            return
+        old = self._current_book
+        self._current_book = book
+        if old is None or (old.title, old.author) != (book.title, book.author):
+            if self._cover_placeholder.is_showing:
+                self._show_cover_placeholder(book.title or "", book.author or "")
+        self.library_panel._book_model.update_book_metadata(
+            book.id, book.title, book.author, book.narrator, book.year)
+        if self.book_detail_panel.isVisible():
+            self.book_detail_panel.on_book_reread(path)
+        if self._cover_identity(path) != getattr(self, "_shown_cover_identity", None):
+            logger.warning(f"[CHECK] loaded book's cover changed: reloading it")
+            self._load_cover_art(path)
 
     def _refresh_when_settled(self):
         if self._restore_flow_pending():

@@ -1548,6 +1548,21 @@ class BookDetailPanel(QWidget):
                           self._narrator_label, self._year_label):
                 field.setCursorPosition(0)
 
+    def on_book_reread(self, path: str) -> None:
+        """A scan re-read this book's files (Plan_261223 section 5): show its new title,
+        author, narrator, year and header cover. Left alone while a field is being edited,
+        so a re-read never replaces what Pryme is typing."""
+        if not self._book_path or self._book_path != path or self._editing:
+            return
+        book = self.db.get_book(path)
+        if book is None:
+            return
+        self._book_data.update({'title': book.title or '', 'author': book.author or '',
+                                'narrator': book.narrator or '', 'year': book.year,
+                                'cover_path': book.cover_path, 'duration': book.duration})
+        self._sync_header_from_fields()
+        self._refresh_header_cover(path)
+
     def on_book_relinked(self, old_path: str, new_path: str) -> None:
         """The scanner moved a book's row to a new folder. If this panel holds that book,
         follow the new path: its cover and metadata writes go through _book_path."""

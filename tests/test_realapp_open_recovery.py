@@ -413,6 +413,15 @@ def test_quitting_during_the_change_check_waits_at_most_a_second(tmp_path_factor
     assert r["last_book_kept"] and r["after_quit"]["config"] >= 1.0, "position not lost"
 
 
+def test_a_book_retagged_while_playing_is_re_read_without_a_gap(tmp_path_factory):
+    r = _run("check_retag_playing", tmp_path_factory)
+    assert r["played"] and r["title_before"] != "New Title"
+    assert r["reread"] and r["shown_title"], "the player has the new title"
+    assert r["loads"] == 0 and r["files_changed"] == 0, "playback wasn't reloaded"
+    assert r["paused_any"] is False
+    assert r["max_stall_s"] < 0.5 and r["advanced_s"] > 2
+
+
 def test_the_change_check_leaves_an_unreachable_locations_books_alone(tmp_path_factory):
     r = _run("check_unreachable", tmp_path_factory)
     assert r["a_reread"]

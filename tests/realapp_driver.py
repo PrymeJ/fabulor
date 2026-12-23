@@ -959,6 +959,58 @@ def main():
             out["reread_after_quit"] = n_reread_requests
             out["after_quit"] = stored(book_id)
             out["last_book_kept"] = Config().get_last_book_id() == book_id
+        elif kind == "retag_playing":
+            # Plan_261223 section 5: a book retagged while it plays is re-read, its new title
+            # reaches the player, and playback runs on with no reload and no gap.
+            from mutagen.id3 import ID3, TIT2, TPE1
+            from PySide6.QtCore import QTimer as _QTimer
+            a = make_book("A - Retag", 1, 90)
+            ScannerWorker(str(db.db_path)).run_scan()
+            save_position(a, 1.0)
+            mw = start()
+            mw.change_check._launch_done = True        # only the single check below
+            out["title_before"] = db.get_book(a).title
+            mw.toggle_play_pause()
+            out["played"] = wait_playing(mw)
+            loads = []
+            real_load = mw.player.load_book
+            mw.player.load_book = lambda *x, **k: (loads.append(x), real_load(*x, **k))[1]
+            changed = []
+            mw.scanner.files_changed.connect(changed.append)
+            samples = []
+            poll = _QTimer()
+            poll.timeout.connect(lambda: samples.append(
+                (time.monotonic(), mw.player.time_pos, bool(mw.player.pause))))
+            poll.start(50)
+            settle(1.0)
+            tags = ID3()
+            tags.add(TIT2(encoding=3, text="New Title"))
+            tags.add(TPE1(encoding=3, text="New Author"))
+            tags.save(os.path.join(a, "01.mp3"))
+            settle(1.0)                                 # past COPYING_RECENT_S
+            mw.change_check._last_single.clear()
+            mw.change_check.check_book(a)
+            out["reread"] = wait_until(lambda: db.get_book(a).title == "New Title", 20)
+            out["shown_title"] = wait_until(
+                lambda: mw._current_book is not None
+                and mw._current_book.title == "New Title", 5)
+            settle(1.5)
+            poll.stop()
+            out["loads"] = len(loads)
+            out["files_changed"] = len(changed)
+            out["paused_any"] = any(p for _, _, p in samples)
+            stall, last_t, last_pos = 0.0, None, None
+            for t, pos, _ in samples:
+                if pos is None:
+                    continue
+                if last_pos is None or pos > last_pos + 1e-3:
+                    last_t, last_pos = t, pos
+                else:
+                    stall = max(stall, t - last_t)
+            out["max_stall_s"] = round(stall, 2)
+            out["samples"] = len(samples)
+            out["advanced_s"] = round((samples[-1][1] or 0) - (samples[0][1] or 0), 1)
+            mw.close()
         elif kind == "unreachable":
             # A location that can't be reached: its changed book isn't judged (not re-read,
             # not flagged); the other location's changed book is re-read.
