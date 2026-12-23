@@ -53,28 +53,103 @@ def _same_filesystem(recorded, current):
 _IMAGE_EXTS = {'.jpg', '.jpeg', '.png'}
 
 
-def content_sig(files, audio_exts):
-    """Fingerprint of a book folder's audio and image files: a hash of the sorted
-    (name, size, mtime_ns) triples. Names, not paths, so moving the folder on the same
-    filesystem keeps it. Used to tell "unchanged" from "changed" (spec 2026-11-18 section 8,
-    folder-watch spec 4.1); not used for identity. Returns None if a file can't be stat'ed
-    (it vanished mid-scan).
+# A stored fingerprint starting with this mark means "the files were these, and some couldn't
+# be read" (change-aware Rescan plan, section 3). Not a readable fingerprint: is_readable_sig.
+UNREADABLE_MARK = "!"
+# content_shape keeps mtimes modulo 15 minutes, so a FAT/exFAT time-zone or DST shift (a whole
+# number of quarter hours) leaves it unchanged (plan, section 4).
+SHAPE_MODULO_NS = 900 * 10 ** 9
 
-    Built as bytes with os.fsencode: a file name that isn't valid UTF-8 (a Latin-1 name
-    on Linux) arrives as a str with surrogate characters, and str.encode() raises on those.
-    For a valid UTF-8 name the bytes, and so the hash, are the same as encoding the str."""
+
+def _fingerprint_entry_wanted(name, wanted):
+    return (os.path.splitext(name)[1].lower() in wanted and not is_hidden_name(name)
+            and not is_temporary_name(name))
+
+
+def _hash_fingerprint(stats):
+    """(content_sig, content_shape) from (name, size, mtime_ns) triples. Built as bytes with
+    os.fsencode: a file name that isn't valid UTF-8 (a Latin-1 name on Linux) arrives as a
+    str with surrogate characters, and str.encode() raises on those. For a valid UTF-8 name
+    the bytes, and so the hash, are the same as encoding the str."""
+    sig, shape = [], []
+    for name, size, mtime_ns in stats:
+        head = os.fsencode(name) + b"\0" + str(size).encode() + b"\0"
+        sig.append(head + str(mtime_ns).encode())
+        shape.append(head + str(mtime_ns % SHAPE_MODULO_NS).encode())
+    return (hashlib.sha1(b"\n".join(sorted(sig))).hexdigest(),
+            hashlib.sha1(b"\n".join(sorted(shape))).hexdigest())
+
+
+def content_fingerprint(files, audio_exts):
+    """(content_sig, content_shape) of a book folder's audio and image files, from a list of
+    its files (Paths). content_sig is a hash of the sorted (name, size, mtime_ns) triples;
+    names, not paths, so moving the folder on the same filesystem keeps it. Used to tell
+    "unchanged" from "changed" (spec 2026-11-18 section 8, folder-watch spec 4.1); not used
+    for identity. content_shape is the same with mtimes modulo 15 minutes (SHAPE_MODULO_NS).
+    (None, None) if a file can't be stat'ed (it vanished mid-scan)."""
     wanted = audio_exts | _IMAGE_EXTS
-    entries = []
+    stats = []
     try:
         for f in files:
-            if (f.suffix.lower() in wanted and not is_hidden_name(f.name)
-                    and not is_temporary_name(f.name)):
+            if _fingerprint_entry_wanted(f.name, wanted):
                 st = f.stat()
-                entries.append(b"\0".join((os.fsencode(f.name), str(st.st_size).encode(),
-                                           str(st.st_mtime_ns).encode())))
+                stats.append((f.name, st.st_size, st.st_mtime_ns))
+    except OSError:
+        return None, None
+    return _hash_fingerprint(stats)
+
+
+def content_sig(files, audio_exts):
+    """content_fingerprint's first half: the fingerprint, or None."""
+    return content_fingerprint(files, audio_exts)[0]
+
+
+def folder_fingerprint(folder, audio_exts):
+    """(content_sig, content_shape) of a folder, listed with os.scandir: one stat a file
+    instead of Path.iterdir's two, the same values as content_fingerprint (measured,
+    review/Report_261223_fingerprint_check_cost.md). None if the folder can't be listed;
+    (None, None) if a file vanished while it was read."""
+    wanted = audio_exts | _IMAGE_EXTS
+    stats = []
+    try:
+        it = os.scandir(folder)
     except OSError:
         return None
-    return hashlib.sha1(b"\n".join(sorted(entries))).hexdigest()
+    try:
+        with it:
+            for e in it:
+                if _fingerprint_entry_wanted(e.name, wanted) and e.is_file():
+                    st = e.stat()
+                    stats.append((e.name, st.st_size, st.st_mtime_ns))
+    except OSError:
+        return None, None
+    return _hash_fingerprint(stats)
+
+
+def is_readable_sig(sig):
+    """A stored fingerprint of a book whose files were all read: non-empty and without
+    UNREADABLE_MARK. The one test for "is this a real fingerprint" (Pryme, 2026-12-23: a
+    marked value is true as a string, and would have let a half-copied book in)."""
+    return bool(sig) and not sig.startswith(UNREADABLE_MARK)
+
+
+def stored_sig(sig, all_read):
+    """The value to store for a fingerprint taken at a read: the fingerprint itself if every
+    file was read, else marked (so an unreadable book doesn't look changed at every launch,
+    and doesn't look readable either). "" if there is no fingerprint."""
+    if not sig:
+        return ""
+    return sig if all_read else UNREADABLE_MARK + sig
+
+
+def fingerprint_unchanged(stored, current):
+    """True if a folder's current fingerprint matches what was stored at its last read,
+    marked or not. An empty or missing stored value never matches (read it once)."""
+    if not stored or not current:
+        return False
+    if stored.startswith(UNREADABLE_MARK):
+        return stored[len(UNREADABLE_MARK):] == current
+    return stored == current
 
 
 # Temporary names a copy writes under before renaming a file into place (folder-watch spec
@@ -387,14 +462,17 @@ class ScannerWorker(QObject):
         # written before waiting for anything else, so a rename never waits on an unrelated
         # copy. Folders sharing that fingerprint stay in the same batch, so the matcher's
         # uniqueness rule still sees all of them.
+        # A shape match counts too: the same files with their times moved by whole quarter
+        # hours (a FAT/exFAT drive after a DST or time-zone change; plan section 4).
         gone_sigs = set(db.get_content_sig_map(gone).values())
+        gone_shapes = set(db.get_content_shape_map(gone).values())
         first, rest, previous = [], [], {}
         for folder in new_dirs:
             state = self._folder_state(folder)
             if state is None:
                 continue
-            has_audio, sig, snap, unfinished = state
-            if has_audio and sig in gone_sigs:
+            has_audio, sig, snap, unfinished, shape = state
+            if has_audio and ((sig and sig in gone_sigs) or (shape and shape in gone_shapes)):
                 first.append(folder)
             else:
                 rest.append(folder)
@@ -405,13 +483,22 @@ class ScannerWorker(QObject):
         # a copy still being written (Pryme, 2026-12-23: a re-read of the first of two files
         # kept the book at 30 s), so it settles like a new folder and is re-read after.
         stored_sigs = db.get_content_sig_map([str(d) for d in reread_dirs])
+        stored_shapes = db.get_content_shape_map([str(d) for d in reread_dirs])
         reread_later = []
         for folder in reread_dirs:
             state = self._folder_state(folder)
             if state is None:
                 continue
-            _has_audio, sig, snap, unfinished = state
-            if sig and not unfinished and stored_sigs.get(str(folder)) == sig:
+            _has_audio, sig, snap, unfinished, shape = state
+            same = sig and stored_sigs.get(str(folder)) == sig
+            shifted = (not same and sig and shape
+                       and stored_shapes.get(str(folder)) == shape)
+            if not unfinished and (same or shifted):
+                if shifted:
+                    # The clock moved, the files didn't: keep the fingerprint current.
+                    db.set_fingerprints([(str(folder), sig, shape)])
+                    logger.warning(f"[FP-SHIFT] {str(folder)!r}: file times moved by whole "
+                                   f"quarter hours; fingerprint updated")
                 db.set_book_missing(str(folder), False)
                 result["unflagged"].append(str(folder))
                 logger.warning(f"[SMALL-SCAN] {str(folder)!r} is back, unchanged; unflagged")
@@ -598,7 +685,8 @@ class ScannerWorker(QObject):
         now = time.time()
         unreadable = set()
         for m in pending:
-            if m["path"] in known_paths or (m.get("content_sig") and m.get("duration")):
+            if m["path"] in known_paths or (is_readable_sig(m.get("content_sig"))
+                                            and m.get("duration")):
                 continue
             changed = last_change(m["path"])
             if (m.get("duration") and changed is not None
@@ -677,18 +765,18 @@ class ScannerWorker(QObject):
         return any(is_book_audio(f.name, self.AUDIO_EXTS) for f in folder.iterdir() if f.is_file())
 
     def _folder_state(self, folder):
-        """(has_audio, fingerprint, snapshot, unfinished) of a folder, or None if it can't
-        be listed (gone). The fingerprint (content_sig) is for matching gone rows; the
-        snapshot (folder_snapshot) for deciding the folder is finished."""
-        try:
-            files = [f for f in folder.iterdir() if f.is_file()]
-        except OSError:
+        """(has_audio, fingerprint, snapshot, unfinished, shape) of a folder, or None if it
+        can't be listed (gone). The fingerprint (content_sig) and shape (content_shape) are
+        for matching gone and flagged rows; the snapshot (folder_snapshot) for deciding the
+        folder is finished."""
+        fp = folder_fingerprint(folder, self.AUDIO_EXTS)
+        if fp is None:
             return None
         snap = folder_snapshot(folder, self.AUDIO_EXTS)
         if snap is None:
             return None
         has_audio, snapshot, unfinished = snap
-        return has_audio, content_sig(files, self.AUDIO_EXTS), snapshot, unfinished
+        return has_audio, fp[0], snapshot, unfinished, fp[1]
 
     def _ready_now(self, folders, previous):
         """The watcher's scan (wait=False): a folder goes in only if the watcher passed it
@@ -740,7 +828,7 @@ class ScannerWorker(QObject):
                     if state is None:
                         del tracked[path]
                         continue
-                    has_audio, _sig, snap, unfinished = state
+                    has_audio, _sig, snap, unfinished, _shape = state
                     if has_audio and not unfinished and previous.get(path) == (snap, False):
                         settled.append(folder)
                         del tracked[path]
@@ -1102,7 +1190,7 @@ class ScannerWorker(QObject):
 
         # The fingerprint is taken from file stats BEFORE the tags are read, so a file that
         # changes during the read differs from the stored value next time (it is re-read).
-        sig = content_sig(all_files, extensions)
+        sig, shape = content_fingerprint(all_files, extensions)
         all_read = True
 
         duration = 0.0
@@ -1367,9 +1455,11 @@ class ScannerWorker(QObject):
             "title": title, "author": author,
             "narrator": narrator, "duration": duration, "cover_path": cover_path,
             "year": tag_year,
-            # "" (not None) when a file couldn't be read, so the stored value is cleared
-            # rather than kept: an unreadable book must not look up to date.
-            "content_sig": sig if (sig and all_read) else "",
+            # Marked when a file couldn't be read (stored_sig): the book doesn't look
+            # readable, yet isn't re-read at every check while its files stay the same.
+            # "" (not None) if there is no fingerprint, so the stored value is cleared.
+            "content_sig": stored_sig(sig, all_read),
+            "content_shape": shape if sig else None,
             "book_files": files_for_db,
             # The one audio file's name (single-file books): its layout for a position
             # conversion (relink.convert_position).

@@ -92,13 +92,19 @@ def test_different_after_a_cover_change(tmp_path):
     assert _folder_sig(book) != before, "a removed cover counts too"
 
 
-def test_empty_when_an_audio_file_cannot_be_read(tmp_path):
+def test_marked_when_an_audio_file_cannot_be_read(tmp_path):
+    """Plan_261223 section 3: "!" + the fingerprint, not "", so the book isn't re-read at
+    every check while its files stay the same, and isn't readable either."""
     db, _, book = _library(tmp_path)
     _scan(db)
     assert _sig(db, book)
     (book / "03.mp3").write_bytes(b"\x00")          # not audio mutagen can read
     _scan(db, force=True)
-    assert _sig(db, book) == "", "an unreadable file clears the stored value"
+    stored = _sig(db, book)
+    assert stored == "!" + _folder_sig(book)
+    assert not scanner_mod.is_readable_sig(stored)
+    assert scanner_mod.fingerprint_unchanged(stored, _folder_sig(book))
+    assert db.get_content_sig_map([str(book)]) == {}, "a marked value isn't a fingerprint"
 
 
 def test_taken_before_the_tags_are_read(tmp_path, monkeypatch):

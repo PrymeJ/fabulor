@@ -277,6 +277,10 @@ class LibraryDB:
             # for change-aware scanning; never used for identity.
             if "content_sig" not in col_names:
                 conn.execute("ALTER TABLE books ADD COLUMN content_sig TEXT")
+            # content_shape: the same fingerprint with mtimes modulo 15 minutes, so a
+            # FAT/exFAT clock shift doesn't read as a change (Plan_261223 section 4).
+            if "content_shape" not in col_names:
+                conn.execute("ALTER TABLE books ADD COLUMN content_shape TEXT")
 
             # st_dev / fs_id: which filesystem a location was on at its last walk
             # that found folders. An EMPTY location counts as reachable only if
@@ -397,8 +401,10 @@ class LibraryDB:
             "progress": book_data.get("progress"),
             "cover_path": book_data.get("cover_path"),
             "year": book_data.get("year"),
-            # None keeps the stored fingerprint; "" clears it (a file couldn't be read).
+            # None keeps the stored fingerprint; "" clears it; "!"+sig marks a book whose
+            # files couldn't all be read (scanner.stored_sig).
             "content_sig": book_data.get("content_sig"),
+            "content_shape": book_data.get("content_shape"),
         }
 
         cleaned = {
@@ -408,8 +414,8 @@ class LibraryDB:
         # COALESCE(:progress, 0) ensures new records start at 0 if no progress is supplied.
         # COALESCE(excluded.progress, books.progress) ensures updates don't overwrite saved progress with NULL.
         query = """
-            INSERT INTO books (path, folder_name_raw, title, author, narrator, duration, progress, cover_path, year, content_sig)
-            VALUES (:path, :folder_name_raw, :title, :author, :narrator, :duration, COALESCE(:progress, 0), :cover_path, :year, :content_sig)
+            INSERT INTO books (path, folder_name_raw, title, author, narrator, duration, progress, cover_path, year, content_sig, content_shape)
+            VALUES (:path, :folder_name_raw, :title, :author, :narrator, :duration, COALESCE(:progress, 0), :cover_path, :year, :content_sig, :content_shape)
             ON CONFLICT(path) DO UPDATE SET
                 folder_name_raw=COALESCE(excluded.folder_name_raw, books.folder_name_raw),
                 title=CASE WHEN books.title_locked THEN books.title ELSE excluded.title END,
@@ -420,6 +426,7 @@ class LibraryDB:
                 cover_path=excluded.cover_path,
                 year=CASE WHEN books.year_locked THEN books.year ELSE COALESCE(excluded.year, books.year) END,
                 content_sig=COALESCE(excluded.content_sig, books.content_sig),
+                content_shape=COALESCE(excluded.content_shape, books.content_shape),
                 is_deleted=0,
                 is_excluded=CASE WHEN books.is_excluded THEN 1 ELSE 0 END,
                 is_missing=0
@@ -433,8 +440,8 @@ class LibraryDB:
         if not book_data_list:
             return
         query = """
-            INSERT INTO books (path, folder_name_raw, title, author, narrator, duration, progress, cover_path, year, content_sig)
-            VALUES (:path, :folder_name_raw, :title, :author, :narrator, :duration, COALESCE(:progress, 0), :cover_path, :year, :content_sig)
+            INSERT INTO books (path, folder_name_raw, title, author, narrator, duration, progress, cover_path, year, content_sig, content_shape)
+            VALUES (:path, :folder_name_raw, :title, :author, :narrator, :duration, COALESCE(:progress, 0), :cover_path, :year, :content_sig, :content_shape)
             ON CONFLICT(path) DO UPDATE SET
                 folder_name_raw=COALESCE(excluded.folder_name_raw, books.folder_name_raw),
                 title=CASE WHEN books.title_locked THEN books.title ELSE excluded.title END,
@@ -445,6 +452,7 @@ class LibraryDB:
                 cover_path=excluded.cover_path,
                 year=CASE WHEN books.year_locked THEN books.year ELSE COALESCE(excluded.year, books.year) END,
                 content_sig=COALESCE(excluded.content_sig, books.content_sig),
+                content_shape=COALESCE(excluded.content_shape, books.content_shape),
                 is_deleted=0,
                 is_excluded=CASE WHEN books.is_excluded THEN 1 ELSE 0 END,
                 is_missing=0
@@ -456,6 +464,7 @@ class LibraryDB:
                 "narrator": d.get("narrator"), "duration": d.get("duration"),
                 "progress": d.get("progress"), "cover_path": d.get("cover_path"),
                 "year": d.get("year"), "content_sig": d.get("content_sig"),
+                "content_shape": d.get("content_shape"),
             }.items()}
             for d in book_data_list
         ]
@@ -2071,16 +2080,56 @@ class LibraryDB:
                 [(p,) for p in paths]
             )
 
+    # A readable fingerprint in SQL: what scanner.is_readable_sig says in Python (non-empty,
+    # without the "!" mark of a book whose files couldn't all be read).
+    _READABLE_SIG_SQL = ("content_sig IS NOT NULL AND content_sig <> '' "
+                         "AND substr(content_sig, 1, 1) <> '!'")
+
     def get_content_sig_map(self, paths) -> dict:
-        """path -> content_sig for the given paths that have a non-empty one ("" and NULL
-        both mean no fingerprint). Used by the small scan to spot a renamed folder."""
+        """path -> content_sig for the given paths whose fingerprint is readable ("", NULL
+        and a "!"-marked value are not). Used by the small scan to spot a renamed folder
+        and a flagged book back unchanged."""
         wanted = set(paths)
         if not wanted:
             return {}
         with self._get_conn() as conn:
-            rows = conn.execute("SELECT path, content_sig FROM books "
-                                "WHERE content_sig IS NOT NULL AND content_sig <> ''").fetchall()
+            rows = conn.execute("SELECT path, content_sig FROM books WHERE "
+                                + self._READABLE_SIG_SQL).fetchall()
         return {p: s for p, s in rows if p in wanted}
+
+    def get_content_shape_map(self, paths) -> dict:
+        """path -> content_shape for the given paths with a readable fingerprint and a
+        shape: get_content_sig_map's twin for a clock-shifted folder (Plan_261223 4)."""
+        wanted = set(paths)
+        if not wanted:
+            return {}
+        with self._get_conn() as conn:
+            rows = conn.execute("SELECT path, content_shape FROM books WHERE content_shape "
+                                "IS NOT NULL AND " + self._READABLE_SIG_SQL).fetchall()
+        return {p: s for p, s in rows if p in wanted}
+
+    def get_fingerprint_rows(self, locations=None) -> list:
+        """[{id, path, content_sig, content_shape, last_played}] of every book that is not
+        deleted or missing, for the change check (Plan_261223 section 1). Excluded books
+        are included: a re-read keeps them excluded. ``locations``: only those under them."""
+        with self._get_conn() as conn:
+            rows = conn.execute(
+                "SELECT id, path, content_sig, content_shape, last_played FROM books "
+                "WHERE is_deleted = 0 AND is_missing = 0").fetchall()
+        out = [dict(r) for r in rows]
+        if locations is not None:
+            prefixes = [loc if loc.endswith(os.sep) else loc + os.sep for loc in locations]
+            out = [r for r in out if any(r["path"].startswith(p) for p in prefixes)]
+        return out
+
+    def set_fingerprints(self, triples) -> None:
+        """[(path, content_sig, content_shape)]: rewrite stored fingerprints without a
+        re-read (a clock shift on a FAT drive, or a shape seeded for an unchanged book)."""
+        if not triples:
+            return
+        with self._get_conn() as conn:
+            conn.executemany("UPDATE books SET content_sig = ?, content_shape = ? "
+                             "WHERE path = ?", [(sig, shape, p) for p, sig, shape in triples])
 
     def get_recently_added_book_paths(self, days) -> list:
         """Paths of books whose row was added within ``days`` (date_added is UTC, like
