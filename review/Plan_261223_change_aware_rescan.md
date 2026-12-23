@@ -281,3 +281,17 @@ Step 6 is not built.
   38 ms a folder); the warm run after it 0.189 s.
 - **The FAT/exFAT shift handling has not been tested on a real drive**, only with synthetic
   stats (section 4).
+
+## Fixes after live checks (2026-12-23 evening and 2026-12-24)
+
+- **Rescan and fresh edits:** `is_copying`'s 60 s rule was wrong for a Rescan (people edit a
+  tag and press Rescan at once). A Rescan snapshots recently touched folders twice, 2 s apart
+  (`settle_recent`); held still with no temporary file means changed and re-read now, left
+  unsettled for the watcher. The launch pass and single-book check keep the 60 s rule.
+- **Book Detail:** shows a re-read for whichever book it holds, keeps its cover (resolved from
+  the active cover), and polls its book every 3 s while open (`ChangeCheck.watch_open`), with
+  the same 2 s settle; an edit shows in about 3.5 s offscreen.
+- **Covers:** thumbnails are written only when their bytes differ; re-read books with a new
+  thumbnail go through `covers_changed` and are reloaded in place, Library open or closed,
+  after small and Full scans; Stats and Tags follow from the shared cache.
+- **The loaded book's Library row** waits for the queued row update while the Library is open.

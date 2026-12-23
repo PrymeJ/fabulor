@@ -27,6 +27,18 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
   See `review/Spec_261030_settings_close_hover_leak.md`.
   When adding a new tripwire, add its tag here.
 
+### Change check fixes of 2026-12-23/24: live tests pending (Pryme, next session)
+- [2026-12-24] Seven fixes from Pryme's live checks are pushed but not yet live-tested (see
+  SESSION.md 2026-12-24 Session 1): Rescan right after an edit says "1 changed"; Book Detail
+  shows re-reads, keeps its cover and updates every 3 s while open; a replaced cover reaches
+  the Library closed, open and after a Full scan; the loaded book's row waits for the pointer;
+  the "Cancel scan" tooltip stays above the banner through a Full scan (checked offscreen
+  only).
+- [2026-12-24] `tests/test_app_tooltip.py::test_own_wake_shows_without_qt_tooltip_event`
+  fails when run on its own (`assert tip.isVisible()`), at commits from before these fixes
+  too, and passes in the full suite. Cause not looked into; likely depends on test order or
+  the pointer's position.
+
 ### Move the other five panels' backdrop grab to move-aside too (deferred by Pryme — regression risk)
 - [2026-10-20] `TransportBarBlurOverlay._grab_and_blur` now excludes Book Detail from its grab by
   moving it aside (`exclude_by_move`, `06407e3`) instead of hiding it — a hide runs the panel's real

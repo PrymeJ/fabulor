@@ -1,3 +1,49 @@
+## Session Summary — 2026-12-24 Session 1 — fixes from Pryme's live checks of the change check
+
+Branch `feature/book-identity`, all pushed. Covers two rounds of fixes found in the real app:
+three on the evening of 2026-12-23 after Session 5, and four today. Each fix has its own commit
+and a real-app test shown to fail without it; the four today use books with real embedded
+cover art (`set_tags`/`cover_jpeg`/`colour_of` in `tests/realapp_driver.py`). The full suite
+passed before the push.
+
+**2026-12-23 evening (`532a29a`, `ba58337`, `e6d5d52`):**
+- A Rescan right after a tag edit said "1 still copying". A Rescan now snapshots its recently
+  touched folders twice, 2 s apart (`freshness.settle_recent`, one wait for all of them): a
+  folder that held still with no temporary file is re-read and counted as changed, and its
+  re-read is left unsettled so the watcher still re-checks it (`result["recent"]`,
+  `RereadQueue.add(unsettled=)`). The launch pass and single-book check are unchanged.
+- Book Detail showed old values after a re-read unless its book was the loaded one
+  (`MainWindow._on_detail_book_reread`).
+- A re-read of the loaded book re-sorted an open Library at once, moving the row under a
+  moving pointer ("Book 518" became "Book 519"). With the Library open the queued row update
+  now handles it.
+- Also: a stray local `import shutil` in the test driver had broken five earlier real-app
+  scenarios since step 4 (`667be3c`); I pushed once before reading the suite's result.
+
+**Today (`7eb7d4e`, `e459964`, `2843066`, `63fbfdf`):**
+- **Book Detail lost its cover after a re-read:** `on_book_reread` passed the folder to
+  `_refresh_header_cover`, which wants an image file. Now `_reload_header_cover` resolves the
+  active cover as `load_book` does, and keeps the picture showing if loading fails.
+- **A changed cover didn't reach a closed Library** (nor after reopening, nor after a Full
+  scan). The scanner now writes a thumbnail only when its bytes differ and reports re-read
+  books with a new thumbnail through `covers_changed` (small and Full scans). The Library
+  reloads those in place, a few per tick (`reload_covers_in_place`): the old picture stays
+  until the new one arrives. Stats repaints from the shared cache (`on_cover_reloaded`), an
+  open Tags panel rebuilds. Relinked covers go the same way instead of being evicted first. A
+  Full scan no longer rewrites every thumbnail.
+- **Book Detail now updates while open:** `ChangeCheck.watch_open` checks its book every 3 s
+  on the checker thread, without the 30 s limit, paused during animations; a recently touched
+  change gets the 2 s settle on a short thread, then a re-read. Stops when the panel closes.
+  Offscreen: an edit shows in about 3.5 s.
+- **The "Cancel scan" tooltip flickered:** every progress message raised the banner over it.
+  `app_tooltip.raise_overlay` raises the banner only when a visible sibling other than the
+  tooltip is above it, and lifts the tooltip back. Offscreen: above the banner through 48
+  progress messages (below for all 49 before). Not yet checked live.
+
+**Open:** `tests/test_app_tooltip.py::test_own_wake_shows_without_qt_tooltip_event` fails
+when run alone, at older commits too, and passes in the full suite (TODO.md). Live tests of
+today's fixes are next session.
+
 ## Session Summary — 2026-12-23 Session 5 — the change check and the change-aware Rescan
 
 Branch `feature/book-identity`. Built from `review/Plan_261223_change_aware_rescan.md` with
