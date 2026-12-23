@@ -1407,12 +1407,15 @@ class LibraryPanel(QFrame):
         """The 0.5 s after a row update moved visible rows: a press is swallowed, and so is
         its release, whenever it comes. A release let through on its own, after the window,
         could arm a click-to-filter on an author's name for the next click (Pryme,
-        2026-12-23). A release whose press got through is never swallowed."""
+        2026-12-23). A release whose press got through is never swallowed, and a press that
+        gets through clears a release still due: if the swallowed press's release never
+        arrived, the next real click must not lose its release."""
         kind = event.type()
         if kind in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick):
             if time.monotonic() < self._click_block_until:
                 self._swallow_release = True
                 return True
+            self._swallow_release = False
             return False
         if kind == QEvent.Type.MouseButtonRelease and self._swallow_release:
             self._swallow_release = False

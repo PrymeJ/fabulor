@@ -202,3 +202,27 @@ def test_a_swallowed_press_takes_its_release_with_it(qapp, monkeypatch):
     now[0] = 100.2
     panel._click_block_until = 100.5
     assert not swallows(R)                   # a release whose press got through: kept
+
+
+def test_a_lost_release_does_not_eat_the_next_click(qapp, monkeypatch):
+    """Pryme, 2026-12-23: if a swallowed press's release never arrives (the pointer left the
+    window holding the button), the next press that gets through clears the pending release,
+    so that click's release isn't swallowed."""
+    from types import SimpleNamespace
+    from PySide6.QtCore import QEvent, QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+    from fabulor.ui import library as lib
+    from fabulor.ui.library import LibraryPanel
+
+    def ev(kind):
+        return QMouseEvent(kind, QPointF(5, 5), QPointF(5, 5), Qt.MouseButton.LeftButton,
+                           Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+    now = [100.0]
+    monkeypatch.setattr(lib.time, "monotonic", lambda: now[0])
+    panel = SimpleNamespace(_click_block_until=100.5, _swallow_release=False)
+    swallows = lambda kind: LibraryPanel._click_block_swallows(panel, ev(kind))
+    P, R = QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease
+    assert swallows(P)                       # swallowed; its release never comes
+    now[0] = 102.0
+    assert not swallows(P)                   # a real click later
+    assert not swallows(R)                   # ...keeps its release
