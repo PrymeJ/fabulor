@@ -245,6 +245,19 @@ def test_batches_of_twenty_one_at_a_time():
     assert q.pump() == paths[40:]
 
 
+def test_recently_touched_books_are_not_passed_as_settled():
+    sc = _Scanner()
+    q = RereadQueue(sc)
+    q.add(["/l/a", "/l/b", "/l/c"], front=True, unsettled=["/l/b"])
+    assert q.pump() == ["/l/a", "/l/b", "/l/c"]
+    assert sc.requests[0]["reread_settled"] == ["/l/a", "/l/c"]
+    q.on_result({"reread": ["/l/a", "/l/b", "/l/c"]})
+    sc.busy = False
+    q.add(["/l/b"])                                 # a later, ordinary re-read is settled
+    q.pump()
+    assert sc.requests[1]["reread_settled"] == ["/l/b"]
+
+
 def test_a_stopped_batch_goes_back_to_the_front():
     sc = _Scanner()
     q = RereadQueue(sc)

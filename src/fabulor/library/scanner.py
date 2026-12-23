@@ -462,7 +462,9 @@ class ScannerWorker(QObject):
                               "check_all": self._check_all},
                   # A Rescan's fingerprint check: books to re-read, books still being
                   # written, and the locations that couldn't be reached.
-                  "changed": [], "copying": [], "unreachable": []}
+                  # "recent": changed books touched within COPYING_RECENT_S that held still
+                  # (also in "changed"); their re-read isn't settled.
+                  "changed": [], "copying": [], "unreachable": [], "recent": []}
 
         listed, skipped, new_dirs, reread_dirs, walked = self._list_locations(
             db, locations, known_paths, flagged)
@@ -596,15 +598,18 @@ class ScannerWorker(QObject):
         """A Rescan's change check: every known book under ``locations`` (reachable), not
         read by this scan, against its stored fingerprint (freshness.check_folder, the same
         judgement as the launch pass). Clock-shifted fingerprints and missing shapes are
-        stored here; changed books go to result["changed"] or, while still being written,
+        stored here; changed books go to result["changed"]. Those touched within
+        COPYING_RECENT_S are snapshotted twice, RESCAN_SETTLE_S apart, with one wait for all
+        of them: held still with no temporary file, they are changed too (and listed in
+        result["recent"], so their re-read isn't settled); still changing, they go to
         result["copying"]. Returns False if the scan was stopped."""
-        from .freshness import check_folder
+        from .freshness import check_folder, settle_recent
         read = (set(result["inserted"]) | set(result["reread"])
                 | {new for _, _, new in result["relinked"]} | set(result["flagged"]))
         rows = [r for r in db.get_fingerprint_rows(locations=sorted(locations))
                 if r["path"] not in read]
         stop = lambda: not self._running.is_set()
-        writes = []
+        writes, recent = [], []
         for r in rows:
             if stop():
                 return False
@@ -617,9 +622,18 @@ class ScannerWorker(QObject):
                                f"hours; fingerprint updated, no re-read")
                 writes.append((r["path"], data[0], data[1], r["content_sig"]))
             elif kind == "changed":
-                result["copying" if data else "changed"].append(r["path"])
+                (recent if data else result["changed"]).append(r["path"])
         if writes:
             db.set_fingerprints(writes)
+        if recent:
+            # Touched recently (a tag just edited, or a copy): one short wait for all of them.
+            settled = settle_recent(recent, self.AUDIO_EXTS, stop=stop)
+            if settled is None:
+                return False
+            held, moving = settled
+            result["changed"].extend(held)
+            result["recent"] = held
+            result["copying"].extend(moving)
         logger.warning(f"[RESCAN-CHECK] {len(rows)} book(s) checked: "
                        f"{len(result['changed'])} changed, {len(result['copying'])} still "
                        f"being written")

@@ -118,9 +118,10 @@ class ChangeCheck(QObject):
         if paths:
             self._watcher.recheck_changed(list(paths))
 
-    def reread_now(self, paths):
-        """Re-read these books first (a Rescan's changed books), in batches."""
-        self.rereads.add(list(paths), front=True)
+    def reread_now(self, paths, unsettled=()):
+        """Re-read these books first (a Rescan's changed books), in batches. ``unsettled``:
+        those touched recently, which the watcher still re-checks after their re-read."""
+        self.rereads.add(list(paths), front=True, unsettled=unsettled)
         if paths and not self._timer.isActive() and not self._stopped:
             self._timer.start()
 

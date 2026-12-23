@@ -31,6 +31,10 @@ logger = logging.getLogger(__name__)
 # A changed folder touched this recently, or holding a temporary file, may still be being
 # written: it goes to the watcher's re-check instead of an immediate re-read (Pryme).
 COPYING_RECENT_S = 60.0
+# A Rescan's recently touched folders: two snapshots this far apart. One that held still with
+# no temporary file is re-read at once, a folder still changing waits for the watcher
+# (Pryme, 2026-12-23: people edit a tag and press Rescan straight away).
+RESCAN_SETTLE_S = 2.0
 # A folder slower than this is on slow media; if the playing book shares its device, the
 # checker then sleeps as long again, so it takes at most half the drive's time.
 SLOW_FOLDER_S = 0.020
@@ -63,6 +67,26 @@ def is_copying(folder, audio_exts, now=None):
         return True
     changed = last_change(folder)
     return changed is None or now - changed < COPYING_RECENT_S
+
+
+def settle_recent(paths, audio_exts, wait_s=None, stop=None):
+    """(held, moving) for a Rescan's recently touched folders: every folder snapshotted, one
+    wait of ``wait_s`` (RESCAN_SETTLE_S) for all of them, then snapshotted again. ``held``:
+    the same both times, readable and with no temporary file; the rest are ``moving``.
+    None if ``stop`` returned True during the wait."""
+    wait_s = RESCAN_SETTLE_S if wait_s is None else wait_s
+    first = {p: folder_snapshot(p, audio_exts) for p in paths}
+    end = time.monotonic() + wait_s
+    while time.monotonic() < end:
+        if stop is not None and stop():
+            return None
+        time.sleep(min(0.1, max(0.0, end - time.monotonic())))
+    held, moving = [], []
+    for p in paths:
+        a, b = first[p], folder_snapshot(p, audio_exts)
+        ok = a is not None and b is not None and not b[2] and a[1] == b[1]
+        (held if ok else moving).append(p)
+    return held, moving
 
 
 def check_folder(path, stored_sig, stored_shape, audio_exts, stop=None, now=None):
@@ -308,8 +332,12 @@ class RereadQueue:
         self._paths = deque()
         self._waiting = set()
         self._in_flight = set()
+        self._unsettled = set()
 
-    def add(self, paths, front=False):
+    def add(self, paths, front=False, unsettled=()):
+        """``unsettled``: books among ``paths`` touched recently (a Rescan's): their re-read
+        isn't passed as settled, so the watcher still re-checks them."""
+        self._unsettled.update(set(unsettled) & set(paths))
         new = [p for p in paths if p not in self._waiting and p not in self._in_flight]
         if front:
             for p in reversed(new):
@@ -338,13 +366,15 @@ class RereadQueue:
                        f"{len(self._paths)} waiting")
         self._scanner.start_small(locations=[], ready={}, wait=False, flag_gone=None,
                                   reread={p: REREAD_NOW for p in batch},
-                                  reread_settled=batch)
+                                  reread_settled=[p for p in batch
+                                                  if p not in self._unsettled])
         return batch
 
     def on_result(self, result):
         reread = [p for p in result.get("reread", []) if p in self._in_flight]
         skipped = [p for p in result.get("reread_skipped", []) if p in self._in_flight]
         self._in_flight -= set(reread) | set(skipped)
+        self._unsettled -= set(reread) | set(skipped)
         return reread, skipped
 
     def on_finished(self, _processed, cancelled):
@@ -367,8 +397,10 @@ class RereadQueue:
         self._paths = deque(p for p in self._paths if p not in paths)
         self._waiting -= paths
         self._in_flight -= paths
+        self._unsettled -= paths
 
     def clear(self):
         self._paths.clear()
         self._waiting.clear()
         self._in_flight.clear()
+        self._unsettled.clear()

@@ -629,6 +629,14 @@ def test_a_rescan_reports_its_result_with_the_full_scan_link(tmp_path_factory):
     assert r["right_click_full"]
 
 
+def test_a_rescan_right_after_a_tag_edit_says_changed(tmp_path_factory):
+    r = _run("rescan_edit_at_once", tmp_path_factory)
+    assert r["link_shown"] and r["text"] == "1 changed", r
+    assert r["title"] == "Edited Title", "re-read before the banner"
+    assert r["watcher_rechecks"], "its re-read isn't settled: the watcher re-checks it"
+    assert r["took_s"] >= 2.0
+
+
 def test_the_launch_pass_at_5000_books(tmp_path_factory):
     """Plan_261223 step 7. OFFSCREEN timings (they read ~25% high for widget work); the
     numbers are written to CHECK_SCALE_DUMP for the as-built notes."""

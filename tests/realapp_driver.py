@@ -1255,6 +1255,31 @@ def main():
             wait_until(lambda: not mw.scanner.is_full_scan_running(), 60)
             mw.close()
 
+        elif kind == "edit_at_once":
+            # Fix 1 (Pryme, 2026-12-23): edit a tag and press Rescan straight away. The
+            # folder is seconds old but holds still, so it is re-read now and the banner says
+            # "1 changed", not "1 still copying". The watcher still re-checks it afterwards.
+            from mutagen.id3 import ID3, TIT2
+            freshness.COPYING_RECENT_S = 60.0          # the real rule
+            a = make_book("A - Edited", 1, 2)
+            make_book("B - Same", 1, 2)
+            ScannerWorker(str(db.db_path)).run_scan()
+            mw = start()
+            mw.change_check._launch_done = True
+            settle(0.5)
+            tags = ID3()
+            tags.add(TIT2(encoding=3, text="Edited Title"))
+            tags.save(os.path.join(a, "01.mp3"))
+            ctl = mw.library_controller
+            t0 = time.monotonic()
+            ctl._on_rescan_clicked()
+            out["link_shown"] = wait_until(lambda: mw._banner_link is not None, 60)
+            out["took_s"] = round(time.monotonic() - t0, 2)
+            out["text"] = (mw._banner_link or {}).get("text")
+            out["title"] = db.get_book(a).title
+            out["watcher_rechecks"] = a in mw.folder_watcher.core._rechecks
+            mw.close()
+
     elif scenario == "watch_reread_loaded_panel":
         # Item 7: a watcher re-read of the loaded book while a panel is open is held until
         # no panel is open (Pryme: the Library mustn't close by itself). Meanwhile the saved

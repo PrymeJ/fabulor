@@ -219,7 +219,7 @@ class LibraryController(QObject):
             s["pending"] = set(changed)
             s["copying"] |= set(copying)
             if changed:
-                self.change_check.reread_now(changed)
+                self.change_check.reread_now(changed, unsettled=result.get("recent", []))
             if copying:
                 self.change_check.recheck(copying)
             logger.warning(f"[RESCAN] scan done: {len(changed)} changed to re-read, "

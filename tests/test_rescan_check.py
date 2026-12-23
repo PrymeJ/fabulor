@@ -32,6 +32,7 @@ def test_check_all_reports_changed_and_copying_books(tmp_path, monkeypatch):
     # A's new file is a second old by the check (ctime can't be backdated); C still has a
     # temporary file, so it counts as being written whatever its age.
     monkeypatch.setattr(freshness, "COPYING_RECENT_S", 0.5)
+    monkeypatch.setattr(freshness, "RESCAN_SETTLE_S", 0.2)
     time.sleep(1.0)
     worker = _small(db, check_all=True)
     got = _results(worker)
@@ -45,6 +46,48 @@ def test_check_all_reports_changed_and_copying_books(tmp_path, monkeypatch):
     # The clock shift is stored without a re-read.
     new_sig, shape = folder_fingerprint(d, worker.AUDIO_EXTS)
     assert db.get_content_sig_map([str(d)])[str(d)] == new_sig != old
+
+
+def test_a_tag_edited_just_before_a_rescan_is_changed_not_copying(tmp_path, monkeypatch):
+    """Pryme, 2026-12-23: edit a tag, press Rescan at once. The folder is seconds old but
+    holds still over the short wait, so it is re-read now ("1 changed"), and its re-read is
+    left unsettled so the watcher still re-checks it."""
+    db, loc, books = _library(tmp_path, ("A - Edited", "B - Same"))
+    a, _ = books
+    _write_mp3(a / "01.mp3", 41)                    # rewritten just now
+    monkeypatch.setattr(freshness, "RESCAN_SETTLE_S", 0.3)
+    worker = _small(db, check_all=True)
+    got = _results(worker)
+    t0 = time.monotonic()
+    worker.run_small_scan()
+    r = got[0]
+    assert r["changed"] == [str(a)] and r["copying"] == []
+    assert r["recent"] == [str(a)]
+    assert time.monotonic() - t0 >= 0.3
+
+
+def test_a_folder_still_changing_over_the_wait_is_copying(tmp_path, monkeypatch):
+    import threading
+    db, loc, books = _library(tmp_path, ("A - Growing", "B - Edited"))
+    a, b = books
+    _write_mp3(a / "03.mp3", 40)
+    _write_mp3(b / "01.mp3", 41)
+    monkeypatch.setattr(freshness, "RESCAN_SETTLE_S", 0.6)
+
+    def grow():                                     # A's new file keeps growing
+        for _ in range(5):
+            time.sleep(0.1)
+            with open(a / "03.mp3", "ab") as f:
+                f.write(b"\0" * 512)
+    worker = _small(db, check_all=True)
+    got = _results(worker)
+    t = threading.Thread(target=grow)
+    t.start()
+    worker.run_small_scan()
+    t.join()
+    r = got[0]
+    assert r["copying"] == [str(a)]
+    assert r["changed"] == [str(b)] and r["recent"] == [str(b)]
 
 
 def test_without_check_all_nothing_is_compared(tmp_path):
