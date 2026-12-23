@@ -28,6 +28,5 @@ if __name__ == "__main__":
     for _fn in PLACEHOLDER_FONT_FILES:
         QFontDatabase.addApplicationFont(os.path.join(_FONTS_DIR, _fn))
     locale.setlocale(locale.LC_NUMERIC, "C")  # after Qt, not before
-    window = MainWindow()
-    window.show()
+    window = MainWindow()          # shows itself, possibly after the launch scan (spec 5.2)
     sys.exit(app.exec())

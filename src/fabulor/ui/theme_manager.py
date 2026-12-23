@@ -1457,7 +1457,9 @@ class ThemeManager(QObject):
             self._pending_fade_call = (theme_name, save, fade_ms, hover, user_initiated, bypass_panel_open_guard)
             return
 
-        if not hasattr(self, '_fade_anim'):
+        if not hasattr(self, '_fade_anim') or getattr(self.main_window, '_reveal_pending', False):
+            # The window hasn't been shown yet: a launch held back for the small scan
+            # (MainWindow._reveal_window) applies its book's cover theme like any launch.
             # Called before initialize_fade_overlay (e.g. on startup cover load) — apply
             # silently and FULLY SYNCHRONOUSLY (both the fast visible half and the
             # deferred invisible half + TAIL). At startup nothing is animating or

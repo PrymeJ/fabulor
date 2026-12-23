@@ -211,6 +211,34 @@ def test_a_last_played_book_moved_while_closed_is_restored(tmp_path_factory):
     _positions_held(r, ("before_close", "after_launch", "after_restore", "after_quit"))
 
 
+def test_a_book_relinked_in_time_opens_the_window_on_it(tmp_path_factory):
+    """Pryme, 2026-12-23: no carousel flash before a moved last-played book. The window
+    waits for the launch scan and opens straight into the player with the book."""
+    r = _run("launch_moved", tmp_path_factory)
+    assert r["visible_after_init"] is False, "held back while the scan runs"
+    assert r["shown"]["file"].endswith("A - Moved (Unabridged)"), r["shown"]
+    assert r["shown"]["at"] < 1.6 and r["no_book_screen_while_shown"] == [], r["shown"]
+    assert r["paused"] is True and r["time_pos"] == 100.0
+
+
+def test_a_scan_slower_than_the_limit_shows_the_carousel_then_restores(tmp_path_factory):
+    """The scan takes 3 s: the window opens with the carousel at the 1.5 s limit, the scan
+    carries on, and the late relink restores the book as before."""
+    r = _run("launch_slow", tmp_path_factory)
+    assert r["visible_after_init"] is False
+    assert 1.4 <= r["shown"]["at"] < 2.5 and r["shown"]["file"] == "", r["shown"]
+    assert r["no_book_screen_while_shown"], "the no-book screen, as on any no-book launch"
+    assert r["restored"] and r["current_file_is"] == "moved" and r["paused"] is True
+    assert r["flow_done_before_refresh"]
+    _positions_held(r, ("after_launch", "after_restore", "after_quit"))
+
+
+def test_a_launch_with_nothing_armed_shows_the_window_at_once(tmp_path_factory):
+    r = _run("launch_nothing_changed", tmp_path_factory)
+    assert r["visible_after_init"] is True and r["restore_armed"] is False
+    assert r["no_book_screen_while_shown"] == [] and r["shown"]["file"].endswith("A - Moved")
+
+
 def test_a_launch_with_nothing_changed_writes_refreshes_and_shows_nothing(tmp_path_factory):
     r = _run("launch_nothing_changed", tmp_path_factory)
     assert "scan_finished" in r["events"], "the launch scan ran"

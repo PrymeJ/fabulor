@@ -85,6 +85,9 @@ _SPEED_NUDGE_THROTTLE_S = 0.12
 # adjust independently after live testing.
 _CHAPTER_NUDGE_THROTTLE_S = 0.15
 _LONG_SKIP_THROTTLE_S = 0.18
+# The longest a launch holds the window back for the small scan to relink a moved last-played
+# book (folder-watch spec 5.2, Pryme 2026-12-23). After it the window shows the carousel.
+_LAUNCH_REVEAL_WAIT_MS = 1500
 
 # How long after a physical MouseButtonPress a TabFocusReason focus event is still attributed to
 # that press rather than to real keyboard navigation — see _update_focus_marker's MODALITY
@@ -679,16 +682,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         # Restore last played book if it exists
         last_book = restorable_last_book(self.db, self.config)
         if last_book:
-            self.current_file = last_book
-            # No switch SM involvement at startup: phase stays IDLE (in_deadzone False),
-            # so there is no deadzone to clear here.
-            self._note_player_load(self.current_file)
-            # Seed the saved position the way _restore_position reads it (config, then the
-            # DB): if this load fails, the failed-open guard must hold it, not 0.0.
-            self._last_saved_pos = self._stored_position(self._current_book_id())
-            self.player.load_book(self.current_file)
-            self.player.ungate_play()
-            self.library_panel.set_playing_path(self.current_file)
+            self._load_launch_book(last_book)
         else:
             self._launch_restore = self._moved_last_book_id()
         self.chapter_list_widget.set_player(self.player)
@@ -778,7 +772,13 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         except Exception:
             pass
 
-        self.show()
+        # A moved last-played book: the window waits for the launch scan, up to
+        # _LAUNCH_REVEAL_WAIT_MS, so it can open straight into the book (Pryme, 2026-12-23).
+        self._reveal_pending = self._launch_restore is not None
+        if self._reveal_pending:
+            QTimer.singleShot(_LAUNCH_REVEAL_WAIT_MS, self._reveal_window)
+        else:
+            self.show()
         self.theme_manager.initialize_fade_overlay()
         # Traveling-border-marker keyboard-focus indicator (ui/focus_marker.py). Wired for the
         # Settings panel's Look tab only this pass; driven from the app-wide eventFilter's
@@ -2819,14 +2819,18 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         review/Spec_261118_book_identity.md section 4.1). The library/panel refresh comes
         from the scan's finished signal, which arrives after this one."""
         from .library.relink import is_under, swap_prefix
+        open_into = None
         for book_id, old_path, new_path in pairs:
             if self._launch_scan_active and book_id == self._launch_restore:
                 # The launch scan found the last-played book's moved folder: load it now,
                 # not at the scan's final result, which waits for any other folder still
                 # settling (up to 30 s).
                 self._launch_restore = None
-                self._launch_restore_path = new_path
-                QTimer.singleShot(0, self._try_launch_restore)
+                if self._reveal_pending:
+                    open_into = new_path         # after the loop: the window isn't shown yet
+                else:
+                    self._launch_restore_path = new_path
+                    QTimer.singleShot(0, self._try_launch_restore)
             # Every relinked book, loaded or not: the Library model gets its new path and
             # cover path now, not at the post-scan refresh (a cover load in between found
             # nothing: LibraryPanel.on_book_relinked).
@@ -2846,6 +2850,8 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
                 logger.warning(f"[RELINK] loaded book {book_id} moved: paths swapped in place, "
                                f"playback untouched")
             self.book_detail_panel.on_book_relinked(old_path, new_path)
+        if open_into is not None:
+            self._open_into_relinked_book(open_into)
 
     # --- Failed opens: guard, retry, reload (review/Spec_261222_folder_watch.md 5.0) ----------
     #
@@ -2880,6 +2886,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         self._launch_restore_path = None
         self._launch_scan_active = False
         self._launch_scan_ready_at = None
+        self._reveal_pending = False
         self._restored_path = None
         self._restored_deadline = None
         # True once this load's position is known (restored, or saved by the tick). Until
@@ -3268,6 +3275,42 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
 
     # --- The small scan at launch (folder-watch spec 5.2) --------------------------------
 
+    def _load_launch_book(self, path):
+        """Load a book the way a launch does: no flow animation, no switch state machine
+        (phase stays IDLE, so there is no deadzone to clear), playback ungated at once.
+        Used for the last-played book at startup, and for a moved one the launch scan
+        relinks before the window is shown."""
+        self.current_file = path
+        self._note_player_load(path)
+        # Seed the saved position the way _restore_position reads it (config, then the
+        # DB): if this load fails, the failed-open guard must hold it, not 0.0.
+        self._last_saved_pos = self._stored_position(self._current_book_id())
+        self.player.load_book(path)
+        self.player.ungate_play()
+        self.library_panel.set_playing_path(path)
+
+    def _reveal_window(self):
+        """Show a window held back for the launch scan (see __init__). Called when the scan
+        relinks the book, when it ends without doing so, or at the time limit, whichever
+        comes first; later calls do nothing. After a time limit the scan carries on, and a
+        late relink restores the book through _try_launch_restore as before."""
+        if not self._reveal_pending:
+            return
+        self._reveal_pending = False
+        logger.warning(f"[LAUNCH-SCAN] window shown (book loaded: {bool(self.current_file)})")
+        self.show()
+
+    def _open_into_relinked_book(self, path):
+        """The launch scan relinked the last-played book before the window was shown: load
+        it as a launch does and show the window on the player, never the carousel."""
+        self._load_launch_book(path)
+        self._restored_path = path               # the list refresh waits for it to load
+        self._restored_deadline = time.monotonic() + 10
+        self._load_cover_art(path)
+        self.library_controller.apply_current_state()
+        logger.warning(f"[LAUNCH-SCAN] opening on the relinked last-played book at {path!r}")
+        self._reveal_window()
+
     def _moved_last_book_id(self):
         """The last-played book's id if its folder moved while the app was closed: the row
         exists and isn't deleted or excluded, its location is reachable, and its folder is
@@ -3294,14 +3337,16 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
     def _arm_launch_scan(self):
         """Start the small scan once startup is done: at least 1.5 s after it, with no flow
         animation, theme fade or panel slide running (LibraryPanel._ui_busy). The idle cover
-        preloader pauses while any scan runs and only starts after 5 s idle anyway."""
-        self._launch_scan_ready_at = time.monotonic() + 1.5
+        preloader pauses while any scan runs and only starts after 5 s idle anyway. With a
+        moved last-played book the window is still hidden, waiting for it: start at once."""
+        self._launch_scan_ready_at = time.monotonic() + (0 if self._reveal_pending else 1.5)
         QTimer.singleShot(100, self._maybe_start_launch_scan)
 
     def _maybe_start_launch_scan(self):
         if not self.db.get_scan_locations() or self.scanner.is_full_scan_running():
             # No library, or a first launch already running its full scan: nothing to do.
             self._clear_launch_restore()
+            self._reveal_window()
             return
         if (time.monotonic() < self._launch_scan_ready_at or self.library_panel._ui_busy()
                 or self.scanner.is_running()):
@@ -3319,6 +3364,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         self._launch_scan_active = False
         self._launch_restore = None              # a relink would already have moved it on
         logger.warning(f"[LAUNCH-SCAN] finished cancelled={cancelled}")
+        self._reveal_window()                    # no relink in time: the carousel, as before
 
     def _try_launch_restore(self):
         """Load the relinked last-played book, paused at its saved position, the way Book

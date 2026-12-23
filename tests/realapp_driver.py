@@ -103,7 +103,7 @@ def main():
         mw = MainWindow()
         mw.launch_scans = []
         mw.scanner.small_scan_finished.connect(lambda *a: mw.launch_scans.append(a))
-        mw.show()
+        # MainWindow shows itself, after the launch scan when a moved book is armed.
         if wait_launch_scan:
             wait_until(lambda: mw.launch_scans and not mw._launch_scan_active, 15)
         return mw
@@ -485,12 +485,14 @@ def main():
 
             setattr(LibraryDB, name, counted)
         if kind in ("rescan_during", "quit_during", "panel_library", "panel_settings",
-                    "pick_during"):
+                    "pick_during", "slow"):
             # Widens the window the user acts in, on the scanner thread (see bar_stays).
+            # Longer than the 1.5 s the window waits for the scan (_LAUNCH_REVEAL_WAIT_MS),
+            # so the window shows the carousel first and the user acts on a shown window.
             real_list = ScannerWorker._list_locations
 
             def slow_list(self, *a, **kw):
-                time.sleep(1.5)
+                time.sleep(3.0)
                 return real_list(self, *a, **kw)
 
             ScannerWorker._list_locations = slow_list
@@ -532,7 +534,29 @@ def main():
             threading.Thread(target=writer, daemon=True).start()
 
         t0 = time.monotonic()
+        shown = {}                       # the first moment the window is visible, and what it shows
+        carousel_while_shown = []
+        holder = {}
+
+        def watch_window():
+            w = holder.get("mw")
+            if w is None or not w.isVisible():
+                return
+            if not shown:
+                shown.update(at=round(time.monotonic() - t0, 3), file=w.current_file,
+                             carousel=w._carousel is not None)
+            # The no-book screen: "Go to library", with the carousel when books have covers
+            # (these test books have none, so the carousel itself never builds).
+            if w.no_book_section.isVisible() or (w._carousel is not None
+                                                 and w._carousel.isVisible()):
+                carousel_while_shown.append(round(time.monotonic() - t0, 3))
+
+        window_poll = QTimer()
+        window_poll.timeout.connect(watch_window)
+        window_poll.start(10)
         mw = start(wait_launch_scan=False)
+        holder["mw"] = mw
+        out["visible_after_init"] = mw.isVisible()
         out["restore_armed"] = mw._launch_restore == book_id
         out["no_book_at_launch"] = mw.current_file == ""
         out["after_launch"] = stored(book_id)
@@ -555,6 +579,9 @@ def main():
         mw.scanner.small_scan_finished.connect(
             lambda *x: events.setdefault("scan_finished", time.monotonic() - t0))
 
+        if kind in ("panel_library", "panel_settings", "pick_during", "rescan_during",
+                    "quit_during"):
+            out["shown_before_acting"] = wait_until(lambda: mw.isVisible(), 5)
         if kind in ("panel_library", "panel_settings"):
             settle(0.5)
             if kind == "panel_library":
@@ -594,6 +621,9 @@ def main():
             wait_until(lambda: not mw.scanner.is_running(), 30)
         settle(1.5)
         out["events"] = events
+        window_poll.stop()
+        out["shown"] = shown
+        out["no_book_screen_while_shown"] = carousel_while_shown[:1]
         out["current_file_is"] = ("moved" if mw.current_file == moved else
                                   "c" if mw.current_file == c else
                                   "a" if mw.current_file == a else mw.current_file or "")

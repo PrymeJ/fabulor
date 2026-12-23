@@ -428,6 +428,16 @@ has no audio.**
   with and without the scan, including a restore. If the startup animation gets noticeably
   worse, stop and say so before tuning anything.
 
+**Added after the live checks (Pryme, 2026-12-23): no carousel flash.** When a restore is
+armed, the launch scan starts at once and the window is held back until the scan has relinked
+the book, has ended, or 1.5 s have passed (`_LAUNCH_REVEAL_WAIT_MS`), whichever comes first.
+Relinked in time: the book is loaded the way a launch loads the last-played book
+(`_load_launch_book`, no flow animation) and the window opens on the player, its cover theme
+applied without a fade (`ThemeManager._on_theme_changed` treats a held-back window like the
+startup apply). Otherwise the window opens on the no-book screen as before, the scan carries on,
+and a late relink restores the book through `_try_launch_restore`. Nothing blocks: the wait is
+the scan's signals and a timer. Launches with nothing armed show the window in `__init__` as
+before (`main.py` no longer calls `show()` a second time).
 
 **When it starts.** Armed once at the end of `_finish_startup` (where the idle cover preloader is
 armed). It starts when all of these hold, checked every 100 ms:
