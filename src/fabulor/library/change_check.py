@@ -8,18 +8,20 @@ loading, a full scan), ``playing_path()`` (the loaded book, checked first and us
 slow-drive throttle) and ``locations()`` (the scan locations)."""
 import logging
 import os
+import threading
 import time
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
 from . import open_check
-from .freshness import CheckItem, FreshnessChecker, RereadQueue
+from .freshness import CheckItem, FreshnessChecker, RereadQueue, settle_recent
 
 logger = logging.getLogger(__name__)
 
 DRAIN_MS = 100
 SINGLE_CHECK_S = 30.0          # a book is checked on load or Book Detail at most this often
 LAUNCH_TAG = "launch"
+WATCH_OPEN_MS = 3000           # the book open in Book Detail is checked this often
 
 
 class ChangeCheck(QObject):
@@ -42,6 +44,7 @@ class ChangeCheck(QObject):
         self._playing_path = playing_path
         self._locations = locations
         self._clock = clock
+        self._audio_exts = audio_exts
         self.checker = checker or FreshnessChecker(audio_exts)
         self.rereads = RereadQueue(scanner)
         self._items = {}                     # path -> CheckItem, while it's being checked
@@ -54,6 +57,16 @@ class ChangeCheck(QObject):
         self._timer = QTimer(self)
         self._timer.setInterval(DRAIN_MS)
         self._timer.timeout.connect(self._tick)
+        # The book open in Book Detail (watch_open): its poll, the polls in flight, and the
+        # settle threads' answers (path, held), appended from those threads.
+        self._watch_path_fn = None
+        self._watch_timer = QTimer(self)
+        self._watch_timer.setInterval(WATCH_OPEN_MS)
+        self._watch_timer.timeout.connect(self._watch_tick)
+        self._watch_checks = set()
+        self._settling = set()
+        self._settled = []
+        self._settled_lock = threading.Lock()
         scanner.small_scan_result.connect(self._on_scan_result)
         scanner.small_scan_finished.connect(self._on_scan_finished)
 
@@ -113,6 +126,45 @@ class ChangeCheck(QObject):
         self._submit(items)
         return len(items)
 
+    def watch_open(self, path_fn):
+        """Book Detail is open: check its book (``path_fn()``, None once the panel is
+        closed) every WATCH_OPEN_MS, off the main thread and without the SINGLE_CHECK_S
+        limit, so an edit made while it shows appears within seconds (Pryme, 2026-12-24).
+        A changed folder touched recently gets a Rescan's short settle first."""
+        if self._stopped:
+            return
+        self._watch_path_fn = path_fn
+        if not self._watch_timer.isActive():
+            self._watch_timer.start()
+
+    def _watch_tick(self):
+        path = self._watch_path_fn() if self._watch_path_fn is not None else None
+        if self._stopped or not path:
+            self._watch_timer.stop()
+            self._watch_path_fn = None
+            return
+        if (self._busy() or path in self._watch_checks or path in self._settling
+                or path in self.rereads or path in self._items):
+            return                            # paused, or the last poll isn't finished
+        rows = self._db.get_fingerprint_rows(paths=[path])
+        if not rows:
+            return
+        self._watch_checks.add(path)
+        self._submit(self._make_items(rows, None), front=True)
+
+    def _settle_then_reread(self, path):
+        """A polled folder changed while it was touched recently: snapshot it twice,
+        RESCAN_SETTLE_S apart, on a short thread; held still, it is re-read (unsettled, so
+        the watcher re-checks it too); still changing, the next poll tries again."""
+        self._settling.add(path)
+        exts, stop = self._audio_exts, lambda: self._stopped
+
+        def run():
+            result = settle_recent([path], exts, stop=stop)
+            with self._settled_lock:
+                self._settled.append((path, bool(result and result[0])))
+        threading.Thread(target=run, name="detail-settle", daemon=True).start()
+
     def recheck(self, paths):
         """Books still being written: the watcher re-reads them once they hold still."""
         if paths:
@@ -146,6 +198,8 @@ class ChangeCheck(QObject):
         shifted, changed_now, copying = [], [], []
         for kind, path, data, tag in self.checker.drain():
             item = self._items.pop(path, None) if path is not None else None
+            if kind != "changed":
+                self._watch_checks.discard(path)
             if kind == "unchanged":
                 if item is not None and data and data != item.stored_shape:
                     shifted.append((path, item.stored_sig, data, item.stored_sig))  # seed
@@ -155,6 +209,11 @@ class ChangeCheck(QObject):
                 shifted.append((path, data[0], data[1],
                                 item.stored_sig if item is not None else data[0]))
             elif kind == "changed":
+                watched = path in self._watch_checks
+                self._watch_checks.discard(path)
+                if watched and data:
+                    self._settle_then_reread(path)
+                    continue
                 (copying if data else changed_now).append(path)
             elif kind == "unreachable":
                 self.location_unreachable.emit(path)
@@ -164,6 +223,13 @@ class ChangeCheck(QObject):
                 self.tag_done.emit(tag, data)
         if shifted:
             self._db.set_fingerprints(shifted)
+        with self._settled_lock:
+            settled, self._settled = self._settled, []
+        for path, held in settled:
+            self._settling.discard(path)
+            if held:
+                logger.warning(f"[CHECK] open book {path!r} changed and held still: re-reading")
+                self.reread_now([path], unsettled=[path])
         if changed_now:
             logger.warning(f"[CHECK] {len(changed_now)} changed book(s) to re-read")
             loaded = self._playing_path()
@@ -182,7 +248,7 @@ class ChangeCheck(QObject):
             self.rereads_idle.emit()
         self._was_rereading = rereading
         if (not rereading and not self._items and not self._open_tags
-                and self.checker.pending() == 0):
+                and not self._settling and self.checker.pending() == 0):
             self._timer.stop()
 
     def _update_playing_dev(self):
@@ -222,5 +288,6 @@ class ChangeCheck(QObject):
         """At quit: no more draining, cancel and join the thread for up to ``timeout``."""
         self._stopped = True
         self._timer.stop()
+        self._watch_timer.stop()
         self.rereads.clear()
         return self.checker.stop(timeout)

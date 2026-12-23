@@ -1251,6 +1251,43 @@ def main():
             out["y_thumb_untouched"] = os.stat(y_thumb).st_mtime_ns == y_mtime
             out["y_colour"] = colour_of(_cover_cache.get(y_id))
             mw.close()
+        elif kind == "detail_poll":
+            # Fix 3 (Pryme, 2026-12-24): an edit made while Book Detail stays open shows
+            # within about 6 s, for another book and for the loaded one, with its cover
+            # kept; the poll stops when the panel closes.
+            freshness.COPYING_RECENT_S = 60.0          # the real rule: edits settle first
+            a = make_book("A - Loaded", 1, 30)
+            b = make_book("B - Second", 1, 30)
+            set_tags(os.path.join(a, "01.mp3"), title="A Title", cover="red")
+            set_tags(os.path.join(b, "01.mp3"), title="B Title", cover="blue")
+            ScannerWorker(str(db.db_path)).run_scan()
+            save_position(a, 1.0)
+            mw = start()
+            mw.change_check._launch_done = True
+            mw.folder_watcher.stop()                    # only the panel's own poll
+            out["loaded_is_a"] = mw.current_file == a
+            panel, pm = mw.book_detail_panel, mw.panel_manager
+
+            def edit_while_open(path, title):
+                pm.open_book_detail({"path": path}, tab="stats", context="library")
+                wait_until(lambda: panel.isVisible(), 5)
+                settle(1.5)                             # the open's own check is done
+                set_tags(os.path.join(path, "01.mp3"), title=title)
+                t0 = time.monotonic()
+                shown = wait_until(lambda: panel._title_label.text() == title, 15)
+                took = round(time.monotonic() - t0, 1)
+                settle(0.5)
+                colour = colour_of(panel._cover_label.pixmap())
+                pm._close_book_detail_flow()
+                wait_until(lambda: not panel.isVisible(), 5)
+                settle(3.5)                             # one poll interval
+                return {"shown": shown, "took_s": took, "cover": colour,
+                        "poll_stopped": not (getattr(mw.change_check, "_watch_timer", None)
+                                             and mw.change_check._watch_timer.isActive())}
+            out["other"] = edit_while_open(b, "B Live")
+            out["loaded"] = edit_while_open(a, "A Live")
+            out["player_title"] = mw._current_book.title if mw._current_book else None
+            mw.close()
         elif kind == "scale":
             # Plan_261223 step 7: the launch pass on 5000 books, 600 of them changed, while a
             # book plays and the Library slides open and shut. The main thread's worst gap

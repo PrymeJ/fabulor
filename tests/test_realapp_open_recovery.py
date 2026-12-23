@@ -671,6 +671,17 @@ def test_a_replaced_cover_reaches_the_library_open_closed_and_after_a_full_scan(
     assert r["y_thumb_untouched"] and r["y_colour"] == "red"
 
 
+def test_an_edit_while_book_detail_stays_open_shows_within_seconds(tmp_path_factory):
+    r = _run("check_detail_poll", tmp_path_factory, stall_s=120)
+    assert r["loaded_is_a"]
+    for name, colour in (("other", "blue"), ("loaded", "red")):
+        c = r[name]
+        assert c["shown"] and c["took_s"] <= 8.0, (name, c)
+        assert c["cover"] == colour, (name, c)
+        assert c["poll_stopped"], (name, c)
+    assert r["player_title"] == "A Live"
+
+
 def test_the_launch_pass_at_5000_books(tmp_path_factory):
     """Plan_261223 step 7. OFFSCREEN timings (they read ~25% high for widget work); the
     numbers are written to CHECK_SCALE_DUMP for the as-built notes."""
