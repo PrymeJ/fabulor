@@ -80,9 +80,11 @@ def test_fuse_hidden_files_are_ignored(tmp_path):
 
 def test_temporary_names():
     for name in ("02.mp3.part", "x.crdownload", "a.TMP", "b.partial", "c.download",
-                 "d.filepart", "e.!qB", "f.opdownload", ".02.mp3.Ab12Cd"):
+                 "d.filepart", "e.!qB", "f.opdownload", ".02.mp3.Ab12Cd",
+                 "._fab_tmp_1782477747930.m4b", "._fab_tmp_1782477747930.mp3"):
         assert is_temporary_name(name), name
-    for name in ("02.mp3", "cover.jpg", ".fuse_hidden0000001a00000001", "partial.mp3"):
+    for name in ("02.mp3", "cover.jpg", ".fuse_hidden0000001a00000001", "partial.mp3",
+                 "_fab_tmp_1.m4b"):
         assert not is_temporary_name(name), name
 
 

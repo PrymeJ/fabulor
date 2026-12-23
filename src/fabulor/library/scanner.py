@@ -67,7 +67,7 @@ def content_sig(files, audio_exts):
     entries = []
     try:
         for f in files:
-            if f.suffix.lower() in wanted:
+            if f.suffix.lower() in wanted and not is_temporary_name(f.name):
                 st = f.stat()
                 entries.append(b"\0".join((os.fsencode(f.name), str(st.st_size).encode(),
                                            str(st.st_mtime_ns).encode())))
@@ -82,6 +82,10 @@ def content_sig(files, audio_exts):
 _TEMP_SUFFIXES = ('.part', '.crdownload', '.tmp', '.partial', '.download', '.filepart',
                   '.!qb', '.opdownload')
 _RSYNC_TEMP = re.compile(r'^\..+\.[A-Za-z0-9]{6}$')    # rsync's hidden ".name.XXXXXX"
+# Fabricator's save writes "._fab_tmp_<ms>.m4b" (or the target's extension) beside the
+# target and renames it over at the end (fabricator src/main/ffmpeg.ts, refineFile). It
+# ends in an audio extension, so without this it counted as one of the book's files.
+_TEMP_PREFIXES = ('._fab_tmp_',)
 # A temporary file untouched this long is abandoned (a cancelled copy) and no longer holds
 # the folder back; the folder is judged by its other files.
 ABANDONED_TEMP_S = 600.0
@@ -89,7 +93,13 @@ ABANDONED_TEMP_S = 600.0
 
 def is_temporary_name(name):
     lower = name.lower()
-    return lower.endswith(_TEMP_SUFFIXES) or bool(_RSYNC_TEMP.match(name))
+    return (lower.endswith(_TEMP_SUFFIXES) or name.startswith(_TEMP_PREFIXES)
+            or bool(_RSYNC_TEMP.match(name)))
+
+
+def is_book_audio(name, audio_exts):
+    """An audio file of the book: an audio extension under a final (not temporary) name."""
+    return os.path.splitext(name)[1].lower() in audio_exts and not is_temporary_name(name)
 
 
 def folder_snapshot(folder, audio_exts, now=None):
@@ -589,7 +599,7 @@ class ScannerWorker(QObject):
             return None
 
     def _has_audio(self, folder):
-        return any(f.suffix.lower() in self.AUDIO_EXTS for f in folder.iterdir() if f.is_file())
+        return any(is_book_audio(f.name, self.AUDIO_EXTS) for f in folder.iterdir() if f.is_file())
 
     def _folder_state(self, folder):
         """(has_audio, fingerprint, snapshot, unfinished) of a folder, or None if it can't
@@ -719,7 +729,7 @@ class ScannerWorker(QObject):
                         # scan, nor be mistaken for "folder gone" by the missing
                         # detection — record it in skipped_dirs and move on.
                         try:
-                            if any(f.suffix.lower() in audio_exts for f in entry.iterdir() if f.is_file()):
+                            if any(is_book_audio(f.name, audio_exts) for f in entry.iterdir() if f.is_file()):
                                 book_dirs.append(entry)
                         except (PermissionError, OSError):
                             skipped_dirs.add(str(entry))
@@ -1045,7 +1055,7 @@ class ScannerWorker(QObject):
             if len(image_files) == 1:
                 cover_path = str(image_files[0])
 
-        audio_files = sorted([f for f in all_files if f.suffix.lower() in extensions],
+        audio_files = sorted([f for f in all_files if is_book_audio(f.name, extensions)],
                              key=relink.file_order_key)
         if len(audio_files) > 1:
             # A multi-file book stores each file's path in book_files; a name that isn't
