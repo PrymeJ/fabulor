@@ -1,0 +1,663 @@
+"""The folder watcher (review/Spec_261222_folder_watch.md 5.3): a book copied, renamed, moved
+or deleted in a scan location shows up without a Rescan.
+
+Two parts:
+- ``WatchCore`` holds every rule and all per-folder state. It has no Qt and no disk access
+  of its own: the clock, the watch calls, the disk work and the scanner are passed in, so
+  the unit tests drive it with a fake clock and fake snapshots (tests/test_folder_watch.py).
+- ``FolderWatcher`` is the Qt shell: a QFileSystemWatcher, one single-shot timer rearmed to
+  the core's next due time, and QThreadPool tasks for the disk work (a stat on a dead FUSE
+  mount can hang, so never on the main thread). Nothing here opens the database: database
+  work stays in the scanner's small scans.
+
+Not connected to the app yet (Pryme, 2026-12-23: build it with its unit tests first).
+"""
+import hashlib
+import logging
+import os
+from dataclasses import dataclass, field
+
+from . import relink
+from .scanner import ABANDONED_TEMP_S, folder_snapshot, last_change
+
+logger = logging.getLogger(__name__)
+
+DEBOUNCE_S = 1.0             # root events, shared by all roots (a move between locations)
+SNAPSHOT_FAST_S = 5.0        # a folder being copied, its first minute
+SNAPSHOT_SLOW_S = 10.0       # ... after that, while it keeps changing
+FAST_PHASE_S = 60.0
+CONFIRM_S = 5.0              # a folder event moves its next snapshot this close
+IDLE_POLL_S = 30.0           # empty and pending folders, and the re-check
+EMPTY_LIMIT_S = 1800.0       # an empty folder (Dolphin's "New Folder") is dropped after this
+PENDING_LIMIT_S = 3600.0     # a pending book, counted from its folder's last change
+UNREADABLE_RETRY_S = ABANDONED_TEMP_S   # scanner.UNREADABLE_QUIET_S: try a pending book again
+RETRY_MARGIN_S = 1.0
+RECHECK_S = 600.0            # the re-check window, restarted whenever the folder changes
+FLAG_AFTER_S = 30.0          # a gone row is flagged once it has been gone this long
+EXISTENCE_S = 10.0           # while a location is absent
+ROOT_CHECK_S = 60.0          # every root's device and inode, all the time (item 8)
+
+# folder_snapshot of a folder with no entries at all.
+EMPTY_SNAPSHOT = hashlib.sha1(b"").hexdigest()
+
+
+@dataclass
+class _Track:
+    """An unknown folder still empty or being written."""
+    path: str
+    loc: str
+    snap: object = None
+    has_audio: bool = False
+    unfinished: bool = True
+    changed: float = 0.0          # the folder's last change (newest mtime/ctime), else when seen
+    since: float = 0.0            # when tracking began
+    next_due: float = 0.0
+    state: str = "copying"        # copying | awaiting (a scan was asked to insert it) | pending
+    retry_at: object = None       # a pending book's one retry, at its 10-minute mark
+    aged: bool = False            # ``changed`` has come from the disk at least once
+    retried: bool = False         # the 10-minute retry was made since the folder last changed
+
+
+@dataclass
+class _Recheck:
+    """A book inserted recently (correction 3): re-read if its folder changes and settles."""
+    path: str
+    deadline: float
+    next_due: float
+    last: object = None
+    dirty: bool = False
+
+
+@dataclass
+class _Root:
+    loc: str
+    ident: object = None          # (st_dev, st_ino) recorded when its watch was added
+    absent: bool = False
+
+
+@dataclass
+class _Scheduled:
+    debounce_at: object = None
+    fired: set = field(default_factory=set)
+
+
+class WatchCore:
+    """Every rule of the watcher. Callers:
+    - ``backend``: ``addPath(path) -> bool``, ``removePath(path)`` (QFileSystemWatcher).
+    - ``fs``: ``snapshot(path)`` -> (has_audio, snapshot, unfinished, age) or None if it
+      doesn't list, ``age`` being the seconds since the folder's last change (newest mtime or
+      ctime of it and its entries; None if unknown: an age, so the core's clock can be
+      monotonic); ``ident(path)`` -> (st_dev, st_ino) or None if it doesn't list. Both
+      run inside ``run_async``.
+    - ``run_async(fn, callback)``: fn on a pool thread, callback(result) on this thread.
+    - ``scanner``: ``start_small(locations, ready, wait, flag_gone)``.
+    - ``reread(paths)``: known books whose folder changed and settled within their window.
+    - ``clock()``: seconds (monotonic).
+    """
+
+    def __init__(self, backend, fs, run_async, scanner, clock, reread=None):
+        self._backend, self._fs, self._run_async = backend, fs, run_async
+        self._scanner, self._clock = scanner, clock
+        self._reread = reread or (lambda paths: None)
+        self._roots = {}          # loc -> _Root
+        self._parents = {}        # parent -> set of locs
+        self._tracks = {}         # path -> _Track
+        self._rechecks = {}       # path -> _Recheck
+        self._gone = {}           # path -> when first reported gone and unflagged
+        self._sched = _Scheduled()
+        self._held = False
+        self._running = False
+        self._snapshot_busy = False
+        self._ident_busy = False
+        self._ident_wanted = set()
+        self._root_check_at = None
+        self._existence_at = None
+
+    # --- watches --------------------------------------------------------------------------
+
+    def _watch(self, path):
+        """Every addPath is preceded by removePath for the same path: a renamed and
+        recreated folder leaves Qt holding a dead watch whose addPath returns False (4.3)."""
+        self._backend.removePath(path)
+        return bool(self._backend.addPath(path))
+
+    def _unwatch(self, path):
+        self._backend.removePath(path)
+
+    # --- locations ------------------------------------------------------------------------
+
+    def start(self, locations, held=True):
+        """Watch the roots, before the launch scan lists them (correction 2). Their events
+        are held until ``release()``, then handled as one debounced scan."""
+        self._running = True
+        self._held = held
+        for loc in locations:
+            self.add_location(loc, scan=False)
+        self._root_check_at = self._clock() + ROOT_CHECK_S
+
+    def release(self):
+        """The launch scan has ended: held root events become one debounced scan."""
+        self._held = False
+        if self._sched.fired:
+            self._sched.debounce_at = self._clock() + DEBOUNCE_S
+
+    def add_location(self, loc, scan=True):
+        """A location added in Settings (right after add_scan_location), or at start."""
+        if loc in self._roots:
+            return
+        root = self._roots[loc] = _Root(loc)
+        parent = os.path.dirname(os.path.normpath(loc))
+        if parent and parent != loc:
+            if parent not in self._parents:
+                self._watch(parent)
+                self._parents[parent] = set()
+            self._parents[parent].add(loc)
+        if self._watch(loc):
+            self._want_ident([loc])
+        else:
+            self._set_absent(root)
+        if scan and not root.absent:
+            self._scan([loc])
+
+    def remove_location(self, loc):
+        root = self._roots.pop(loc, None)
+        if root is None:
+            return
+        self._unwatch(loc)
+        for parent, locs in list(self._parents.items()):
+            locs.discard(loc)
+            if not locs:
+                self._unwatch(parent)
+                del self._parents[parent]
+        for path in [p for p in self._tracks if relink.is_under(p, loc)]:
+            self._drop(path, "location removed")
+        for path in [p for p in self._rechecks if relink.is_under(p, loc)]:
+            del self._rechecks[path]
+        for path in [p for p in self._gone if relink.is_under(p, loc)]:
+            del self._gone[path]
+        self._sched.fired.discard(loc)
+
+    def stop(self):
+        """At quit: every watch removed, nothing more scheduled."""
+        self._running = False
+        for path in list(self._tracks):
+            self._unwatch(path)
+        for loc in self._roots:
+            self._unwatch(loc)
+        for parent in self._parents:
+            self._unwatch(parent)
+        self._tracks.clear()
+        self._rechecks.clear()
+        self._gone.clear()
+        self._roots.clear()
+        self._parents.clear()
+        self._sched = _Scheduled()
+
+    def _set_absent(self, root):
+        """A root that doesn't list: its watch goes, its books are left alone (the scanner
+        never flags under an unreachable location), and the existence check starts."""
+        self._unwatch(root.loc)
+        if not root.absent:
+            logger.warning(f"[WATCH] location {root.loc!r} doesn't list; checking every "
+                           f"{EXISTENCE_S:.0f}s")
+        root.absent = True
+        root.ident = None
+        self._sched.fired.discard(root.loc)
+        if self._existence_at is None:
+            self._existence_at = self._clock() + EXISTENCE_S
+
+    def _loc_of(self, path):
+        for loc in self._roots:
+            if relink.is_under(path, loc):
+                return loc
+        return None
+
+    # --- events ---------------------------------------------------------------------------
+
+    def on_directory_changed(self, path):
+        """An event is checked against a listing, never trusted for its path: a watch
+        follows its folder through a rename (probe, 5.3)."""
+        if not self._running:
+            return
+        now = self._clock()
+        root = self._roots.get(path)
+        if root is not None and not root.absent:
+            self._sched.fired.add(path)
+            if not self._held:
+                self._sched.debounce_at = now + DEBOUNCE_S
+            return
+        if path in self._parents:
+            self._want_ident(sorted(self._parents[path]))     # the roots' existence only
+            return
+        track = self._tracks.get(path)
+        if track is not None and track.state != "awaiting":
+            track.next_due = min(track.next_due, now + CONFIRM_S)
+
+    def on_scan_result(self, result):
+        """A small scan's report (ScannerWorker.result)."""
+        if not self._running:
+            return
+        now = self._clock()
+        mentioned = set()
+        for _book_id, old, new in result.get("relinked", []):
+            self._gone.pop(old, None)
+            mentioned.add(new)
+            if new in self._tracks:
+                self._drop(new, "relinked")
+        for path in result.get("inserted", []):
+            mentioned.add(path)
+            if path in self._tracks:
+                self._drop(path, "inserted")
+        self.start_rechecks(result.get("inserted", []))
+        for path in result.get("held", []):
+            mentioned.add(path)
+            if path in self._tracks:
+                self._drop(path, "held back (another drive's copy still exists)")
+        for path in result.get("pending", []):
+            mentioned.add(path)
+            self._set_pending(path, now)
+        snapshots = result.get("snapshots", {})
+        for path in result.get("unsettled", []):
+            mentioned.add(path)
+            self._track(path, snapshots.get(path), now)
+        for path in result.get("gone_unflagged", []):
+            self._gone.setdefault(path, now)
+        for path in result.get("flagged", []):
+            self._gone.pop(path, None)
+        for path, track in self._tracks.items():
+            if track.state == "awaiting" and path not in mentioned:
+                track.state = "copying"         # the scan stopped, or its location went
+                track.next_due = now + CONFIRM_S
+
+    def start_rechecks(self, paths):
+        """Books just inserted by any scan (correction 3): re-checked for RECHECK_S,
+        restarted whenever the folder changes."""
+        now = self._clock()
+        for path in paths:
+            r = self._rechecks.get(path)
+            if r is None:
+                self._rechecks[path] = _Recheck(path, deadline=now + RECHECK_S, next_due=now)
+            else:
+                r.deadline = now + RECHECK_S
+
+    # --- tracked folders ------------------------------------------------------------------
+
+    def _track(self, path, snap, now):
+        loc = self._loc_of(path)
+        if loc is None:
+            return
+        track = self._tracks.get(path)
+        if track is None:
+            self._tracks[path] = _Track(path, loc, snap=snap, changed=now, since=now,
+                                        next_due=now + SNAPSHOT_FAST_S)
+            self._watch(path)       # early notice of a new file; the snapshots decide
+            return
+        if track.state != "copying":
+            track.state = "copying"
+            track.retry_at, track.retried = None, False
+        if snap is not None:
+            track.snap = snap
+        track.next_due = min(track.next_due, now + SNAPSHOT_FAST_S)
+
+    def _set_pending(self, path, now):
+        """Settled, but its audio couldn't be read or has no length. Tried again when the
+        folder changes, and once at the 10-minute mark from its last change (a finished book
+        with one bad file goes in then: scanner UNREADABLE_QUIET_S), for up to an hour."""
+        if path not in self._tracks:
+            self._track(path, None, now)
+        track = self._tracks.get(path)
+        if track is None:
+            return
+        track.state = "pending"
+        track.retry_at = (None if track.retried
+                          else track.changed + UNREADABLE_RETRY_S + RETRY_MARGIN_S)
+        # Not yet read from the disk: its last change (so its retry time) comes from its
+        # first snapshot, taken now.
+        track.next_due = now + IDLE_POLL_S if track.aged else now
+
+    def _drop(self, path, why):
+        self._tracks.pop(path, None)
+        self._unwatch(path)
+        logger.warning(f"[WATCH] stopped tracking {path!r}: {why}")
+
+    def _interval(self, track, now):
+        if track.state == "pending" or (track.snap == EMPTY_SNAPSHOT):
+            return IDLE_POLL_S
+        return SNAPSHOT_FAST_S if now - track.since < FAST_PHASE_S else SNAPSHOT_SLOW_S
+
+    def _on_track_snapshot(self, track, state, now, ready):
+        if state is None:
+            self._drop(track.path, "no longer lists")       # gone, or renamed away
+            return
+        has_audio, snap, unfinished, age = state
+        if track.snap is None and track.state == "pending":
+            track.snap = snap                   # its first snapshot is a baseline, not a change
+        same = snap == track.snap
+        if age is not None:
+            # From the folder's last change, not from when tracking began (correction 5).
+            track.changed = now - age if not track.aged else max(track.changed, now - age)
+            track.aged = True
+        elif not same:
+            track.changed = now
+        track.has_audio, track.unfinished = has_audio, unfinished
+        if track.state == "pending" and track.retry_at is not None:
+            track.retry_at = track.changed + UNREADABLE_RETRY_S + RETRY_MARGIN_S
+        if not same:
+            track.snap = snap
+            if track.state == "pending":
+                track.state, track.retry_at = "copying", None    # it changed: try again
+                track.retried = False
+            track.next_due = now + self._interval(track, now)
+            return
+        if track.state == "pending":
+            if now - track.changed > PENDING_LIMIT_S:
+                self._drop(track.path, "audio still unreadable an hour after its last change")
+                return
+            if track.retry_at is not None and now >= track.retry_at:
+                track.retry_at, track.retried = None, True
+                ready[track.path] = snap
+                return
+            track.next_due = now + IDLE_POLL_S
+            if track.retry_at is not None:
+                track.next_due = min(track.next_due, track.retry_at)
+            return
+        if has_audio and not unfinished:
+            ready[track.path] = snap                         # two snapshots the same
+            return
+        if snap == EMPTY_SNAPSHOT:
+            if now - track.changed > EMPTY_LIMIT_S:
+                self._drop(track.path, "still empty")
+                return
+        elif not has_audio and not unfinished:
+            self._drop(track.path, "unchanged, no audio: not a book")
+            return
+        track.next_due = now + self._interval(track, now)
+
+    def _on_recheck_snapshot(self, r, state, now, reread):
+        if state is None:
+            self._rechecks.pop(r.path, None)
+            return
+        has_audio, snap, unfinished, _age = state
+        if r.last is None:
+            r.last = snap
+            r.next_due = now + IDLE_POLL_S
+            return
+        if snap != r.last:
+            r.last, r.dirty = snap, True
+            r.deadline = now + RECHECK_S
+            r.next_due = now + CONFIRM_S
+            return
+        if r.dirty and has_audio and not unfinished:
+            r.dirty = False
+            r.deadline = now + RECHECK_S
+            reread.append(r.path)
+        r.next_due = now + (CONFIRM_S if r.dirty else IDLE_POLL_S)
+
+    # --- the clock ------------------------------------------------------------------------
+
+    def next_wakeup(self):
+        """The earliest time something is due, or None."""
+        if not self._running:
+            return None
+        times = [self._sched.debounce_at, self._root_check_at, self._existence_at]
+        if not self._snapshot_busy:
+            times += [t.next_due for t in self._tracks.values() if t.state != "awaiting"]
+            times += [t.retry_at for t in self._tracks.values()
+                      if t.state == "pending" and t.retry_at is not None]
+            times += [r.next_due for r in self._rechecks.values()]
+        times += [r.deadline for r in self._rechecks.values() if not r.dirty]
+        if self._gone:
+            times.append(min(self._gone.values()) + FLAG_AFTER_S)
+        times = [t for t in times if t is not None]
+        return min(times) if times else None
+
+    def tick(self):
+        """Do whatever is due."""
+        if not self._running:
+            return
+        now = self._clock()
+        if self._sched.debounce_at is not None and now >= self._sched.debounce_at:
+            self._sched.debounce_at = None
+            fired, self._sched.fired = sorted(self._sched.fired), set()
+            if fired:
+                self._scan(fired)
+        if self._gone:
+            due = [p for p, t in self._gone.items() if now - t >= FLAG_AFTER_S]
+            if due:
+                for p in due:
+                    del self._gone[p]
+                locs = sorted({loc for loc in map(self._loc_of, due) if loc is not None})
+                if locs:
+                    logger.warning(f"[WATCH] {len(due)} book(s) gone for "
+                                   f"{FLAG_AFTER_S:.0f}s; asking to flag them")
+                    self._scanner.start_small(locations=locs, ready={}, wait=False,
+                                              flag_gone=True)
+        for path, r in list(self._rechecks.items()):
+            if not r.dirty and now >= r.deadline:
+                del self._rechecks[path]
+        if self._root_check_at is not None and now >= self._root_check_at:
+            self._root_check_at = now + ROOT_CHECK_S
+            self._want_ident([loc for loc, root in self._roots.items() if not root.absent])
+        if self._existence_at is not None and now >= self._existence_at:
+            absent = [loc for loc, root in self._roots.items() if root.absent]
+            self._existence_at = now + EXISTENCE_S if absent else None
+            self._want_ident(absent)
+        self._start_snapshots(now)
+
+    def _scan(self, locations):
+        """The watcher's small scans don't wait: ready folders go in, the rest come back as
+        unsettled (5.3). flag_gone=None: the scanner holds gone rows while folders settle."""
+        self._scanner.start_small(locations=list(locations), ready={}, wait=False,
+                                  flag_gone=None)
+
+    # --- disk work ------------------------------------------------------------------------
+
+    def _start_snapshots(self, now):
+        """One task for every due folder in turn, so 50 folders don't put 50 tasks in the
+        pool. Snapshots stat files only."""
+        if self._snapshot_busy:
+            return
+        tracks = [t.path for t in self._tracks.values()
+                  if t.state != "awaiting" and (now >= t.next_due or (
+                      t.state == "pending" and t.retry_at is not None and now >= t.retry_at))]
+        rechecks = [r.path for r in self._rechecks.values() if now >= r.next_due]
+        paths = sorted(set(tracks) | set(rechecks))
+        if not paths:
+            return
+        self._snapshot_busy = True
+        fs = self._fs
+        self._run_async(lambda: {p: fs.snapshot(p) for p in paths},
+                        lambda states: self._on_snapshots(states, set(tracks), set(rechecks)))
+
+    def _on_snapshots(self, states, tracks, rechecks):
+        self._snapshot_busy = False
+        if not self._running:
+            return
+        now = self._clock()
+        ready, reread = {}, []
+        for path in sorted(tracks):
+            track = self._tracks.get(path)
+            if track is not None and track.state != "awaiting":
+                self._on_track_snapshot(track, states.get(path), now, ready)
+        for path in sorted(rechecks):
+            r = self._rechecks.get(path)
+            if r is not None:
+                self._on_recheck_snapshot(r, states.get(path), now, reread)
+        if ready:
+            for path in ready:
+                self._tracks[path].state = "awaiting"
+            locs = sorted({self._tracks[p].loc for p in ready})
+            logger.warning(f"[WATCH] {len(ready)} folder(s) settled; asking to insert them")
+            self._scanner.start_small(locations=locs, ready=ready, wait=False, flag_gone=None)
+        if reread:
+            logger.warning(f"[WATCH] {len(reread)} recently added book(s) changed; re-reading")
+            self._reread(sorted(reread))
+
+    def _want_ident(self, locs):
+        """Each root's device and inode (and whether it lists), on a pool thread."""
+        self._ident_wanted |= set(locs)
+        if self._ident_busy or not self._ident_wanted:
+            return
+        self._ident_busy = True
+        wanted, self._ident_wanted = sorted(self._ident_wanted), set()
+        fs = self._fs
+        self._run_async(lambda: {loc: fs.ident(loc) for loc in wanted}, self._on_idents)
+
+    def _on_idents(self, idents):
+        self._ident_busy = False
+        if not self._running:
+            return
+        rescan = []
+        for loc, ident in idents.items():
+            root = self._roots.get(loc)
+            if root is None:
+                continue
+            if ident is None:
+                if not root.absent:
+                    self._set_absent(root)
+                continue
+            if root.absent:
+                # Back: watched again, then a small scan of that location.
+                if self._watch(loc):
+                    logger.warning(f"[WATCH] location {loc!r} lists again")
+                    root.absent, root.ident = False, ident
+                    rescan.append(loc)
+                continue
+            if root.ident is None:
+                root.ident = ident
+            elif root.ident != ident:
+                # A remount, or the root renamed and recreated: its watch is dead.
+                logger.warning(f"[WATCH] location {loc!r} changed device or inode; "
+                               f"watching it again")
+                self._watch(loc)
+                root.ident = ident
+                rescan.append(loc)
+        if not any(root.absent for root in self._roots.values()):
+            self._existence_at = None
+        if rescan:
+            self._scan(sorted(rescan))
+        if self._ident_wanted:
+            self._want_ident([])
+
+
+class DiskAccess:
+    """The disk work WatchCore asks for, run on pool threads."""
+
+    def __init__(self, audio_exts):
+        self._audio_exts = audio_exts
+
+    def snapshot(self, path):
+        import time
+        snap = folder_snapshot(path, self._audio_exts)
+        if snap is None:
+            return None
+        changed = last_change(path)
+        return (*snap, None if changed is None else max(0.0, time.time() - changed))
+
+    @staticmethod
+    def ident(path):
+        try:
+            st = os.stat(path)
+            with os.scandir(path) as it:
+                next(it, None)
+        except OSError:
+            return None
+        return st.st_dev, st.st_ino
+
+
+try:
+    from PySide6.QtCore import QFileSystemWatcher, QObject, QRunnable, QThreadPool, QTimer, Signal
+except ImportError:      # pragma: no cover - the app always has PySide6
+    QObject = object
+
+
+class _Relay(QObject):
+    done = Signal(object, object)       # callback, result
+
+
+class _Task(QRunnable):
+    def __init__(self, fn, callback, relay):
+        super().__init__()
+        self._fn, self._callback, self._relay = fn, callback, relay
+
+    def run(self):
+        try:
+            result = self._fn()
+        except Exception:
+            logger.exception("[WATCH] disk task failed")
+            result = None
+        self._relay.done.emit(self._callback, result)
+
+
+class FolderWatcher(QObject):
+    """The Qt shell around WatchCore. ``reread_requested`` carries known books whose folder
+    changed and settled within their re-check window; the scanner gains a way to re-read
+    them when the watcher is connected."""
+
+    reread_requested = Signal(list)
+
+    def __init__(self, scanner, audio_exts, clock=None, parent=None):
+        super().__init__(parent)
+        import time
+        self._qt_watch = QFileSystemWatcher(self)
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self._on_timer)
+        self._relay = _Relay()
+        self._relay.done.connect(self._on_done)
+        self._clock = clock or time.monotonic
+        self.core = WatchCore(self._qt_watch, DiskAccess(audio_exts), self._run_async,
+                              scanner, self._clock, reread=self.reread_requested.emit)
+        self._qt_watch.directoryChanged.connect(self._on_directory_changed)
+
+    def _run_async(self, fn, callback):
+        QThreadPool.globalInstance().start(_Task(fn, callback, self._relay))
+
+    def _on_done(self, callback, result):
+        callback(result if result is not None else {})
+        self._rearm()
+
+    def _on_directory_changed(self, path):
+        self.core.on_directory_changed(path)
+        self._rearm()
+
+    def _on_timer(self):
+        self.core.tick()
+        self._rearm()
+
+    def _rearm(self):
+        due = self.core.next_wakeup()
+        if due is None:
+            self._timer.stop()
+            return
+        self._timer.start(max(0, int((due - self._clock()) * 1000)))
+
+    # The core's public calls, each followed by a rearm.
+
+    def start(self, locations, held=True):
+        self.core.start(locations, held)
+        self._rearm()
+
+    def release(self):
+        self.core.release()
+        self._rearm()
+
+    def add_location(self, loc):
+        self.core.add_location(loc)
+        self._rearm()
+
+    def remove_location(self, loc):
+        self.core.remove_location(loc)
+        self._rearm()
+
+    def on_scan_result(self, result):
+        self.core.on_scan_result(result)
+        self._rearm()
+
+    def start_rechecks(self, paths):
+        self.core.start_rechecks(paths)
+        self._rearm()
+
+    def stop(self):
+        self._timer.stop()
+        self.core.stop()
