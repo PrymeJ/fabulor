@@ -1827,7 +1827,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             self.status_label.setText(text)
             fade = getattr(self.theme_manager, '_fade_overlay', None)
             if self.status_banner.isVisible() and not (fade and fade.isVisible()):
-                self.status_banner.raise_()
+                app_tooltip.raise_overlay(self.status_banner)
 
         if show_banner is True:
             self._slide_banner_in()
@@ -1873,7 +1873,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         self._banner_anim.stop()
         self.status_banner.setGeometry(0, h, self.width(), 36)
         self.status_banner.show()
-        self.status_banner.raise_()
+        app_tooltip.raise_overlay(self.status_banner)
         self._banner_anim.setStartValue(self.status_banner.pos())
         self._banner_anim.setEndValue(QPoint(0, h - 36))
         self._banner_anim.start()
@@ -5501,7 +5501,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
                 self.status_banner.resize(self.width(), 36)
             else:
                 self.status_banner.setGeometry(0, self.height() - 36, self.width(), 36)
-            self.status_banner.raise_()
+            app_tooltip.raise_overlay(self.status_banner)
 
         self._update_cover_art_scaling()
         # Reposition percentage label

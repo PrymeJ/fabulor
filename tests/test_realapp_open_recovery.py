@@ -682,6 +682,12 @@ def test_an_edit_while_book_detail_stays_open_shows_within_seconds(tmp_path_fact
     assert r["player_title"] == "A Live"
 
 
+def test_the_cancel_scan_tooltip_stays_above_the_banner(tmp_path_factory):
+    r = _run("check_tooltip_banner", tmp_path_factory, stall_s=120)
+    assert r["progress_samples"] >= 5 and r["texts"] >= 3, r
+    assert r["tip_hidden"] == 0 and r["tip_below"] == 0, r
+
+
 def test_the_launch_pass_at_5000_books(tmp_path_factory):
     """Plan_261223 step 7. OFFSCREEN timings (they read ~25% high for widget work); the
     numbers are written to CHECK_SCALE_DUMP for the as-built notes."""

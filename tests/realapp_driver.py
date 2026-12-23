@@ -1288,6 +1288,52 @@ def main():
             out["loaded"] = edit_while_open(a, "A Live")
             out["player_title"] = mw._current_book.title if mw._current_book else None
             mw.close()
+        elif kind == "tooltip_banner":
+            # Fix 4 (Pryme, 2026-12-24): the "Cancel scan" tooltip stays on top of the
+            # banner through a Full scan's progress messages (each one raised the banner
+            # over it).
+            from PySide6.QtCore import QTimer as _QTimer
+            from fabulor.ui import app_tooltip
+            for i in range(60):
+                d = make_book(f"Author {i:02} - Covered Book", 1, 2)
+                set_tags(os.path.join(d, "01.mp3"), cover=("red", "blue")[i % 2])
+            ScannerWorker(str(db.db_path)).run_scan()
+            mw = start()
+            mw.change_check._launch_done = True
+            real_extract = ScannerWorker._extract_metadata
+
+            def slow_extract(self, *a, **k):            # ~3 s of progress messages
+                time.sleep(0.05)
+                return real_extract(self, *a, **k)
+            ScannerWorker._extract_metadata = slow_extract
+            tip = app_tooltip._instance
+            samples = []
+
+            def sample():
+                kids = [c for c in mw.children() if hasattr(c, "isVisible")]
+                samples.append({"text": mw.status_label.text(), "tip_visible": tip.isVisible(),
+                                "tip_above": kids.index(tip) > kids.index(mw.status_banner)})
+            mw.scanner.progress.connect(lambda *_: _QTimer.singleShot(0, sample))
+            mw.library_controller.start_full_scan()
+            wait_until(lambda: mw.cancel_scan_btn.isVisible() and mw.status_banner.isVisible(),
+                       10)
+            settle(0.6)                                 # the banner has slid in
+            from PySide6.QtCore import QEvent
+            from PySide6.QtGui import QCursor
+            btn = mw.cancel_scan_btn
+            centre = btn.mapToGlobal(btn.rect().center())
+            QCursor.setPos(centre)                      # the pointer resting on the ✕
+            QApplication.sendEvent(btn, QEvent(QEvent.Type.Enter))
+            app_tooltip.show_text("Cancel scan", btn, centre)
+            settle(0.1)
+            out["tip_shown"] = tip.isVisible()
+            samples.clear()
+            wait_until(lambda: not mw.scanner.is_full_scan_running(), 60)
+            out["progress_samples"] = len(samples)
+            out["texts"] = len({x["text"] for x in samples})
+            out["tip_hidden"] = sum(not x["tip_visible"] for x in samples)
+            out["tip_below"] = sum(not x["tip_above"] for x in samples)
+            mw.close()
         elif kind == "scale":
             # Plan_261223 step 7: the launch pass on 5000 books, 600 of them changed, while a
             # book plays and the Library slides open and shut. The main thread's worst gap
