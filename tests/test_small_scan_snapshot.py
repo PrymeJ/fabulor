@@ -1,0 +1,298 @@
+"""Folder-watch spec 5.3, order of work items 2 and 3: the finished rule (Pryme: two snapshots
+about 5 s apart are the same, over every file), temporary and abandoned files, books kept
+pending, the watcher's no-wait scan, and the merged small-scan queue.
+
+Real extraction (real MP3 frames); timing constants shrunk per test."""
+import os
+import time
+
+from PySide6.QtCore import QEventLoop, QTimer
+from PySide6.QtWidgets import QApplication
+
+from fabulor.db import LibraryDB
+from fabulor.library import scanner as scanner_mod
+from fabulor.library.scanner import (LibraryScanner, ScannerWorker, content_sig,
+                                     folder_snapshot, is_temporary_name, merge_small_requests)
+
+from test_scanner_relink import _write_mp3
+from test_small_scan import _library, _small
+
+AUDIO = ScannerWorker.AUDIO_EXTS
+
+
+def _results(worker):
+    got = []
+    worker.result.connect(got.append)
+    return got
+
+
+def _new_folder(loc, name, parts=("01.mp3",)):
+    d = loc / name
+    d.mkdir()
+    for p in parts:
+        _write_mp3(d / p, 40)
+    return d
+
+
+# --- the snapshot -----------------------------------------------------------------------
+
+def test_the_snapshot_sees_any_file_the_fingerprint_ignores(tmp_path):
+    d = tmp_path / "book"
+    d.mkdir()
+    _write_mp3(d / "01.mp3", 40)
+    (d / "notes.txt").write_text("a")
+    before_snap = folder_snapshot(d, AUDIO)[1]
+    before_sig = content_sig(list(d.iterdir()), AUDIO)
+    (d / "notes.txt").write_text("ab")
+    assert folder_snapshot(d, AUDIO)[1] != before_snap
+    assert content_sig(list(d.iterdir()), AUDIO) == before_sig, "the fingerprint can't see it"
+
+
+def test_a_next_file_under_a_temporary_name_is_unfinished(tmp_path):
+    d = tmp_path / "book"
+    d.mkdir()
+    _write_mp3(d / "01.mp3", 40)
+    (d / "02.mp3.part").write_bytes(b"\0" * 1000)
+    has_audio, _, unfinished = folder_snapshot(d, AUDIO)
+    assert has_audio and unfinished
+
+
+def test_an_abandoned_temporary_file_no_longer_holds_the_folder(tmp_path):
+    d = tmp_path / "book"
+    d.mkdir()
+    _write_mp3(d / "01.mp3", 40)
+    part = d / "02.mp3.part"
+    part.write_bytes(b"\0" * 1000)
+    old = time.time() - scanner_mod.ABANDONED_TEMP_S - 5
+    os.utime(part, (old, old))
+    assert folder_snapshot(d, AUDIO)[2] is False
+
+
+def test_fuse_hidden_files_are_ignored(tmp_path):
+    d = tmp_path / "book"
+    d.mkdir()
+    _write_mp3(d / "01.mp3", 40)
+    before = folder_snapshot(d, AUDIO)
+    (d / ".fuse_hidden0000001a00000001").write_bytes(b"\0" * 64)
+    assert folder_snapshot(d, AUDIO) == before
+
+
+def test_temporary_names():
+    for name in ("02.mp3.part", "x.crdownload", "a.TMP", "b.partial", "c.download",
+                 "d.filepart", "e.!qB", "f.opdownload", ".02.mp3.Ab12Cd"):
+        assert is_temporary_name(name), name
+    for name in ("02.mp3", "cover.jpg", ".fuse_hidden0000001a00000001", "partial.mp3"):
+        assert not is_temporary_name(name), name
+
+
+# --- the waiting small scan (failed-open retry, launch) ---------------------------------
+
+def test_a_book_with_its_next_file_under_a_temporary_name_waits(tmp_path):
+    db, loc, _ = _library(tmp_path)
+    d = _new_folder(loc, "C - Copying")
+    (d / "02.mp3.part").write_bytes(b"\0" * 1000)        # still there, not changing
+    worker = _small(db)
+    got = _results(worker)
+    worker.run_small_scan()
+    assert got[0]["unsettled"] == [str(d)] and got[0]["inserted"] == []
+    assert db.get_book(str(d)) is None
+    (d / "02.mp3.part").unlink()
+    _write_mp3(d / "02.mp3", 40)                          # the rename into place
+    worker = _small(db)
+    got = _results(worker)
+    worker.run_small_scan()
+    assert got[0]["inserted"] == [str(d)]
+    assert len(db.get_book_files(str(d))) == 2
+
+
+def test_an_abandoned_temporary_file_lets_the_book_in(tmp_path):
+    db, loc, _ = _library(tmp_path)
+    d = _new_folder(loc, "C - Cancelled Copy")
+    part = d / "02.mp3.part"
+    part.write_bytes(b"\0" * 1000)
+    old = time.time() - scanner_mod.ABANDONED_TEMP_S - 5
+    os.utime(part, (old, old))
+    worker = _small(db)
+    got = _results(worker)
+    worker.run_small_scan()
+    assert got[0]["inserted"] == [str(d)]
+
+
+def test_a_change_to_a_file_of_any_type_keeps_the_folder_settling(tmp_path):
+    """A non-audio file still growing (the fingerprint ignores it) holds the folder."""
+    db, loc, _ = _library(tmp_path)
+    d = _new_folder(loc, "C - Growing")
+    log = d / "copy.log"
+    worker = _small(db, interval=0.1, limit=0.6)
+    got = _results(worker)
+    stop = time.monotonic() + 1.0
+
+    real_state = ScannerWorker._folder_state
+
+    def growing(self, folder):
+        if time.monotonic() < stop:
+            with open(log, "a") as fh:
+                fh.write("x")
+        return real_state(self, folder)
+
+    worker._folder_state = growing.__get__(worker)
+    worker.run_small_scan()
+    assert got[0]["unsettled"] == [str(d)] and got[0]["inserted"] == []
+
+
+def test_audio_that_cant_be_read_is_kept_pending(tmp_path):
+    db, loc, _ = _library(tmp_path)
+    d = loc / "C - Broken"
+    d.mkdir()
+    (d / "01.mp3").write_bytes(os.urandom(4000))
+    worker = _small(db)
+    got = _results(worker)
+    worker.run_small_scan()
+    assert got[0]["pending"] == [str(d)] and got[0]["inserted"] == []
+    assert db.get_book(str(d)) is None
+
+
+# --- the watcher's scan (wait=False) ------------------------------------------------------
+
+def test_a_ready_folder_goes_in_without_waiting(tmp_path):
+    db, loc, _ = _library(tmp_path)
+    d = _new_folder(loc, "C - Ready")
+    snap = folder_snapshot(d, AUDIO)[1]
+    worker = _small(db, interval=5.0, limit=30.0, ready={str(d): snap}, wait=False)
+    got = _results(worker)
+    t = time.monotonic()
+    worker.run_small_scan()
+    assert time.monotonic() - t < 2.0, "no settle wait"
+    assert got[0]["inserted"] == [str(d)]
+
+
+def test_a_folder_not_passed_as_ready_is_reported_not_waited_for(tmp_path):
+    db, loc, _ = _library(tmp_path)
+    d = _new_folder(loc, "C - Unknown")
+    worker = _small(db, interval=5.0, limit=30.0, wait=False)
+    got = _results(worker)
+    t = time.monotonic()
+    worker.run_small_scan()
+    assert time.monotonic() - t < 2.0
+    assert got[0]["unsettled"] == [str(d)] and got[0]["inserted"] == []
+    assert got[0]["snapshots"][str(d)] == folder_snapshot(d, AUDIO)[1]
+
+
+def test_a_ready_folder_that_changed_since_is_not_inserted(tmp_path):
+    db, loc, _ = _library(tmp_path)
+    d = _new_folder(loc, "C - Changed")
+    snap = folder_snapshot(d, AUDIO)[1]
+    _write_mp3(d / "02.mp3", 40)
+    worker = _small(db, ready={str(d): snap}, wait=False)
+    got = _results(worker)
+    worker.run_small_scan()
+    assert got[0]["unsettled"] == [str(d)] and got[0]["inserted"] == []
+
+
+def test_an_old_folder_without_audio_is_not_reported(tmp_path):
+    db, loc, _ = _library(tmp_path)
+    d = loc / "Scans"
+    d.mkdir()
+    (d / "page.pdf").write_bytes(b"%PDF")
+    old = time.time() - 3600
+    os.utime(d, (old, old))
+    worker = _small(db, wait=False)
+    got = _results(worker)
+    worker.run_small_scan()
+    assert got[0]["unsettled"] == []
+
+
+def test_gone_rows_wait_while_a_folder_is_being_copied(tmp_path):
+    import shutil
+    db, loc, books = _library(tmp_path)
+    shutil.rmtree(books[0])
+    d = _new_folder(loc, "C - Copying")
+    worker = _small(db, wait=False)
+    got = _results(worker)
+    worker.run_small_scan()
+    assert got[0]["flagged"] == [] and got[0]["gone_unflagged"] == [str(books[0])]
+    assert not db.is_book_missing(str(books[0]))
+    # Nothing left being copied: the next watcher scan flags it.
+    worker = _small(db, ready={str(d): folder_snapshot(d, AUDIO)[1]}, wait=False)
+    got = _results(worker)
+    worker.run_small_scan()
+    assert got[0]["flagged"] == [str(books[0])]
+
+
+def test_flag_gone_false_reports_instead_of_flagging(tmp_path):
+    import shutil
+    db, loc, books = _library(tmp_path)
+    shutil.rmtree(books[0])
+    for wait in (True, False):
+        worker = _small(db, wait=wait, flag_gone=False)
+        got = _results(worker)
+        worker.run_small_scan()
+        assert got[0]["flagged"] == [] and got[0]["gone_unflagged"] == [str(books[0])]
+    assert not db.is_book_missing(str(books[0]))
+
+
+# --- the merged queue -----------------------------------------------------------------------
+
+def _req(locations=None, ready=None, wait=True, flag_gone=True):
+    return {"locations": locations, "ready": ready or {}, "wait": wait, "flag_gone": flag_gone}
+
+
+def test_merging_keeps_every_callers_request():
+    watcher = _req(["/a"], {"/a/x": "s1"}, wait=False, flag_gone=False)
+    other = _req(["/b"], {"/b/y": "s2", "/a/x": "s3"}, wait=False, flag_gone=True)
+    m = merge_small_requests(merge_small_requests(None, watcher), other)
+    assert m == _req(["/a", "/b"], {"/a/x": "s3", "/b/y": "s2"}, wait=False, flag_gone=True)
+
+
+def test_a_retry_merged_with_a_watcher_scan_still_waits_for_every_location():
+    watcher = _req(["/a"], {"/a/x": "s1"}, wait=False)
+    retry = _req()
+    for m in (merge_small_requests(merge_small_requests(None, watcher), retry),
+              merge_small_requests(merge_small_requests(None, retry), watcher)):
+        assert m["locations"] is None and m["wait"] is True
+        assert m["ready"] == {"/a/x": "s1"}, "the watcher's ready folders still go in"
+
+
+def _wait_for(predicate, ms=15000):
+    loop = QEventLoop()
+    poll = QTimer()
+    poll.timeout.connect(lambda: predicate() and loop.quit())
+    poll.start(10)
+    QTimer.singleShot(ms, loop.quit)
+    loop.exec()
+    poll.stop()
+    return predicate()
+
+
+def test_requests_queued_behind_a_running_scan_run_once_with_what_they_asked(tmp_path, monkeypatch):
+    """The queue used to be a flag: _start_queued launched with no locations, ready or wait."""
+    QApplication.instance() or QApplication([])
+    db, loc, _ = _library(tmp_path)
+    d = _new_folder(loc, "C - Ready")
+    snap = folder_snapshot(d, AUDIO)[1]
+    real_discover = ScannerWorker._discover
+
+    def slow_discover(self, *a, **kw):
+        time.sleep(0.4)
+        return real_discover(self, *a, **kw)
+
+    monkeypatch.setattr(ScannerWorker, "_discover", slow_discover)
+    runs = []
+    real_small = ScannerWorker._run_small_scan
+
+    def recording(self):
+        runs.append({"locations": self._locations, "ready": self._ready, "wait": self._wait})
+        return real_small(self)
+
+    monkeypatch.setattr(ScannerWorker, "_run_small_scan", recording)
+    monkeypatch.setattr(ScannerWorker, "SETTLE_INTERVAL_S", 0.05)
+    monkeypatch.setattr(ScannerWorker, "SETTLE_LIMIT_S", 0.5)
+    scanner = LibraryScanner(str(db.db_path))
+    results = []
+    scanner.small_scan_result.connect(results.append)
+    scanner.start()                                       # busy: the requests queue
+    scanner.start_small([str(loc)], ready={str(d): snap}, wait=False)
+    scanner.start_small([str(loc)], wait=False)
+    assert _wait_for(lambda: results and not scanner.is_running())
+    _wait_for(lambda: False, ms=300)
+    assert runs == [{"locations": [str(loc)], "ready": {str(d): snap}, "wait": False}]

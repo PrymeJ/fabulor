@@ -76,6 +76,76 @@ def content_sig(files, audio_exts):
     return hashlib.sha1(b"\n".join(sorted(entries))).hexdigest()
 
 
+# Temporary names a copy writes under before renaming a file into place (folder-watch spec
+# 5.3). Provisional until Pryme's Dolphin copy is recorded: a KIO copy from a local disk to
+# the NTFS drive (2026-12-23) wrote every file under its final name, no .part.
+_TEMP_SUFFIXES = ('.part', '.crdownload', '.tmp', '.partial', '.download', '.filepart',
+                  '.!qb', '.opdownload')
+_RSYNC_TEMP = re.compile(r'^\..+\.[A-Za-z0-9]{6}$')    # rsync's hidden ".name.XXXXXX"
+# A temporary file untouched this long is abandoned (a cancelled copy) and no longer holds
+# the folder back; the folder is judged by its other files.
+ABANDONED_TEMP_S = 600.0
+
+
+def is_temporary_name(name):
+    lower = name.lower()
+    return lower.endswith(_TEMP_SUFFIXES) or bool(_RSYNC_TEMP.match(name))
+
+
+def folder_snapshot(folder, audio_exts, now=None):
+    """(has_audio, snapshot, unfinished) of a folder being copied in, or None if it can't be
+    listed (folder-watch spec 5.3, Pryme's rule: finished when two snapshots about 5 s apart
+    are the same).
+
+    The snapshot covers every entry: (name, kind, size, mtime_ns) for files of any
+    extension, and subfolder names. Not content_sig, which keeps only audio and images:
+    with it, a multi-file book copying its next file under a temporary name looks finished.
+    ``unfinished``: a temporary file (is_temporary_name) touched within ABANDONED_TEMP_S.
+    ``.fuse_hidden…`` files are ignored altogether: they are deleted files the FUSE drive
+    couldn't remove (spec 5.1), not a copy in progress. ``has_audio`` counts audio files
+    under their final names only."""
+    import time
+    now = time.time() if now is None else now
+    entries, has_audio, unfinished = [], False, False
+    try:
+        with os.scandir(folder) as it:
+            for e in it:
+                if e.name.startswith('.fuse_hidden'):
+                    continue
+                name = os.fsencode(e.name)
+                if e.is_dir(follow_symlinks=False):
+                    entries.append(name + b"\0d")
+                    continue
+                st = e.stat(follow_symlinks=False)
+                entries.append(b"\0".join((name, b"f", str(st.st_size).encode(),
+                                           str(st.st_mtime_ns).encode())))
+                if is_temporary_name(e.name):
+                    if now - st.st_mtime < ABANDONED_TEMP_S:
+                        unfinished = True
+                elif os.path.splitext(e.name)[1].lower() in audio_exts:
+                    has_audio = True
+    except OSError:
+        return None
+    return has_audio, hashlib.sha1(b"\n".join(sorted(entries))).hexdigest(), unfinished
+
+
+def merge_small_requests(queued, new):
+    """One small-scan request out of a queued one and a new one (folder-watch spec 5.3,
+    Pryme's correction 4: the queue used to be a flag, and lost what each caller asked for).
+    Locations are joined, and "all" (None) absorbs the rest. Ready snapshots are merged, the
+    newer one winning for the same folder. ``wait`` holds if either asked for it, so a
+    failed-open retry queued with a watcher scan still settles new folders. ``flag_gone``
+    is the newer request's: it describes the watcher's latest state."""
+    if queued is None:
+        return dict(new)
+    if queued["locations"] is None or new["locations"] is None:
+        locations = None
+    else:
+        locations = sorted(set(queued["locations"]) | set(new["locations"]))
+    return {"locations": locations, "ready": {**queued["ready"], **new["ready"]},
+            "wait": queued["wait"] or new["wait"], "flag_gone": new["flag_gone"]}
+
+
 class ScannerWorker(QObject):
     progress = Signal(int, int)  # processed, total
     finished = Signal(int, bool) # total_processed, cancelled
@@ -94,16 +164,27 @@ class ScannerWorker(QObject):
     # ((book_id, old_path, new_path)), inserted, re-read, flagged missing, held back
     # (spec 4.2) and left unsettled. Launch uses it to skip a refresh when nothing
     # changed; the watcher uses "unsettled" to schedule another scan (a long copy sends
-    # no further events).
+    # no further events). Spec 5.3 adds "pending" (settled, but its audio couldn't be
+    # read or has no length: not inserted), "gone_unflagged" (gone rows left unflagged
+    # because folders are still being copied) and "snapshots" ({path: snapshot} for the
+    # unsettled folders, so the watcher can take over without starting from nothing).
     result = Signal(dict)
 
-    def __init__(self, db_path, force_refresh=False, locations=None):
+    def __init__(self, db_path, force_refresh=False, locations=None, ready=None, wait=True,
+                 flag_gone=True):
         super().__init__()
         self.db_path = db_path
         self._running = threading.Event()
         self._running.set()
         self.force_refresh = force_refresh
         self._locations = locations  # None = use all configured locations
+        # Small scans only (spec 5.3). wait=False: a watcher's scan, which inserts only the
+        # folders in ``ready`` ({path: snapshot} the watcher saw hold still) whose snapshot
+        # is still the same, and reports every other new folder as unsettled instead of
+        # waiting. flag_gone=False: report gone rows instead of flagging them.
+        self._ready = dict(ready or {})
+        self._wait = wait
+        self._flag_gone = flag_gone
 
     def stop(self):
         self._running.clear()
@@ -145,7 +226,7 @@ class ScannerWorker(QObject):
     AUDIO_EXTS = {'.m4b', '.mp3', '.flac', '.m4a'}
     # Small scan settling (spec 4.1 and section 3 step 4). Provisional: the final values
     # come from the spec's section 7 measurements on Pryme's drive.
-    SETTLE_INTERVAL_S = 2.0   # a folder is settled when unchanged across two checks this far apart
+    SETTLE_INTERVAL_S = 5.0   # a folder is settled when unchanged across two checks this far apart
     SETTLE_LIMIT_S = 30.0     # after this, gone rows are flagged even if a folder is still settling
 
     def _run_scan(self):
@@ -196,7 +277,8 @@ class ScannerWorker(QObject):
         known_paths = db.get_all_book_paths()
         flagged = db.get_missing_book_paths()
         result = {"relinked": [], "inserted": [], "reread": [], "flagged": [],
-                  "held": [], "unsettled": []}
+                  "held": [], "unsettled": [], "pending": [], "gone_unflagged": [],
+                  "snapshots": {}}
 
         listed, skipped, new_dirs, reread_dirs, walked = self._list_locations(
             db, locations, known_paths, flagged)
@@ -215,12 +297,12 @@ class ScannerWorker(QObject):
             state = self._folder_state(folder)
             if state is None:
                 continue
-            has_audio, sig = state
+            has_audio, sig, snap, unfinished = state
             if has_audio and sig in gone_sigs:
                 first.append(folder)
             else:
                 rest.append(folder)
-                previous[str(folder)] = sig
+                previous[str(folder)] = (snap, unfinished)
 
         processed = 0
         reread = {str(d) for d in reread_dirs}
@@ -229,8 +311,12 @@ class ScannerWorker(QObject):
         if not done:
             return self._small_end(result, processed, True)
 
-        settled, unsettled, stopped = self._settle(rest, previous)
+        if self._wait:
+            settled, unsettled, stopped = self._settle(rest, previous)
+        else:
+            settled, unsettled, stopped = self._ready_now(rest, previous)
         result["unsettled"] = unsettled
+        result["snapshots"] = {p: previous[p][0] for p in unsettled if p in previous}
         if stopped:
             return self._small_end(result, processed, True)
         done, n = self._small_batch(db, settled, known_paths, set(), result)
@@ -250,6 +336,13 @@ class ScannerWorker(QObject):
         to_flag = sorted(
             p for p in gone - relinked_old - flagged_now
             if not os.path.exists(p) and any(relink.is_under(p, loc) for loc in reachable))
+        # A watcher's scan doesn't wait, so while folders are still being copied it leaves
+        # gone rows alone (one may be the old row of a folder being moved across drives)
+        # and reports them; the watcher asks again with flag_gone at the 30 s mark.
+        hold = not self._flag_gone or (not self._wait and unsettled)
+        if hold:
+            result["gone_unflagged"] = to_flag
+            to_flag = []
         if to_flag:
             db.mark_books_missing(to_flag)
         result["flagged"] = to_flag
@@ -333,6 +426,17 @@ class ScannerWorker(QObject):
         pending, processed, stopped = self._extract(db, dirs, known_paths, reread)
         if stopped:
             return False, processed
+        # Spec 5.3: a new folder whose audio couldn't be read or has no length isn't
+        # inserted; it stays pending (the watcher tries again when it changes). Rows
+        # already known (re-reads, relinks to a known row) are unaffected.
+        unreadable = {m["path"] for m in pending if m["path"] not in known_paths
+                      and (not m.get("content_sig") or not m.get("duration"))}
+        if unreadable:
+            for p in sorted(unreadable):
+                logger.warning(f"[SMALL-PENDING] {p!r}: audio unreadable or without length; "
+                               f"not inserted")
+            pending = [m for m in pending if m["path"] not in unreadable]
+            result["pending"] += sorted(unreadable)
         new = [m for m in pending if m["path"] not in known_paths]
         held = self._held_back(db, new)
         if held:
@@ -394,13 +498,36 @@ class ScannerWorker(QObject):
         return any(f.suffix.lower() in self.AUDIO_EXTS for f in folder.iterdir() if f.is_file())
 
     def _folder_state(self, folder):
-        """(has_audio, fingerprint) of a folder, or None if it can't be listed (gone)."""
+        """(has_audio, fingerprint, snapshot, unfinished) of a folder, or None if it can't
+        be listed (gone). The fingerprint (content_sig) is for matching gone rows; the
+        snapshot (folder_snapshot) for deciding the folder is finished."""
         try:
             files = [f for f in folder.iterdir() if f.is_file()]
         except OSError:
             return None
-        return (any(f.suffix.lower() in self.AUDIO_EXTS for f in files),
-                content_sig(files, self.AUDIO_EXTS))
+        snap = folder_snapshot(folder, self.AUDIO_EXTS)
+        if snap is None:
+            return None
+        has_audio, snapshot, unfinished = snap
+        return has_audio, content_sig(files, self.AUDIO_EXTS), snapshot, unfinished
+
+    def _ready_now(self, folders, previous):
+        """The watcher's scan (wait=False): a folder goes in only if the watcher passed it
+        as ready and its snapshot, taken again just now, is still the one the watcher saw
+        hold still, with audio and no unfinished temporary file. Everything else is
+        reported as unsettled, without waiting. Returns (settled, unsettled, stopped)."""
+        settled, unsettled = [], []
+        for folder in folders:
+            path = str(folder)
+            snap, unfinished = previous.get(path, (None, True))
+            state = self._folder_state(folder)
+            has_audio = state is not None and state[0]
+            if (has_audio and not unfinished and snap is not None
+                    and self._ready.get(path) == snap):
+                settled.append(folder)
+            elif state is not None and (has_audio or self._recently_changed(folder)):
+                unsettled.append(path)    # no audio and not recent: not a book arriving
+        return settled, sorted(unsettled), False
 
     def _recently_changed(self, folder):
         """A folder without audio is waited for only if its own mtime is within
@@ -414,9 +541,10 @@ class ScannerWorker(QObject):
     def _settle(self, folders, previous):
         """Wait until each folder has settled (spec 4.1), up to SETTLE_LIMIT_S.
 
-        ``previous`` holds each folder's fingerprint from the first pass. A folder holding
-        audio is settled when its fingerprint is unchanged between two checks
-        SETTLE_INTERVAL_S apart. A folder without audio is waited for only while it is
+        ``previous`` holds each folder's (snapshot, unfinished) from the first pass. A folder
+        holding audio is settled when its snapshot (every file, any extension: spec 5.3) is
+        unchanged between two checks SETTLE_INTERVAL_S apart and it holds no unfinished
+        temporary file. A folder without audio is waited for only while it is
         recent (_recently_changed); a folder that disappears is dropped. Returns
         (settled folders, unsettled paths, stopped)."""
         import time
@@ -433,12 +561,12 @@ class ScannerWorker(QObject):
                     if state is None:
                         del tracked[path]
                         continue
-                    has_audio, sig = state
-                    if has_audio and sig and previous.get(path) == sig:
+                    has_audio, _sig, snap, unfinished = state
+                    if has_audio and not unfinished and previous.get(path) == (snap, False):
                         settled.append(folder)
                         del tracked[path]
                     else:
-                        previous[path] = sig
+                        previous[path] = (snap, unfinished)
             for path, folder in list(tracked.items()):
                 state = self._folder_state(folder)
                 if state is not None and not state[0] and not self._recently_changed(folder):
@@ -995,7 +1123,7 @@ class LibraryScanner(QObject):
         self.worker = None
         self._mode = None             # "full" / "small" for the scan that is running
         self._queued_full = None      # (force_refresh, locations) waiting to start
-        self._queued_small = False
+        self._queued_small = None     # merged small-scan request (merge_small_requests)
         # True from _launch until _start_queued has handled that scan's thread. The thread
         # can end before its finished signal reaches the main thread; a start in that gap
         # used to replace _worker_thread, and _start_queued then waited, on the main thread,
@@ -1012,7 +1140,7 @@ class LibraryScanner(QObject):
     def stop(self):
         """Signals the worker to stop and prevents new starts."""
         self._queued_full = None
-        self._queued_small = False
+        self._queued_small = None
         if self.worker:
             self.worker.stop()
 
@@ -1040,18 +1168,26 @@ class LibraryScanner(QObject):
             return
         self._launch("full", force_refresh, locations)
 
-    def start_small(self, locations=None):
+    def start_small(self, locations=None, ready=None, wait=True, flag_gone=True):
+        """A small scan. Requests made while a scan runs are merged into one queued request
+        (merge_small_requests) that keeps every caller's locations and ready folders, and
+        waits to settle if any caller asked for that (spec 5.3)."""
+        request = {"locations": None if locations is None else list(locations),
+                   "ready": dict(ready or {}), "wait": wait, "flag_gone": flag_gone}
         if self._busy:
-            self._queued_small = True
+            self._queued_small = merge_small_requests(self._queued_small, request)
             return
-        self._launch("small", False, locations)
+        self._launch("small", False, request["locations"], request)
 
-    def _launch(self, mode, force_refresh, locations):
+    def _launch(self, mode, force_refresh, locations, request=None):
         self._busy = True
         self._mode = mode
         self._full_active = mode == "full"
         self._worker_thread = QThread()
-        self.worker = ScannerWorker(self.db_path, force_refresh=force_refresh, locations=locations)
+        extra = {} if request is None else {"ready": request["ready"], "wait": request["wait"],
+                                            "flag_gone": request["flag_gone"]}
+        self.worker = ScannerWorker(self.db_path, force_refresh=force_refresh,
+                                    locations=locations, **extra)
         self.worker.moveToThread(self._worker_thread)
         self.worker.books_relinked.connect(self.books_relinked.emit)
         self.worker.covers_changed.connect(self.covers_changed.emit)
@@ -1091,6 +1227,6 @@ class LibraryScanner(QObject):
             force_refresh, locations = self._queued_full
             self._queued_full = None
             self._launch("full", force_refresh, locations)
-        elif self._queued_small:
-            self._queued_small = False
-            self._launch("small", False, None)
+        elif self._queued_small is not None:
+            request, self._queued_small = self._queued_small, None
+            self._launch("small", False, request["locations"], request)
