@@ -307,3 +307,27 @@ def test_a_file_added_before_the_playing_one_keeps_the_listener_in_place(tmp_pat
     for where in ("config", "db"):
         in_02 = r["stored"][where] - r["first_len"]
         assert r["before"] <= in_02 <= r["at_quit"] - r["first_len"] + 1, where
+
+
+def test_the_end_of_the_old_files_reloads_into_the_new_file(tmp_path_factory):
+    """Pryme's review: at the old end (120.0) the reload played on from 60. 01/02 of 60 s,
+    03.mp3 added and scanned without files_changed reaching the app: the end-of-book check
+    reloads at the start of 03.mp3, playing, not finished."""
+    r = _run("eof_reload", tmp_path_factory)
+    assert r["played"] and r["reloaded"]
+    assert r["vt_index"] == 2 and 119 < r["time_pos"] < 125
+    assert r["paused"] is False and r["finished"] is False
+
+
+def test_opening_2_5_s_before_a_files_end_lands_there(tmp_path_factory):
+    r = _run("near_file_end_117.5", tmp_path_factory)
+    assert r["opened_at"] == pytest.approx(117.5, abs=0.3)
+
+
+@pytest.mark.xfail(strict=True, reason="player.py abandons a cross-file seek into a file's last "
+                   "2 s and plays the file from its start; fix proposed, awaiting Pryme's OK")
+def test_opening_within_2_s_of_a_files_end_does_not_restart_that_file(tmp_path_factory):
+    """Pryme's review: 60/60/30 s files saved at 119 open at 60.0 (mpv 0.37; reproduced on
+    0.42.0 here)."""
+    r = _run("near_file_end_119", tmp_path_factory)
+    assert r["opened_at"] > 118

@@ -298,7 +298,43 @@ def file_order_key(name):
     return PurePath(name)
 
 
+# The player won't seek within this far of a file's end (mpv hangs there): a cross-file seek
+# to such a target is abandoned and the file plays from its start (player.py's near-EOF
+# guards, 2.0 s). A converted position this close to a file's end goes to the next file.
+NEAR_FILE_END_S = 2.0
+# Past the next file's start, so the player's lookup can't land a hair short of it, in the
+# previous file (it sums cumulative_start_ms/1000; a layout sums float lengths).
+NEXT_FILE_MARGIN_S = 0.05
+
+
+def _off_file_end(new, pos):
+    """``pos`` in the ``new`` layout, moved to just past the next file's start if it is
+    within NEAR_FILE_END_S of its file's end and a next file exists, and to just past its
+    own file's start if it sits on that boundary."""
+    start = 0.0
+    for i, (_, length) in enumerate(new):
+        end = start + length
+        if pos < end or i == len(new) - 1:
+            if end - pos < NEAR_FILE_END_S and i < len(new) - 1:
+                return end + NEXT_FILE_MARGIN_S
+            if i > 0 and pos - start < NEXT_FILE_MARGIN_S:
+                return start + NEXT_FILE_MARGIN_S   # on a boundary: clearly in this file
+            return pos
+        start = end
+    return pos
+
+
 def convert_position(old, new, pos, log=None):
+    """See _convert_position; the result is kept off the last NEAR_FILE_END_S of a file
+    that has a next one (Pryme, 2026-12-23: 60/60/30 s files at 119 opened at 60.0, and
+    the end-of-book reload at the old end, 120.0, played on from 60)."""
+    result = _convert_position(old, new, pos, log)
+    if not result or result <= 0 or not new:
+        return result
+    return _off_file_end(new, result)
+
+
+def _convert_position(old, new, pos, log=None):
     """``pos`` (seconds into the book under the ``old`` layout) under the ``new`` layout: the
     same file, found by name, at the same offset, clamped to its new length.
 

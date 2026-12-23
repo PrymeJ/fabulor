@@ -1,5 +1,7 @@
 """relink.convert_position and layouts (folder-watch spec 5.3, correction 1): a saved
 position follows its file and offset when a book's files change."""
+import pytest
+
 from fabulor.library.relink import (convert_position, layout_changed, layout_from_rows,
                                     layout_names)
 
@@ -20,11 +22,11 @@ def test_a_file_added_in_the_middle():
 
 
 def test_the_playing_file_removed_goes_to_the_start_of_the_next():
-    assert convert_position([A, B, C], [A, C], 90.0) == 60.0
+    assert convert_position([A, B, C], [A, C], 90.0) == pytest.approx(60.05)
 
 
 def test_the_last_file_removed_while_playing_it_goes_to_the_start_of_the_last():
-    assert convert_position([A, B, C], [A, B], 150.0) == 60.0
+    assert convert_position([A, B, C], [A, B], 150.0) == pytest.approx(60.05)
 
 
 def test_a_longer_file_shifts_what_follows():
@@ -32,13 +34,16 @@ def test_a_longer_file_shifts_what_follows():
 
 
 def test_a_shorter_file_clamps_the_offset():
-    assert convert_position([A, B], [("01.mp3", 20.0), B], 50.0) == 20.0
+    """Clamped to the file's end, which is the next file's start."""
+    assert convert_position([A, B], [("01.mp3", 20.0), B], 50.0) == pytest.approx(20.05)
+    assert convert_position([B, C], [B, ("03.mp3", 20.0)], 110.0) == pytest.approx(80.0)
 
 
 def test_past_the_old_end_is_the_start_of_the_next_file():
-    """The player at the end of its old last file: that is where the new file begins."""
-    assert convert_position([A, B], [A, B, C], 120.0) == 120.0
-    assert convert_position([B], [A, B, C], 60.0) == 120.0
+    """The player at the end of its old last file: that is where the new file begins (just
+    past it, so the player's lookup lands in the new file)."""
+    assert convert_position([A, B], [A, B, C], 120.0) == pytest.approx(120.05)
+    assert convert_position([B], [A, B, C], 60.0) == pytest.approx(120.05)
 
 
 def test_an_unstarted_book_stays_unstarted():
@@ -118,4 +123,18 @@ def test_a_removed_file_is_placed_in_the_scanners_order_not_as_plain_text():
     old = [("a.mp3", 60.0), ("b.mp3", 61.5), ("c.mp3", 63.0)]
     new = [("a.mp3", 60.0), ("c.mp3", 63.0)]
     assert sorted(["c.mp3", "a.mp3"], key=file_order_key) == ["a.mp3", "c.mp3"]
-    assert convert_position(old, new, 90.0) == 60.0
+    assert convert_position(old, new, 90.0) == pytest.approx(60.05)
+
+
+# --- Near a file's end (Pryme, 2026-12-23) ---------------------------------------------------
+
+def test_within_two_seconds_of_a_files_end_goes_to_the_next_file():
+    """The player abandons a seek into a file's last 2 s and plays the file from its start:
+    60/60/30 s files at 119 opened at 60.0."""
+    old, new = [A, B], [A, B, ("03.mp3", 30.0)]
+    assert convert_position(old, new, 119.0) == pytest.approx(120.05)
+    assert convert_position(old, new, 117.5) == pytest.approx(117.5), "2.5 s before: kept"
+
+
+def test_the_last_files_end_stays_where_it_is():
+    assert convert_position([A], [("00.mp3", 10.0), A], 59.5) == pytest.approx(69.5)

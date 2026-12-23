@@ -791,6 +791,54 @@ def main():
         mw.close()
         out["stored"] = stored(book_id)
 
+
+    elif scenario.startswith("near_file_end_"):
+        # A saved position within ~2 s of a multi-file book's file end (Pryme's review,
+        # 2026-12-23: 60/60/30 s files saved at 119 opened at 60.0 on mpv 0.37).
+        target = float(scenario[len("near_file_end_"):])
+        book = os.path.join(lib, "A - Parts")
+        os.makedirs(book)
+        for name, secs in (("01.mp3", 60), ("02.mp3", 60), ("03.mp3", 30)):
+            write_mp3(os.path.join(book, name), secs)
+        ScannerWorker(str(db.db_path)).run_scan()
+        book_id = save_position(book, target)
+        mw = start()
+        wait_until(lambda: mw.player.time_pos is not None and not mw.player.is_seeking, 10)
+        settle(1.5)
+        out["opened_at"] = mw.player.time_pos
+        out["vt_index"] = mw.player._current_vt_index
+        out["mpv"] = mw.player.instance.mpv_version
+        mw.close()
+
+
+    elif scenario == "eof_reload":
+        # The end-of-book check (folder-watch spec 5.3, correction 1): 01/02 (60 s each)
+        # playing, 03.mp3 added and scanned without files_changed reaching the app, then the
+        # player reaches its old end (120). Pryme's review: it reloaded and played from 60.
+        book = make_book("A - Parts", 2, 60)
+        ScannerWorker(str(db.db_path)).run_scan()
+        book_id = save_position(book, 112.0)
+        mw = start()
+        wait_until(lambda: mw.player.time_pos is not None and not mw.player.is_seeking, 10)
+        settle(1)
+        mw.scanner.files_changed.disconnect(mw._on_files_changed)
+        write_mp3(os.path.join(book, "03.mp3"), 30)
+        mw.scanner.start(force_refresh=True)
+        wait_until(lambda: len(db.get_book_files(book)) == 3, 15)
+        settle(0.5)
+        mw.toggle_play_pause()
+        out["played"] = wait_playing(mw)
+        out["reloaded"] = wait_until(
+            lambda: mw.player._virtual_timeline is not None
+            and len(mw.player._virtual_timeline) == 3 and mw._open_guard is None
+            and mw._reload_pending is None and mw.player.time_pos, 30)
+        settle(1.5)
+        out["time_pos"] = mw.player.time_pos
+        out["vt_index"] = mw.player._current_vt_index
+        out["paused"] = bool(mw.player.pause)
+        out["finished"] = mw._eof_event_written
+        mw.close()
+
     print("RESULT " + json.dumps(out), flush=True)
     os._exit(0)
 
