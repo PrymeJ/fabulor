@@ -253,3 +253,92 @@ def swap_prefix(path, old, new):
         return path
     rel = os.path.relpath(path, old)
     return new if rel == "." else os.path.join(new, rel)
+
+
+# --- Positions across a change of a book's files (folder-watch spec 5.3, correction 1) ------
+#
+# A layout is a book's files in play order: [(file name, length in seconds)]. A multi-file
+# book's comes from its book_files rows; a single-file book has none, so its layout is one
+# entry, whose name is unknown (None) when it comes from the books row alone.
+
+def layout_from_rows(rows, duration):
+    """A layout from book_files rows (dicts with file_path, duration_ms, sorted by
+    sort_order), or, with no rows, a single file of ``duration`` whose name is unknown."""
+    if rows:
+        rows = sorted(rows, key=lambda r: r.get("sort_order", 0))
+        return [(os.path.basename(r["file_path"]), (r["duration_ms"] or 0) / 1000.0)
+                for r in rows]
+    return [(None, float(duration or 0.0))]
+
+
+def layout_names(layout):
+    """The file names of a layout, for "did the file list change": () for a single file,
+    whose one name is never compared (the books row doesn't keep it, and the scanner and
+    mpv measure its length differently)."""
+    return () if len(layout) <= 1 else tuple(name for name, _ in layout)
+
+
+def layout_changed(old, new, tolerance=0.5):
+    """True if the files differ: a name, the count, or a length by more than ``tolerance``
+    (both layouts measured by the scanner). A single file's unknown name matches any."""
+    if len(old) != len(new):
+        return True
+    for (on, ol), (nn, nl) in zip(old, new):
+        if on is not None and nn is not None and on != nn:
+            return True
+        if abs(ol - nl) > tolerance:
+            return True
+    return False
+
+
+def convert_position(old, new, pos, log=None):
+    """``pos`` (seconds into the book under the ``old`` layout) under the ``new`` layout: the
+    same file, found by name, at the same offset, clamped to its new length.
+
+    - Past the old end: the last file, at its offset.
+    - The old file is gone: the start of the first new file that sorts after it, else the
+      start of the last file.
+    - The old file's name is unknown (a single-file book read from its books row): the one
+      new file whose length matches the old book's, within DURATION_TOLERANCE_S. None, or
+      more than one: the position is kept (clamped to the new end) and ``log`` is told.
+    A position of 0 or less stays as it is: an unstarted book must not look started."""
+    if not pos or pos <= 0 or not old or not new:
+        return pos
+    start, index = 0.0, len(old) - 1
+    for i, (_, length) in enumerate(old):
+        if pos < start + length or i == len(old) - 1:
+            index = i
+            break
+        start += length
+    name, old_len = old[index]
+    offset = max(0.0, pos - start)
+    new_total = sum(length for _, length in new)
+
+    starts, s = [], 0.0
+    for _, length in new:
+        starts.append(s)
+        s += length
+
+    target = None
+    if name is None:
+        hits = [j for j, (_, length) in enumerate(new)
+                if abs(length - old_len) <= DURATION_TOLERANCE_S]
+        if len(hits) == 1:
+            target = hits[0]
+        elif len(new) == 1:
+            target = 0
+        else:
+            if log is not None:
+                log(f"no single new file matches the old length {old_len:.1f}s "
+                    f"({len(hits)} do); position {pos:.1f} kept")
+            return min(pos, new_total)
+    else:
+        names = [n for n, _ in new]
+        if name in names:
+            target = names.index(name)
+        elif len(new) == 1 and new[0][0] is None:
+            target = 0
+        else:
+            later = [j for j, n in enumerate(names) if n is not None and n > name]
+            return starts[later[0]] if later else starts[-1]
+    return starts[target] + min(offset, new[target][1])

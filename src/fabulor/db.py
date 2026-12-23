@@ -471,7 +471,7 @@ class LibraryDB:
             return [dict(r) for r in conn.execute(
                 "SELECT id, path, folder_name_raw, title, author, duration FROM books")]
 
-    def apply_scan_writes(self, inserts, relinks, candidates):
+    def apply_scan_writes(self, inserts, relinks, candidates, convert=None):
         """Write one scan's results in ONE transaction (spec 3.5): relinks, then the batch
         insert, then the relink log and the earlier-copy candidates (which need the new rows'
         ids). A crash can't leave half a scan written.
@@ -481,6 +481,11 @@ class LibraryDB:
         Returns (orphaned, cover_changes): the scanner-thumbnail files the relinks orphaned (to
         delete after commit), and [(new_path, active_file_path)] for each relinked book whose
         active cover file changed, so the Library can reload its picture.
+
+        Each meta's ``book_files`` (a list, [] for a single file) replaces that path's rows;
+        None or absent leaves them. ``convert``: {path: fn} for books whose files changed;
+        ``books.progress`` becomes fn(progress), read and written inside this transaction
+        (folder-watch spec 5.3, correction 1). For a relink the path is the new one.
         """
         from datetime import datetime
         from .library.relink import swap_prefix
@@ -499,8 +504,8 @@ class LibraryDB:
                 for table in ("listening_sessions", "book_events", "book_tags"):
                     conn.execute(f"UPDATE {table} SET book_path = ? "
                                  f"WHERE book_id = ? OR book_path = ?", (new, book_id, old))
-                # 3. book_files: extraction already wrote the new folder's rows; nothing
-                #    references a book_files row (spec 3.5), so the old ones just go.
+                # 3. book_files: the new folder's rows are written with the inserts below;
+                #    nothing references a book_files row (spec 3.5), so the old ones just go.
                 conn.execute("DELETE FROM book_files WHERE book_path = ?", (old,))
                 # 4. Covers. Extraction gave the new path a locked slot 0 (its thumbnail) if
                 #    the folder has art. The old row's covers are the ones to keep (active flag,
@@ -545,6 +550,23 @@ class LibraryDB:
                              "VALUES (?, ?, ?, ?)", (book_id, old, new, now))
 
             self.upsert_books_batch(inserts, conn=conn)
+
+            for meta in [m for m, _ in relinks] + list(inserts):
+                files = meta.get("book_files")
+                if files is None:
+                    continue
+                conn.execute("DELETE FROM book_files WHERE book_path = ?", (meta["path"],))
+                conn.executemany(
+                    "INSERT INTO book_files (book_path, file_path, sort_order, duration_ms, "
+                    "cumulative_start_ms, title) VALUES (:book_path, :file_path, :sort_order, "
+                    ":duration_ms, :cumulative_start_ms, :title)",
+                    [{"book_path": meta["path"], **f} for f in files])
+
+            for path, fn in (convert or {}).items():
+                r = conn.execute("SELECT progress FROM books WHERE path = ?", (path,)).fetchone()
+                if r is not None and r[0]:
+                    conn.execute("UPDATE books SET progress = ? WHERE path = ?",
+                                 (fn(r[0]), path))
 
             for new_path, old_id, reason in candidates:
                 r = conn.execute("SELECT id FROM books WHERE path = ?", (new_path,)).fetchone()
@@ -2054,6 +2076,22 @@ class LibraryDB:
         with self._get_conn() as conn:
             rows = conn.execute("SELECT path FROM books WHERE is_missing = 1").fetchall()
         return {r[0] for r in rows}
+
+    def get_layout_sources(self, paths) -> dict:
+        """{path: (duration, book_files rows)} for the given book paths that have a books
+        row, in one connection (a forced Rescan asks for every book). Rows as get_book_files
+        returns them."""
+        out = {}
+        with self._get_conn() as conn:
+            for path in paths:
+                r = conn.execute("SELECT duration FROM books WHERE path = ?", (path,)).fetchone()
+                if r is None:
+                    continue
+                rows = conn.execute(
+                    "SELECT file_path, sort_order, duration_ms, cumulative_start_ms, title "
+                    "FROM book_files WHERE book_path = ? ORDER BY sort_order", (path,)).fetchall()
+                out[path] = (r[0], [dict(x) for x in rows])
+        return out
 
     def get_book_files(self, book_path: str) -> list[dict]:
         """

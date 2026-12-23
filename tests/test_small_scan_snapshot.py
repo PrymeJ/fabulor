@@ -12,7 +12,8 @@ from PySide6.QtWidgets import QApplication
 from fabulor.db import LibraryDB
 from fabulor.library import scanner as scanner_mod
 from fabulor.library.scanner import (LibraryScanner, ScannerWorker, content_sig,
-                                     folder_snapshot, is_temporary_name, merge_small_requests)
+                                     folder_snapshot, is_temporary_name, last_change,
+                                     merge_small_requests)
 
 from test_scanner_relink import _write_mp3
 from test_small_scan import _library, _small
@@ -152,6 +153,63 @@ def test_audio_that_cant_be_read_is_kept_pending(tmp_path):
     assert db.get_book(str(d)) is None
 
 
+def _part_broken(loc, name):
+    """A finished 3-file book whose middle file can't be read."""
+    d = loc / name
+    d.mkdir()
+    _write_mp3(d / "01.mp3", 40)
+    (d / "02.mp3").write_bytes(os.urandom(4000))
+    _write_mp3(d / "03.mp3", 40)
+    return d
+
+
+def test_a_book_with_one_bad_file_waits_while_it_may_still_be_copying(tmp_path):
+    db, loc, _ = _library(tmp_path)
+    d = _part_broken(loc, "C - One bad file")
+    worker = _small(db)
+    got = _results(worker)
+    worker.run_small_scan()
+    assert got[0]["pending"] == [str(d)] and db.get_book(str(d)) is None
+
+
+def test_a_book_with_one_bad_file_goes_in_once_it_has_held_still(tmp_path, monkeypatch):
+    """Pryme: a finished book with one unreadable MP3 must not be dropped after the hour; it
+    goes in as a Rescan would, once unchanged for 10 minutes (shortened here)."""
+    db, loc, _ = _library(tmp_path)
+    d = _part_broken(loc, "C - One bad file")
+    monkeypatch.setattr(ScannerWorker, "UNREADABLE_QUIET_S", 0.3)
+    time.sleep(0.4)
+    worker = _small(db)
+    got = _results(worker)
+    worker.run_small_scan()
+    assert got[0]["inserted"] == [str(d)] and got[0]["pending"] == []
+    assert db.get_book(str(d)).duration > 0
+
+
+def test_a_book_with_no_readable_audio_stays_out_however_long_it_waits(tmp_path, monkeypatch):
+    db, loc, _ = _library(tmp_path)
+    d = loc / "C - Broken"
+    d.mkdir()
+    (d / "01.mp3").write_bytes(os.urandom(4000))
+    monkeypatch.setattr(ScannerWorker, "UNREADABLE_QUIET_S", 0.3)
+    time.sleep(0.4)
+    worker = _small(db)
+    got = _results(worker)
+    worker.run_small_scan()
+    assert got[0]["pending"] == [str(d)] and db.get_book(str(d)) is None
+
+
+def test_a_copied_file_with_an_old_mtime_counts_as_a_recent_change(tmp_path):
+    """A copy keeps the source's mtime (Dolphin, cp -p); ctime says when it was written."""
+    d = tmp_path / "book"
+    d.mkdir()
+    f = d / "01.mp3"
+    f.write_bytes(b"x")
+    os.utime(f, (0, 0))
+    os.utime(d, (0, 0))
+    assert time.time() - last_change(d) < 60
+
+
 # --- the watcher's scan (wait=False) ------------------------------------------------------
 
 def test_a_ready_folder_goes_in_without_waiting(tmp_path):
@@ -219,6 +277,21 @@ def test_gone_rows_wait_while_a_folder_is_being_copied(tmp_path):
     assert got[0]["flagged"] == [str(books[0])]
 
 
+def test_an_explicit_flag_gone_flags_even_while_a_folder_is_being_copied(tmp_path):
+    """The watcher's request at the 30 s mark must flag (Pryme ran wait=False, flag_gone=True
+    with one folder still copying, and the deleted book came back unflagged)."""
+    import shutil
+    db, loc, books = _library(tmp_path)
+    shutil.rmtree(books[0])
+    d = _new_folder(loc, "C - Copying")
+    worker = _small(db, wait=False, flag_gone=True)
+    got = _results(worker)
+    worker.run_small_scan()
+    assert got[0]["unsettled"] == [str(d)]
+    assert got[0]["flagged"] == [str(books[0])] and got[0]["gone_unflagged"] == []
+    assert db.is_book_missing(str(books[0]))
+
+
 def test_flag_gone_false_reports_instead_of_flagging(tmp_path):
     import shutil
     db, loc, books = _library(tmp_path)
@@ -233,7 +306,7 @@ def test_flag_gone_false_reports_instead_of_flagging(tmp_path):
 
 # --- the merged queue -----------------------------------------------------------------------
 
-def _req(locations=None, ready=None, wait=True, flag_gone=True):
+def _req(locations=None, ready=None, wait=True, flag_gone=None):
     return {"locations": locations, "ready": ready or {}, "wait": wait, "flag_gone": flag_gone}
 
 
@@ -242,6 +315,17 @@ def test_merging_keeps_every_callers_request():
     other = _req(["/b"], {"/b/y": "s2", "/a/x": "s3"}, wait=False, flag_gone=True)
     m = merge_small_requests(merge_small_requests(None, watcher), other)
     assert m == _req(["/a", "/b"], {"/a/x": "s3", "/b/y": "s2"}, wait=False, flag_gone=True)
+
+
+def test_a_request_to_flag_survives_a_later_one_that_would_hold():
+    """True over None over False, in either order: holding is a deferral a later scan makes
+    up, while a lost request to flag leaves gone rows waiting for another event."""
+    def merged(a, b):
+        return merge_small_requests(merge_small_requests(None, _req(flag_gone=a)),
+                                    _req(flag_gone=b))["flag_gone"]
+    for a, b, want in ((True, False, True), (True, None, True), (None, False, None),
+                       (False, False, False), (None, None, None)):
+        assert merged(a, b) == want and merged(b, a) == want, (a, b)
 
 
 def test_a_retry_merged_with_a_watcher_scan_still_waits_for_every_location():

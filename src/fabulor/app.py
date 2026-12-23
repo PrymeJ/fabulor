@@ -636,6 +636,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         self.scanner.progress.connect(self.library_controller._on_scan_progress)
         self.scanner.books_relinked.connect(self._on_books_relinked)
         self.scanner.covers_changed.connect(self._on_relinked_covers_changed)
+        self.scanner.files_changed.connect(self._on_files_changed)
         self.scanner.failed.connect(self.library_controller._on_scan_failed)
         self.scanner.finished.connect(self.library_controller._on_scan_finished)
         # Failed-open retry (review/Spec_261222_folder_watch.md 5.0). Created after the
@@ -2284,6 +2285,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             logger.debug(f"[PERSIST-TRACE] _save_current_progress: current_file={self.current_file!r} "
                          f"pos={pos!r} is_seeking={self.player.is_seeking} "
                          f"_logical_pos={self.player._logical_pos!r} _cached_time_pos={self.player._cached_time_pos!r}")
+            pos = self._in_stored_layout(pos)
             if pos is not None:
                 self.db.update_progress(self.current_file, pos)
                 self.config.set_last_position(self._current_book_id(), pos)
@@ -2853,6 +2855,139 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         if open_into is not None:
             self._open_into_relinked_book(open_into)
 
+    # --- A book whose files changed (review/Spec_261222_folder_watch.md 5.3, correction 1) ---
+    #
+    # A scan that re-reads a book with a file added, removed or a different length converts
+    # its saved position (DB and config) by file and offset, then emits files_changed. The
+    # loaded book is still playing its old files: its live position is converted the same
+    # way, saved, and the book reloaded at it, so the listener stays in the same file at the
+    # same offset. No player.py change: the failed-open retry's reload does it.
+
+    def _player_layout(self):
+        """The files the player loaded, as a layout (relink.layout_from_rows): its timeline
+        for a multi-file book, else its one file with the player's length. None if nothing
+        is loaded."""
+        p = self.player
+        vt = getattr(p, "_virtual_timeline", None)
+        if vt:
+            return [(os.path.basename(e["file_path"]), float(e["duration"] or 0.0)) for e in vt]
+        target = getattr(p, "_play_target", None)
+        if not target or os.path.isdir(target):
+            return None
+        try:
+            length = float(p.duration or 0.0)
+        except Exception:
+            length = 0.0
+        return [(os.path.basename(target), length)]
+
+    def _files_differ_from_player(self):
+        """(player's layout, stored layout) if the loaded book's stored file list differs from
+        the one the player loaded, else None. File lists only, never lengths: for a single
+        file the scanner and mpv measure the length differently (Pryme), and that must never
+        stop a book from finishing or make it reload."""
+        from .library.relink import layout_from_rows, layout_names
+        book = self._current_book
+        if book is None or not self.current_file or book.path != self.current_file:
+            return None
+        loaded = self._player_layout()
+        if loaded is None:
+            return None
+        stored = layout_from_rows(self.db.get_book_files(book.path), book.duration)
+        if layout_names(loaded) == layout_names(stored):
+            return None
+        return loaded, stored
+
+    def _in_stored_layout(self, pos):
+        """The loaded book's position ``pos`` (in the files the player loaded) in the stored
+        files, if those differ: a save made after a scan changed them, before the reload
+        (closeEvent between the commit and files_changed, Pryme's point 6)."""
+        diff = self._files_differ_from_player()
+        if diff is None or pos is None:
+            return pos
+        from .library.relink import convert_position
+        converted = convert_position(diff[0], diff[1], pos)
+        logger.warning(f"[FILES-CHANGED] saving the loaded book in its new files: "
+                       f"{pos:.1f} -> {converted:.1f}")
+        return converted
+
+    def _on_files_changed(self, changes):
+        """A scan changed books' files and converted their saved positions. Only the loaded
+        book needs more: it is reloaded in its new files."""
+        book_id = self._current_book_id()
+        for changed_id, _old, new in changes:
+            if changed_id == book_id and self.current_file:
+                self._adopt_new_files(new)
+
+    def _adopt_new_files(self, new):
+        """Reload the loaded book in the files ``new`` (a layout), at its live position
+        converted from the files the player loaded. At most once per file list."""
+        from .library.relink import convert_position, layout_names
+        book_id = self._current_book_id()
+        loaded = self._player_layout()
+        if book_id is None or loaded is None:
+            return
+        self._files_reloaded_for = (book_id, layout_names(new))
+        waiting = (self._reload_pending is not None
+                   and self._reload_pending["book_id"] == book_id) or (
+            self._open_intent is not None and self._open_intent["book_id"] == book_id)
+        if waiting:
+            # A failed-open retry or reload is already on its way: it restores from the
+            # stored position, so convert the guarded one; _reload_succeeded checks the
+            # files the reload actually loaded.
+            if self._guard_on_for(book_id):
+                self._open_guard["pos"] = convert_position(loaded, new,
+                                                           self._open_guard["pos"])
+                self._write_position(book_id, self._open_guard["pos"])
+            return
+        if self._guard_on_for(book_id):
+            pos = self._open_guard["pos"]
+        elif self._position_trusted() and self.player.time_pos is not None:
+            pos = self.player.time_pos
+        else:
+            pos = float(self._last_saved_pos or 0.0)
+        converted = convert_position(
+            loaded, new, pos, lambda m: logger.warning(f"[FILES-CHANGED] loaded book: {m}"))
+        playing = self._wants_playing
+        logger.warning(f"[FILES-CHANGED] loaded book_id={book_id}: {len(loaded)} -> "
+                       f"{len(new)} files; position {pos:.1f} -> {converted:.1f}; reloading "
+                       f"playing={playing}")
+        # Hold position writes until the reload has loaded (the tick would save the old
+        # files' seconds), as for a failed open.
+        self._set_open_guard(book_id)
+        self._open_guard["pos"] = converted
+        if self.session_recorder.is_active:
+            self.session_recorder.pause()
+        self._reload_current(self.current_file, playing, converted)
+
+    def _check_loaded_files(self):
+        """After a reload: if the stored files still differ from the loaded ones (a scan
+        changed them while the reload was on its way), adopt them, once per file list."""
+        from .library.relink import layout_names
+        diff = self._files_differ_from_player()
+        if diff is None:
+            return
+        key = (self._current_book_id(), layout_names(diff[1]))
+        if self._files_reloaded_for == key:
+            return
+        self._adopt_new_files(diff[1])
+
+    def _eof_files_reload(self):
+        """At the end of the loaded book, before writing "finished": if the stored file list
+        differs from the one the player loaded, the end it reached is the old files' end.
+        Reload in the new files instead (the old last file's end is where the next one
+        starts), at most once per file list (Pryme). True if the finish must wait."""
+        from .library.relink import layout_names
+        book_id = self._current_book_id()
+        if self._reload_pending is not None and self._reload_pending["book_id"] == book_id:
+            return True
+        diff = self._files_differ_from_player()
+        if diff is None:
+            return False
+        if self._files_reloaded_for == (book_id, layout_names(diff[1])):
+            return False                 # already reloaded once for these files: finish
+        self._adopt_new_files(diff[1])
+        return True
+
     # --- Failed opens: guard, retry, reload (review/Spec_261222_folder_watch.md 5.0) ----------
     #
     # _open_guard   {"book_id", "pos"} while the loaded book's open has failed and isn't
@@ -2877,6 +3012,9 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         self._pending_failed_check = None
         self._player_book = None
         self._relinked_since_load = set()
+        # (book_id, file names) the loaded book was last reloaded for after its files
+        # changed: at most one reload per change (_adopt_new_files).
+        self._files_reloaded_for = None
         self._settled_refresh_pending = False
         # The small scan at launch (folder-watch spec 5.2). _launch_restore: the id of a
         # last-played book whose folder moved while the app was closed, to load if the launch
@@ -3109,6 +3247,8 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             self._resume_session_when_playing(pending["book_id"])
         else:
             self.library_panel.set_is_playing(False)
+        # A scan may have changed this book's files while the reload was on its way.
+        QTimer.singleShot(0, self._check_loaded_files)
         if pending.get("seek_target") is not None:
             # Finish the user's seek: reloaded at the guarded position first, so a failure
             # of this seek's own file still leaves that position standing.
@@ -3755,7 +3895,8 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
                 # for agreement before anything derives a book identity from `_current_book`
                 # inside this branch, not assumed to always be in lockstep.
                 if (not self._eof_event_written and self._current_book is not None
-                        and self._current_book.path == self.current_file):
+                        and self._current_book.path == self.current_file
+                        and not self._eof_files_reload()):
                     self.db.write_book_event(self._current_book.path, 'finished', book_id=self._current_book.id, day_start_hour=self.config.get_day_start_hour())
                     self._eof_event_written = True
                     self._eof_book_id = self._current_book.id if self._current_book else None
@@ -7870,18 +8011,23 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         # preloader. See NOTES.md 2026-08-12 "Signal source has been deleted" on close.
         self.library_panel.cancel_preload()
         QThreadPool.globalInstance().waitForDone(2000)
+        # The scanner stops BEFORE the position is saved: a scan that changed the loaded
+        # book's files commits (and converts the saved position) or doesn't, and nothing can
+        # convert after this save. The save then converts the player's position into the
+        # stored files if they differ (files_changed was never delivered: Pryme's point 6).
+        if self.scanner:
+            self.scanner.stop()
+            if self.scanner._worker_thread and self.scanner._worker_thread.isRunning():
+                self.scanner._worker_thread.quit()
+                self.scanner._worker_thread.wait()
+        if self._guard_on_for(self._current_book_id()):
+            self._open_guard["pos"] = self._in_stored_layout(self._open_guard["pos"])
         if self.player:
             self.config.set_volume(self.volume_slider.value())
             if self.current_file:
                 self.config.set_last_book_id(self._current_book_id())
                 self._save_current_progress()
             self.player.terminate()
-        
-        if self.scanner:
-            self.scanner.stop()
-            if self.scanner._worker_thread and self.scanner._worker_thread.isRunning():
-                self.scanner._worker_thread.quit()
-                self.scanner._worker_thread.wait()
 
         # Join the flush thread briefly so the close write lands, then clear the
         # checkpoint synchronously — both before event.accept() (the point of no

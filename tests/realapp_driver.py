@@ -759,6 +759,38 @@ def main():
         mw.close()
         out["stored"] = stored(book_id)
 
+    elif scenario == "file_added_before":
+        # Folder-watch spec 5.3, correction 1, Pryme's case: a single-file book (02.mp3)
+        # playing, then 01.mp3 arrives and a Rescan re-reads it. The listener must stay in
+        # 02.mp3 at the same offset, and the position saved at quit must be in the new files.
+        book = os.path.join(lib, "A - Book")
+        os.makedirs(book)
+        write_mp3(os.path.join(book, "02.mp3"), 60)
+        ScannerWorker(str(db.db_path)).run_scan()
+        book_id = save_position(book, 30.0)
+        mw = start()
+        wait_until(lambda: mw.player.time_pos is not None, 10)
+        settle(1)
+        mw.toggle_play_pause()
+        out["played"] = wait_playing(mw)
+        settle(1)
+        write_mp3(os.path.join(book, "01.mp3"), 20)
+        out["before"] = mw.player.time_pos
+        mw.scanner.start(force_refresh=True)
+        out["reloaded"] = wait_until(
+            lambda: mw.player._virtual_timeline is not None and mw._open_guard is None
+            and mw._reload_pending is None and mw.player.time_pos
+            and not mw.player.pause, 30)
+        p = mw.player
+        entry = p._virtual_timeline[p._current_vt_index] if p._virtual_timeline else None
+        out["file"] = os.path.basename(entry["file_path"]) if entry else None
+        out["offset"] = (p.time_pos - entry["cumulative_start"]) if entry else None
+        out["first_len"] = p._virtual_timeline[0]["duration"] if p._virtual_timeline else None
+        settle(1)
+        out["at_quit"] = p.time_pos
+        mw.close()
+        out["stored"] = stored(book_id)
+
     print("RESULT " + json.dumps(out), flush=True)
     os._exit(0)
 

@@ -292,3 +292,18 @@ def test_the_restore_does_not_wait_for_another_folder_still_settling(tmp_path_fa
     assert r["events"]["scan_finished"] > r["restored_at"] + 3
     assert r["flow_done_before_refresh"]
     _positions_held(r, ("after_launch", "after_restore", "after_quit"))
+
+
+# --- Folder-watch spec 5.3, correction 1 (2026-12-23) ----------------------------------------
+
+def test_a_file_added_before_the_playing_one_keeps_the_listener_in_place(tmp_path_factory):
+    """Pryme's case: 02.mp3 playing alone at ~31 s, 01.mp3 (20 s) added, Rescan. The book is
+    reloaded in 02.mp3 at the same offset, playing, and the position saved at quit is that
+    place in the new files (20 s + offset), in config and the DB."""
+    r = _run("file_added_before", tmp_path_factory)
+    assert r["played"] and r["reloaded"]
+    assert r["file"] == "02.mp3"
+    assert r["before"] - 1 <= r["offset"] <= r["before"] + 4, "same file, same offset"
+    for where in ("config", "db"):
+        in_02 = r["stored"][where] - r["first_len"]
+        assert r["before"] <= in_02 <= r["at_quit"] - r["first_len"] + 1, where

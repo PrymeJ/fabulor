@@ -129,13 +129,39 @@ def folder_snapshot(folder, audio_exts, now=None):
     return has_audio, hashlib.sha1(b"\n".join(sorted(entries))).hexdigest(), unfinished
 
 
+def last_change(folder):
+    """The newest of mtime and ctime over a folder and its entries (seconds), or None if it
+    can't be listed. ctime too: a copy keeps the source's mtime (Dolphin, ``cp -p``), but
+    ctime is when the file was written here (checked on Pryme's NTFS drive)."""
+    try:
+        st = os.stat(folder)
+        newest = max(st.st_mtime, st.st_ctime)
+        with os.scandir(folder) as it:
+            for e in it:
+                try:
+                    st = e.stat(follow_symlinks=False)
+                except OSError:
+                    continue
+                newest = max(newest, st.st_mtime, st.st_ctime)
+    except OSError:
+        return None
+    return newest
+
+
+# flag_gone: True flags gone rows, False reports them unflagged, None (the default) decides
+# by the scan: a waiting scan flags, a no-wait scan holds them while folders are unsettled.
+_FLAG_RANK = {False: 0, None: 1, True: 2}
+
+
 def merge_small_requests(queued, new):
     """One small-scan request out of a queued one and a new one (folder-watch spec 5.3,
     Pryme's correction 4: the queue used to be a flag, and lost what each caller asked for).
     Locations are joined, and "all" (None) absorbs the rest. Ready snapshots are merged, the
     newer one winning for the same folder. ``wait`` holds if either asked for it, so a
-    failed-open retry queued with a watcher scan still settles new folders. ``flag_gone``
-    is the newer request's: it describes the watcher's latest state."""
+    failed-open retry queued with a watcher scan still settles new folders. ``flag_gone``:
+    the stronger request wins, True over None over False. Holding is a deferral that a later
+    scan can make up; a request to flag (a retry, the watcher's 30 s mark) must not be lost
+    to a later request that would have held, or the gone rows wait for another event."""
     if queued is None:
         return dict(new)
     if queued["locations"] is None or new["locations"] is None:
@@ -143,7 +169,8 @@ def merge_small_requests(queued, new):
     else:
         locations = sorted(set(queued["locations"]) | set(new["locations"]))
     return {"locations": locations, "ready": {**queued["ready"], **new["ready"]},
-            "wait": queued["wait"] or new["wait"], "flag_gone": new["flag_gone"]}
+            "wait": queued["wait"] or new["wait"],
+            "flag_gone": max(queued["flag_gone"], new["flag_gone"], key=_FLAG_RANK.get)}
 
 
 class ScannerWorker(QObject):
@@ -160,6 +187,11 @@ class ScannerWorker(QObject):
     # [(book_path, active_cover_file)] for relinked books whose active cover file changed,
     # after books_relinked: the Library caches pictures by book id and must reload them.
     covers_changed = Signal(list)
+    # [(book_id, old_layout, new_layout)] for books whose files changed in this scan (a file
+    # added, removed or a different length), after the commit and after their saved positions
+    # were converted in the DB and config (folder-watch spec 5.3, correction 1). The main
+    # thread reloads the loaded book if it is one of them.
+    files_changed = Signal(list)
     # The small scan's report, emitted just before finished: lists of what it relinked
     # ((book_id, old_path, new_path)), inserted, re-read, flagged missing, held back
     # (spec 4.2) and left unsettled. Launch uses it to skip a refresh when nothing
@@ -171,7 +203,7 @@ class ScannerWorker(QObject):
     result = Signal(dict)
 
     def __init__(self, db_path, force_refresh=False, locations=None, ready=None, wait=True,
-                 flag_gone=True):
+                 flag_gone=None):
         super().__init__()
         self.db_path = db_path
         self._running = threading.Event()
@@ -181,7 +213,8 @@ class ScannerWorker(QObject):
         # Small scans only (spec 5.3). wait=False: a watcher's scan, which inserts only the
         # folders in ``ready`` ({path: snapshot} the watcher saw hold still) whose snapshot
         # is still the same, and reports every other new folder as unsettled instead of
-        # waiting. flag_gone=False: report gone rows instead of flagging them.
+        # waiting. flag_gone: True flags gone rows, False reports them instead, None (the
+        # default) flags unless this is a no-wait scan with folders still unsettled.
         self._ready = dict(ready or {})
         self._wait = wait
         self._flag_gone = flag_gone
@@ -228,6 +261,9 @@ class ScannerWorker(QObject):
     # come from the spec's section 7 measurements on Pryme's drive.
     SETTLE_INTERVAL_S = 5.0   # a folder is settled when unchanged across two checks this far apart
     SETTLE_LIMIT_S = 30.0     # after this, gone rows are flagged even if a folder is still settling
+    # A new book with some unreadable audio goes in once it has been unchanged this long
+    # (spec 5.3): long enough that it isn't still being copied.
+    UNREADABLE_QUIET_S = ABANDONED_TEMP_S
 
     def _run_scan(self):
         """The full scan: discover, flag missing, extract, write. Split into steps on
@@ -336,10 +372,14 @@ class ScannerWorker(QObject):
         to_flag = sorted(
             p for p in gone - relinked_old - flagged_now
             if not os.path.exists(p) and any(relink.is_under(p, loc) for loc in reachable))
-        # A watcher's scan doesn't wait, so while folders are still being copied it leaves
-        # gone rows alone (one may be the old row of a folder being moved across drives)
-        # and reports them; the watcher asks again with flag_gone at the 30 s mark.
-        hold = not self._flag_gone or (not self._wait and unsettled)
+        # A watcher's scan doesn't wait, so by default, while folders are still being
+        # copied, it leaves gone rows alone (one may be the old row of a folder being moved
+        # across drives) and reports them; the watcher asks again with flag_gone=True at the
+        # 30 s mark, which flags whatever is still copying.
+        if self._flag_gone is None:
+            hold = not self._wait and bool(unsettled)
+        else:
+            hold = not self._flag_gone
         if hold:
             result["gone_unflagged"] = to_flag
             to_flag = []
@@ -426,11 +466,25 @@ class ScannerWorker(QObject):
         pending, processed, stopped = self._extract(db, dirs, known_paths, reread)
         if stopped:
             return False, processed
-        # Spec 5.3: a new folder whose audio couldn't be read or has no length isn't
-        # inserted; it stays pending (the watcher tries again when it changes). Rows
-        # already known (re-reads, relinks to a known row) are unaffected.
-        unreadable = {m["path"] for m in pending if m["path"] not in known_paths
-                      and (not m.get("content_sig") or not m.get("duration"))}
+        # Spec 5.3: a new folder whose audio couldn't all be read, or has no length, isn't
+        # inserted while it may still be copying; it stays pending (the watcher tries again
+        # when it changes). Once it has some readable length and hasn't changed for
+        # UNREADABLE_QUIET_S, it goes in as a Rescan would put it (Pryme: a finished book
+        # with one bad file must not be dropped). No readable audio at all stays out.
+        # Rows already known (re-reads, relinks to a known row) are unaffected.
+        import time
+        now = time.time()
+        unreadable = set()
+        for m in pending:
+            if m["path"] in known_paths or (m.get("content_sig") and m.get("duration")):
+                continue
+            changed = last_change(m["path"])
+            if (m.get("duration") and changed is not None
+                    and now - changed >= self.UNREADABLE_QUIET_S):
+                logger.warning(f"[SMALL-PARTIAL] {m['path']!r}: some audio unreadable, "
+                               f"unchanged for {self.UNREADABLE_QUIET_S:.0f}s; inserted")
+                continue
+            unreadable.add(m["path"])
         if unreadable:
             for p in sorted(unreadable):
                 logger.warning(f"[SMALL-PENDING] {p!r}: audio unreadable or without length; "
@@ -784,15 +838,24 @@ class ScannerWorker(QObject):
             for path in sorted(held):
                 logger.warning(f"[RELINK-HELD] {path} matches a gone book; scan cancelled, "
                                f"held back until the next scan completes")
-            db.apply_scan_writes([m for m in pending if m["path"] not in held], [], [])
+            writes = [m for m in pending if m["path"] not in held]
+            changes = self._layout_changes(db, [(m, m["path"]) for m in writes
+                                                if m["path"] in known_paths])
+            db.apply_scan_writes(writes, [], [], convert=self._converters(changes))
+            self._after_layout_changes(db, changes)
             return []
 
         pairs, candidates = relink.match(new_folders, gone)
         relinked = {meta["path"] for meta, _ in pairs}
+        writes = [m for m in pending if m["path"] not in relinked]
+        changes = self._layout_changes(
+            db, [(m, m["path"]) for m in writes if m["path"] in known_paths]
+            + [(meta, row["path"]) for meta, row in pairs])
         orphaned, cover_changes = db.apply_scan_writes(
-            [m for m in pending if m["path"] not in relinked],
+            writes,
             pairs,
             [(meta["path"], row["id"], reason) for meta, row, reason in candidates],
+            convert=self._converters(changes),
         )
         for path in orphaned:
             try:
@@ -805,7 +868,70 @@ class ScannerWorker(QObject):
             self.books_relinked.emit([(row["id"], row["path"], meta["path"]) for meta, row in pairs])
         if cover_changes:
             self.covers_changed.emit(cover_changes)
+        self._after_layout_changes(db, changes)
         return [(row["id"], row["path"], meta["path"]) for meta, row in pairs]
+
+    @staticmethod
+    def _new_layout(meta):
+        files = meta.get("book_files")
+        if files:
+            return relink.layout_from_rows(files, meta.get("duration"))
+        return [(meta.get("single_file"), float(meta.get("duration") or 0.0))]
+
+    def _layout_changes(self, db, items):
+        """Books whose files change with this write (folder-watch spec 5.3, correction 1):
+        [(path, old_layout, new_layout)] for each (meta, old_path) — a re-read (old_path is
+        its own path) or a relink (the gone row's path). Read before the write: the old
+        book_files rows are still in the DB. A meta that keeps its rows (book_files None)
+        changes nothing."""
+        items = [(meta, old_path) for meta, old_path in items
+                 if meta.get("book_files") is not None]
+        sources = db.get_layout_sources([old_path for _, old_path in items]) if items else {}
+        changes = []
+        for meta, old_path in items:
+            if old_path not in sources:
+                continue
+            duration, rows = sources[old_path]
+            old = relink.layout_from_rows(rows, duration)
+            new = self._new_layout(meta)
+            if relink.layout_changed(old, new):
+                changes.append((meta["path"], old, new))
+        return changes
+
+    @staticmethod
+    def _converters(changes):
+        def make(path, old, new):
+            def log(msg):
+                logger.warning(f"[FILES-CHANGED] {path!r}: {msg}")
+            return lambda pos: relink.convert_position(old, new, pos, log)
+        return {path: make(path, old, new) for path, old, new in changes}
+
+    def _after_layout_changes(self, db, changes):
+        """After the commit: convert each changed book's position in config too, from config's
+        own value (it can differ from the DB's: the player writes config every 0.1%), then
+        tell the main thread (files_changed), which handles the loaded book."""
+        if not changes:
+            return
+        from ..config import Config
+        config = Config()
+        report = []
+        for path, old, new in changes:
+            book_id = db.get_book_id(path)
+            if book_id is None:
+                continue
+            pos = config.get_last_position(book_id)
+            if pos and pos > 0:
+                converted = relink.convert_position(
+                    old, new, pos, lambda m: logger.warning(f"[FILES-CHANGED] {path!r}: {m}"))
+                config.set_last_position(book_id, converted)
+            else:
+                converted = pos
+            config.settings.sync()
+            logger.warning(f"[FILES-CHANGED] book_id={book_id} {path!r}: {len(old)} -> "
+                           f"{len(new)} files; saved position {pos:.1f} -> {converted:.1f}")
+            report.append((book_id, old, new))
+        if report:
+            self.files_changed.emit(report)
 
     @staticmethod
     def _parse_year(val):
@@ -993,8 +1119,16 @@ class ScannerWorker(QObject):
             # renamed one as a new book that is then never relinked.
             return None
 
-        if len(audio_files) > 1 and book_files:
-            db.upsert_book_files(str(book_dir), book_files)
+        # book_files go to the DB in the scan's transaction (apply_scan_writes), not here:
+        # a re-read's saved position is converted from the old rows to the new ones in that
+        # same transaction (folder-watch spec 5.3, correction 1), and a scan stopped before
+        # writing leaves the old rows with the old position. A book down to one file loses
+        # its rows ([]), else the player kept playing the old list. None: leave the rows
+        # (several audio files, none readable).
+        if len(audio_files) > 1:
+            files_for_db = book_files or None
+        else:
+            files_for_db = []
 
         # Thumbnail Caching
         if cover_path:
@@ -1092,6 +1226,10 @@ class ScannerWorker(QObject):
             # "" (not None) when a file couldn't be read, so the stored value is cleared
             # rather than kept: an unreadable book must not look up to date.
             "content_sig": sig if (sig and all_read) else "",
+            "book_files": files_for_db,
+            # The one audio file's name (single-file books): its layout for a position
+            # conversion (relink.convert_position).
+            "single_file": audio_files[0].name if len(audio_files) == 1 else None,
         }
 
 class LibraryScanner(QObject):
@@ -1108,6 +1246,7 @@ class LibraryScanner(QObject):
     finished = Signal(int, bool)  # total_processed, cancelled
     books_relinked = Signal(list)  # relayed from ScannerWorker; arrives before finished
     covers_changed = Signal(list)  # relayed from ScannerWorker; after books_relinked
+    files_changed = Signal(list)   # relayed from ScannerWorker; after covers_changed
     failed = Signal(str)           # relayed from ScannerWorker; arrives before finished
     small_scan_result = Signal(dict)         # arrives before small_scan_finished
     small_scan_failed = Signal(str)          # arrives before small_scan_finished
@@ -1168,7 +1307,7 @@ class LibraryScanner(QObject):
             return
         self._launch("full", force_refresh, locations)
 
-    def start_small(self, locations=None, ready=None, wait=True, flag_gone=True):
+    def start_small(self, locations=None, ready=None, wait=True, flag_gone=None):
         """A small scan. Requests made while a scan runs are merged into one queued request
         (merge_small_requests) that keeps every caller's locations and ready folders, and
         waits to settle if any caller asked for that (spec 5.3)."""
@@ -1191,6 +1330,7 @@ class LibraryScanner(QObject):
         self.worker.moveToThread(self._worker_thread)
         self.worker.books_relinked.connect(self.books_relinked.emit)
         self.worker.covers_changed.connect(self.covers_changed.emit)
+        self.worker.files_changed.connect(self.files_changed.emit)
         if mode == "full":
             self._worker_thread.started.connect(self.worker.run_scan)
             self.worker.progress.connect(self.progress.emit)
