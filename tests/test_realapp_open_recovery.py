@@ -28,7 +28,7 @@ pytestmark = pytest.mark.skipif(ctypes.util.find_library("mpv") is None,
 _results = {}
 
 
-def _run(scenario, tmp_path_factory):
+def _run(scenario, tmp_path_factory, stall_s=75):
     if scenario in _results:
         return _results[scenario]
     root = tmp_path_factory.mktemp(scenario)
@@ -37,9 +37,10 @@ def _run(scenario, tmp_path_factory):
         os.makedirs(root / name)
         env[f"XDG_{name.upper()}_HOME"] = str(root / name)
     os.makedirs(root / "home")
-    env.update(HOME=str(root / "home"), QT_QPA_PLATFORM="offscreen", REALAPP_STALL_S="75")
+    env.update(HOME=str(root / "home"), QT_QPA_PLATFORM="offscreen",
+               REALAPP_STALL_S=str(stall_s))
     proc = subprocess.run([sys.executable, DRIVER, scenario, str(root)], env=env,
-                          capture_output=True, text=True, timeout=150)
+                          capture_output=True, text=True, timeout=stall_s * 2)
     for line in proc.stdout.splitlines():
         if line.startswith("RESULT "):
             _results[scenario] = json.loads(line[len("RESULT "):])
@@ -405,11 +406,12 @@ def test_a_re_read_of_the_loaded_book_waits_for_the_open_panel(tmp_path_factory)
     assert r["time_pos_after"] == pytest.approx(r["live_while_held"] + 29.9, abs=4)
 
 
-def test_a_new_book_waits_for_the_open_library_to_refresh(tmp_path_factory):
+def test_a_new_book_appears_in_the_open_library_without_a_refresh(tmp_path_factory):
     r = _run("watch_new_book_library_open", tmp_path_factory)
     assert r["library_opened"] and r["inserted"]
-    assert not r["forced_refresh_while_open"] and not r["in_list_while_open"]
-    assert r["refreshed_after_close"] and r["in_list_after_close"]
+    # The open Library shows it row by row (spec 5.3), so closing needs no refresh.
+    assert not r["forced_refresh_while_open"] and r["in_list_while_open"]
+    assert not r["refreshed_after_close"] and r["in_list_after_close"]
 
 
 def test_a_location_added_in_settings_is_watched_and_dropped_when_removed(tmp_path_factory):
@@ -477,3 +479,60 @@ def test_a_book_without_rows_for_its_files_is_re_read_and_opens(case, tmp_path_f
     assert r["db_files"] == 2 and r["duration"] == pytest.approx(89.8, abs=1.5)
     assert r["time_pos"] == pytest.approx(30.0, abs=1.5)
     assert not r["missing"] and r["stored"]["config"] == pytest.approx(30.0, abs=1.5)
+
+
+# ── The open Library updates row by row (folder-watch spec 5.3, Pryme 2026-12-23) ──────────
+
+def _case_ok(c):
+    assert c["applied"] and c["kind"] == "rows" and c["resets"] == 0
+    assert c["anchor_dy"] == 0 and c["row_aligned"]
+    assert c["current_kept"] and c["selection_kept"] and c["matches_fresh"]
+
+
+def test_open_library_rows_in_every_view_mode(tmp_path_factory):
+    # A book sorting above the view, one inside it above the anchor, one below: the current
+    # (anchor) book keeps its place on screen, with no reset.
+    r = _run("rows_modes", tmp_path_factory)
+    assert r["library_opened"]
+    for mode in ("List", "1 per row", "2 per row", "3 per row", "Square"):
+        _case_ok(r[mode])
+        assert r[mode]["rows_added"] == 3 and all(r[mode]["new_in_list"])
+
+
+def test_open_library_rows_with_a_search_and_last_added(tmp_path_factory):
+    r = _run("rows_search", tmp_path_factory)
+    for case in ("List_search", "2_search"):
+        _case_ok(r[case])
+        # The fourth book doesn't match the search: not shown.
+        assert r[case]["new_in_list"] == [True, True, True, False]
+    _case_ok(r["3_added"])
+    assert r["3_added_row"] == 0
+
+
+def test_open_library_at_the_top_stays_at_the_top(tmp_path_factory):
+    r = _run("rows_top", tmp_path_factory)
+    assert r["applied"] and r["resets"] == 0
+    assert r["scroll"] == 0 and r["new_row"] == 0
+
+
+def test_open_library_waits_for_a_still_pointer(tmp_path_factory):
+    r = _run("rows_pointer", tmp_path_factory)
+    assert r["pointer_seen"] and r["inserted"] and r["applied"] and r["resets"] == 0
+    assert 1.9 <= r["waited_s"] <= 3.5
+    assert r["anchor_dy"] == 0
+    # The insert above moved visible rows: clicks are ignored for 0.5 s, then not.
+    assert r["click_blocked"] and r["click_unblocked"]
+
+
+def test_open_library_removed_current_book(tmp_path_factory):
+    r = _run("rows_remove", tmp_path_factory)
+    assert r["applied"] and r["removed"] and r["resets"] == 0
+    assert r["current_moved_to_next"]
+
+
+@pytest.mark.skipif(not os.environ.get("FABULOR_SCALE"), reason="measurement: FABULOR_SCALE=1")
+def test_open_library_50_arrivals_into_5000(tmp_path_factory):
+    r = _run("rows_scale", tmp_path_factory, stall_s=900)
+    for key, c in r.items():
+        if "|" in key:
+            assert c["ok"] and c["shown"] == 50 and c["resets"] == 0, key

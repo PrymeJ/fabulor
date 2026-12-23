@@ -14,7 +14,7 @@ from fabulor.db import LibraryDB
 from fabulor.library import scanner as scanner_mod
 from fabulor.library.scanner import ScannerWorker
 from fabulor.ui.cover_loader import CoverLoaderWorker
-from fabulor.ui.library import BookModel, LibraryPanel
+from fabulor.ui.library import BookDelegate, BookModel, LibraryPanel
 
 from test_scanner_relink import _write_mp3
 
@@ -53,11 +53,18 @@ def _load_cover(db, model, book_id):
 
 def test_a_cover_load_between_the_relink_and_the_refresh_finds_the_cover(tmp_path, monkeypatch):
     db, model, book_id, new = _relinked(tmp_path, monkeypatch)
-    panel = SimpleNamespace(db=db, _book_model=model)
+    delegate = BookDelegate(theme={})
+    old_path = next(b for b in model._books if b.id == book_id).path
+    delegate._kbd_selected_path = old_path                   # the keyboard highlight on it
+    delegate._hover_fade[old_path] = 120
+    panel = SimpleNamespace(db=db, _book_model=model, _delegate=delegate)
     LibraryPanel.on_book_relinked(panel, book_id)            # what _on_books_relinked calls
     book = next(b for b in model._books if b.id == book_id)
     assert book.path == str(new)
     assert not _load_cover(db, model, book_id).isNull()
+    # The delegate's path-keyed states moved with the book (spec 5.3).
+    assert delegate._kbd_selected_path == str(new)
+    assert delegate._hover_fade == {str(new): 120}
 
 
 def test_without_the_update_the_cover_is_missing_and_logged(tmp_path, monkeypatch, caplog):
@@ -73,5 +80,6 @@ def test_the_update_repaints_one_row_without_a_reset(tmp_path, monkeypatch):
     events = []
     model.modelReset.connect(lambda: events.append("reset"))
     model.dataChanged.connect(lambda a, b, roles=None: events.append(("changed", a.row())))
-    LibraryPanel.on_book_relinked(SimpleNamespace(db=db, _book_model=model), book_id)
+    LibraryPanel.on_book_relinked(
+        SimpleNamespace(db=db, _book_model=model, _delegate=BookDelegate(theme={})), book_id)
     assert "reset" not in events and len(events) == 1

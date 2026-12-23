@@ -3124,6 +3124,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         # loaded book waits for panels to close (_hold_files_reload).
         self._files_reload_held = None
         self._settled_refresh_pending = False
+        self._settled_changes = None                 # merged small-scan reports, not yet shown
         # The small scan at launch (folder-watch spec 5.2). _launch_restore: the id of a
         # last-played book whose folder moved while the app was closed, to load if the launch
         # scan relinks it; _launch_restore_path: its new path, waiting for open panels to
@@ -3589,9 +3590,13 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         """A small scan changed something: refresh the lists once animations and panels
         have settled (spec section 5). The path swap itself already happened."""
         self._on_stale_reread_result(result)
-        if not any(result.get(k) for k in
-                   ("relinked", "inserted", "reread", "flagged", "unflagged")):
+        keys = ("relinked", "inserted", "reread", "flagged", "unflagged")
+        if not any(result.get(k) for k in keys):
             return
+        merged = self._settled_changes or {k: [] for k in keys}
+        for k in keys:
+            merged[k] = merged[k] + list(result.get(k, ()))
+        self._settled_changes = merged
         if self._settled_refresh_pending:
             return
         self._settled_refresh_pending = True
@@ -3604,17 +3609,28 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         if self.library_panel._preload_paused():
             QTimer.singleShot(100, self._refresh_when_settled)
             return
+        changes, self._settled_changes = self._settled_changes, None
         if self.library_panel.isVisible():
-            # Not while the Library is open: the whole list would redraw under the pointer.
-            # The row-by-row update (next step) replaces this refresh.
+            # The open Library updates row by row at its next quiet moment (spec 5.3). Tags,
+            # Stats and Excluded Books refresh now: their panels can't be open with the
+            # Library, so nothing moves on screen. apply_current_state() waits for the Library
+            # to close, as it can restyle the window behind it.
+            if changes:
+                self.library_panel.queue_scan_changes(changes)
+                self._refresh_hidden_lists()
             QTimer.singleShot(200, self._refresh_when_settled)
             return
         self._settled_refresh_pending = False
-        self.library_panel.refresh(force=True)
+        if self.library_panel.take_pending_changes() or changes:
+            self.library_panel.refresh(force=True)
+        if changes:
+            self._refresh_hidden_lists()
+        self.library_controller.apply_current_state()
+
+    def _refresh_hidden_lists(self):
         self.tags_panel.refresh_books()
         self.stats_panel.refresh_current_tab()
         self._reload_excluded_books()
-        self.library_controller.apply_current_state()
 
     # --- The small scan at launch (folder-watch spec 5.2) --------------------------------
 

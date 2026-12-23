@@ -1082,16 +1082,273 @@ def main():
         real_refresh = mw.library_panel.refresh
         mw.library_panel.refresh = lambda *a, **kw: (refreshes.append(kw.get("force", False)),
                                                      real_refresh(*a, **kw))[1]
+        from PySide6.QtCore import QPoint
+        from PySide6.QtGui import QCursor
+        QCursor.setPos(QPoint(-500, -500))             # the pointer away from the list
         e = make_book("E - New", 1, 40)
         out["inserted"] = wait_until(lambda: db.get_book(e) is not None, 30)
         settle(2)
+        # Since 2026-12-23 the open Library shows it row by row, with no refresh.
         out["forced_refresh_while_open"] = any(refreshes)
         out["in_list_while_open"] = any(b.path == e for b in
-                                        mw.library_panel._book_model._books)
+                                        mw.library_panel._book_model._filtered)
         mw.panel_manager.hide_all_panels()
-        out["refreshed_after_close"] = wait_until(lambda: any(refreshes), 5)
+        settle(1.5)
+        out["refreshed_after_close"] = any(refreshes)
         out["in_list_after_close"] = any(b.path == e for b in
                                          mw.library_panel._book_model._books)
+
+    elif scenario.startswith("rows_"):
+        # The open Library updates row by row (folder-watch spec 5.3, Pryme 2026-12-23).
+        # rows_modes: each view mode, Title sort; rows_search: List and 2 per row with a
+        # search, plus 3 per row in Last added; rows_top: Last added descending at the top;
+        # rows_pointer: the pointer over the list waits until it has been still 2 s;
+        # rows_remove: the current book's folder removed.
+        from PySide6.QtCore import QItemSelectionModel, QPoint
+        from PySide6.QtGui import QCursor
+        from fabulor.ui.library import ITEM_DIMENSIONS, ROLE_BOOK
+        group = scenario[len("rows_"):]
+        n_books = 150
+        if group.startswith("scale"):
+            n_books = int(os.environ.get("ROWS_SCALE_BOOKS", "5000"))
+            out["books"] = n_books
+        for i in range(1, n_books + 1):
+            d = os.path.join(lib, f"Writer {i % 7} - Title {i * 10:04}")
+            os.makedirs(d)
+            write_mp3(os.path.join(d, "01.mp3"), 0.3 if group.startswith("scale") else 2)
+        t_scan = time.monotonic()
+        ScannerWorker(str(db.db_path)).run_scan()
+        out["seed_scan_s"] = round(time.monotonic() - t_scan, 1)
+        mw = start()
+        lp = mw.library_panel
+        view, model = lp._list_view, lp._book_model
+        sb = view.verticalScrollBar()
+        mw.panel_manager._open_library_flow()
+        out["library_opened"] = wait_until(lambda: lp.isVisible() and not lp._is_animating, 5)
+        settle(1.0)
+        resets = []
+        model.modelReset.connect(lambda: resets.append(1))
+        away = QPoint(-500, -500)
+
+        def row_of(title):
+            for r, b in enumerate(model._filtered):
+                if b.title == title:
+                    return r
+            return None
+
+        def book_at(row):
+            return model.index(row, 0).data(ROLE_BOOK)
+
+        def setup(mode, sort, ascending, search):
+            lp.style_combo.setCurrentIndex(lp.style_combo.findData(mode))
+            lp.sort_combo.setCurrentIndex(lp.sort_combo.findData(sort))
+            if getattr(lp, "_sort_ascending", True) != ascending:
+                lp._toggle_sort_direction()
+            lp.search_field.setText(search)
+            settle(0.8)
+
+        def scroll_rows(rows):
+            h = ITEM_DIMENSIONS[lp._delegate._view_mode]["h"]
+            sb.setValue(min(sb.maximum(), rows * h))
+            settle(0.3)
+
+        n_added = [0]
+
+        def add_books(titles):
+            paths = []
+            for t in titles:
+                n_added[0] += 1
+                d = os.path.join(lib, f"Writer {n_added[0] % 7} - {t}")
+                os.makedirs(d)
+                write_mp3(os.path.join(d, "01.mp3"), 2)
+                paths.append(d)
+            return paths
+
+        def wait_applied(before_updates, seconds=40):
+            return wait_until(lambda: lp.last_row_update is not before_updates
+                              and not lp._pending_paths, seconds)
+
+        def measure_case(name, mode, sort="Title", ascending=True, search="",
+                         insert=("above", "inside", "below"), outside=None):
+            setup(mode, sort, ascending, search)
+            scroll_rows(30)
+            first = lp._first_visible_row()
+            n_vis = len(lp._visible_rows())
+            off = min(3, n_vis - 1)                 # 1 per row shows only 3 rows
+            anchor_row = first + off
+            anchor = book_at(anchor_row)
+            view.setCurrentIndex(model.index(anchor_row, 0))
+            sel = {book_at(anchor_row).id, book_at(anchor_row + 1).id}
+            view.selectionModel().clearSelection()
+            for r in (anchor_row, anchor_row + 1):
+                view.selectionModel().select(model.index(r, 0),
+                                             QItemSelectionModel.SelectionFlag.Select)
+            QCursor.setPos(away)
+            y0, v0, n0 = view.visualRect(model.index(anchor_row, 0)).top(), sb.value(), \
+                model.rowCount()
+            titles = []
+            if "above" in insert:
+                titles.append(book_at(2).title + "5")
+            if "inside" in insert:
+                titles.append(book_at(first + max(0, off - 2)).title + "5")   # above the anchor
+            if "below" in insert:
+                titles.append(book_at(model.rowCount() - 2).title + "5")
+            if outside:
+                titles.append(outside)
+            resets.clear()
+            prev = lp.last_row_update
+            add_books(titles)
+            applied = wait_applied(prev)
+            settle(0.3)
+            r = row_of(anchor.title)
+            h = ITEM_DIMENSIONS[lp._delegate._view_mode]["h"]
+            cur = view.currentIndex()
+            out[name] = {
+                "applied": applied, "kind": (lp.last_row_update or {}).get("kind"),
+                "ms": round((lp.last_row_update or {}).get("ms", -1), 1),
+                "resets": len(resets),
+                "rows_added": model.rowCount() - n0,
+                "new_in_list": [row_of(t) is not None for t in titles],
+                "anchor_dy": view.visualRect(model.index(r, 0)).top() - y0 if r is not None
+                else None,
+                "scroll_moved": sb.value() != v0, "row_aligned": sb.value() % h == 0
+                or sb.value() == sb.maximum(),
+                "current_kept": cur.isValid() and cur.data(ROLE_BOOK).id == anchor.id,
+                "selection_kept": {i.data(ROLE_BOOK).id for i in
+                                   view.selectionModel().selectedIndexes()} == sel,
+                "matches_fresh": [b.id for b in model._filtered] == fresh_order(),
+            }
+
+        def fresh_order():
+            books = db.get_all_books()
+            from fabulor.ui.library import BookModel
+            m = BookModel(db=db)
+            m._books = books
+            m._filter_text, m._sort_field = model._filter_text, model._sort_field
+            m._sort_direction = model._sort_direction
+            m._finished_dates = dict(model._finished_dates)
+            m._apply_filter_and_sort()
+            return [b.id for b in m._filtered]
+
+        if group == "modes":
+            for mode in ("List", "1 per row", "2 per row", "3 per row", "Square"):
+                measure_case(mode, mode)
+        elif group == "search":
+            measure_case("List_search", "List", search="title 0", outside="Title 1995")
+            measure_case("2_search", "2 per row", search="title 0", outside="Title 1985")
+            # Last added descending: a new book goes to row 0, above the view.
+            measure_case("3_added", "3 per row", sort="Last Added", ascending=False,
+                         insert=(), outside="Brand New")
+            out["3_added_row"] = row_of("Brand New")
+        elif group == "top":
+            setup("List", "Last Added", False, "")
+            sb.setValue(0)
+            settle(0.3)
+            QCursor.setPos(away)
+            resets.clear()
+            prev = lp.last_row_update
+            add_books(["Fresh Arrival"])
+            out["applied"] = wait_applied(prev)
+            settle(0.3)
+            out["scroll"] = sb.value()
+            out["new_row"] = row_of("Fresh Arrival")
+            out["resets"] = len(resets)
+        elif group == "pointer":
+            setup("3 per row", "Title", True, "")
+            scroll_rows(10)
+            first = lp._first_visible_row()
+            target = first + 4
+            rect = view.visualRect(model.index(target, 0))
+            target_book = book_at(target)
+            QCursor.setPos(view.viewport().mapToGlobal(rect.center()))
+            settle(0.3)
+            out["pointer_seen"] = lp._pointer_pos_in_list() is not None
+            y0 = rect.top()
+            prev = lp.last_row_update
+            t_add = time.monotonic()
+            add_books([book_at(first + 1).title + "5"])
+            out["inserted"] = wait_until(lambda: lp._pending_paths, 30)
+            t_queued = time.monotonic()
+            out["applied"] = wait_applied(prev)
+            out["waited_s"] = round(time.monotonic() - t_queued, 2)
+            r = row_of(target_book.title)
+            out["anchor_dy"] = view.visualRect(model.index(r, 0)).top() - y0
+            out["pointer_book_same"] = view.indexAt(
+                view.viewport().mapFromGlobal(QCursor.pos())).data(ROLE_BOOK).id == target_book.id
+            out["click_blocked"] = time.monotonic() < lp._click_block_until
+            settle(0.6)
+            out["click_unblocked"] = time.monotonic() >= lp._click_block_until
+            out["resets"] = len(resets)
+        elif group == "scale":
+            # 50 books arriving at once into a large library (plan "50 books arriving at
+            # once"). OFFSCREEN timings: this harness reads ~25% high (CLAUDE.md).
+            ticks = []
+            tick = QTimer()
+            tick.setInterval(5)
+            tick.timeout.connect(lambda: ticks.append(time.perf_counter()))
+            passes = []
+            real_apply = lp._apply_pending_changes
+
+            def timed_apply():
+                real_apply()
+                passes.append(dict(lp.last_row_update or {}))
+            lp._apply_pending_changes = timed_apply
+            hidden = []
+            real_hidden = mw._refresh_hidden_lists
+
+            def timed_hidden():
+                t = time.perf_counter()
+                real_hidden()
+                hidden.append(round((time.perf_counter() - t) * 1000, 1))
+            mw._refresh_hidden_lists = timed_hidden
+            modes = os.environ.get("ROWS_SCALE_MODES", "List,1 per row,2 per row,3 per row,"
+                                   "Square").split(",")
+            batch = 0
+            for mode in modes:
+                for sort, asc in (("Title", True), ("Last Added", False)):
+                    setup(mode, sort, asc, "")
+                    scroll_rows(40)
+                    QCursor.setPos(away)
+                    resets.clear()
+                    passes.clear()
+                    hidden.clear()
+                    batch += 1
+                    paths = add_books([f"Title {batch:02}{k:02}5" for k in range(50)])
+                    ticks.clear()
+                    tick.start()
+                    ok = wait_until(lambda: all(db.get_book(p) is not None for p in paths)
+                                    and not lp._pending_paths and passes
+                                    and not mw.scanner.is_running(), 90)
+                    settle(0.5)
+                    tick.stop()
+                    gaps = [b - a for a, b in zip(ticks, ticks[1:])]
+                    shown = sum(1 for p in paths
+                                if any(b.path == p for b in model._filtered))
+                    out[f"{mode}|{sort}"] = {
+                        "ok": ok, "shown": shown, "resets": len(resets),
+                        "passes": [(p.get("kind"), p.get("inserted"), round(p.get("ms", 0), 1),
+                                    p.get("prep"), p.get("model"), p.get("layout"))
+                                   for p in passes],
+                        "hidden_lists_ms": list(hidden),
+                        "worst_gap_ms": round(max(gaps) * 1000, 1) if gaps else None}
+        elif group == "remove":
+            setup("List", "Title", True, "")
+            scroll_rows(30)
+            first = lp._first_visible_row()
+            gone, nxt = book_at(first + 3), book_at(first + 4)
+            view.setCurrentIndex(model.index(first + 3, 0))
+            QCursor.setPos(away)
+            y_next = view.visualRect(model.index(first + 4, 0)).top()
+            prev = lp.last_row_update
+            shutil.rmtree(gone.path)
+            out["applied"] = wait_applied(prev)
+            settle(0.3)
+            out["removed"] = row_of(gone.title) is None
+            cur = view.currentIndex()
+            out["current_moved_to_next"] = cur.isValid() and cur.data(ROLE_BOOK).id == nxt.id
+            out["next_dy"] = view.visualRect(view.currentIndex()).top() - y_next
+            out["resets"] = len(resets)
+        mw.close()
 
     elif scenario == "watch_location_added":
         # Item 7: a location added in Settings is watched at once; removed, it isn't.

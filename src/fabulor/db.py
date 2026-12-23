@@ -626,6 +626,22 @@ class LibraryDB:
             cursor = conn.execute(f"SELECT * FROM books WHERE is_deleted = 0 AND is_excluded = 0 AND is_missing = 0 ORDER BY {sort_by}{collate} {order}")
             return [Book.from_dict(dict(row)) for row in cursor.fetchall()]
 
+    def get_visible_books_by_paths(self, paths) -> list:
+        """The visible books (not deleted, excluded or missing) among ``paths``, in one query
+        per 500 paths: the open Library's row-by-row update fetches only what a scan changed
+        (folder-watch spec 5.3), so its cost doesn't grow with the library."""
+        paths = [str(p) for p in paths]
+        books = []
+        with self._get_conn() as conn:
+            for i in range(0, len(paths), 500):
+                chunk = paths[i:i + 500]
+                marks = ",".join("?" * len(chunk))
+                rows = conn.execute(
+                    f"SELECT * FROM books WHERE path IN ({marks}) AND is_deleted = 0 "
+                    f"AND is_excluded = 0 AND is_missing = 0", chunk).fetchall()
+                books += [Book.from_dict(dict(r)) for r in rows]
+        return books
+
     def get_stats_history_only_books(self) -> list:
         """Books referenced by Stats period history (listening_sessions/book_events)
         that are currently excluded, soft-deleted, or missing — i.e. invisible to

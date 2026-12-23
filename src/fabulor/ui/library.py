@@ -7,7 +7,7 @@ import unicodedata
 from collections import namedtuple
 from PySide6.QtWidgets import (
     QVBoxLayout, QFrame, QPushButton, QHBoxLayout, QComboBox, QLineEdit, QStyledItemDelegate, QListView, QStyleOptionViewItem, QStyle, QStyleOptionComboBox,
-    QStylePainter,
+    QStylePainter, QApplication,
 )
 from PySide6.QtCore import QThreadPool, QEvent, QAbstractListModel, QModelIndex, QSize, QTimer, Property, QPropertyAnimation, QVariantAnimation
 from PySide6.QtCore import Qt, Signal, QRect, QPoint
@@ -576,6 +576,20 @@ class LibraryPanel(QFrame):
         self._kbdnav_hover_poll = QTimer(self)
         self._kbdnav_hover_poll.setInterval(_LIBRARY_KBDNAV_HOVER_POLL_MS)
         self._kbdnav_hover_poll.timeout.connect(self._on_kbdnav_hover_poll)
+
+        # Row-by-row update while the Library is open (folder-watch spec 5.3): the paths a
+        # scan changed, waiting for a quiet moment (see _poll_pending_changes).
+        self._pending_paths: set = set()
+        self._pending_reread: set = set()
+        self._pending_poll = QTimer(self)
+        self._pending_poll.setInterval(self._PENDING_POLL_MS)
+        self._pending_poll.timeout.connect(self._poll_pending_changes)
+        self._pending_poll_state = None
+        self._pending_still_since = 0.0
+        self._click_block_until = 0.0
+        self._layout_change_until = 0.0
+        self._evict_sized_on_load: set = set()
+        self.last_row_update = None                # timings of the last pass, for tests
 
         self._setup_ui()
         self._resolve_theme_colors()
@@ -1376,6 +1390,10 @@ class LibraryPanel(QFrame):
 
     def eventFilter(self, obj, event):
         if obj is self._list_view.viewport():
+            if (event.type() in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease,
+                                 QEvent.Type.MouseButtonDblClick)
+                    and time.monotonic() < self._click_block_until):
+                return True        # the rows just moved under the pointer (spec 5.3)
             if event.type() == QEvent.Type.MouseMove:
                 pos = event.position().toPoint()
                 self._delegate._hover_pos = pos
@@ -1509,6 +1527,7 @@ class LibraryPanel(QFrame):
                 self._list_view.setViewportMargins(0, remainder, 0, 0)
 
     def _on_view_mode_changed(self, _):
+        self._layout_change_until = time.monotonic() + 0.5   # row updates wait (spec 5.3)
         mode = self.style_combo.currentData()
         self.config.set_library_view_mode(mode)
         self._resolve_theme_colors()
@@ -1595,6 +1614,218 @@ class LibraryPanel(QFrame):
         logger.debug(f"[STUTTER-TRACE] t={time.perf_counter():.6f} LibraryPanel.refresh: "
                      f"EXIT (sync part) total={(time.perf_counter()-_t0)*1000:.1f}ms")
 
+
+    # ── Row-by-row update while open (folder-watch spec 5.3) ─────────────────
+
+    _PENDING_POLL_MS = 100
+    _POINTER_STILL_S = 2.0       # Pryme 2026-12-23: apply once the pointer has been still 2 s
+    _CLICK_BLOCK_S = 0.5         # ...and ignore clicks for 0.5 s after visible rows moved
+
+    def queue_scan_changes(self, changes: dict) -> None:
+        """A scan changed books while the Library is open. Keep the paths and apply them at
+        the next quiet moment, row by row (BookModel.sync_filtered), instead of a reset."""
+        for key in ("inserted", "reread", "unflagged", "flagged"):
+            self._pending_paths.update(changes.get(key, ()))
+        for triple in changes.get("relinked", ()):
+            self._pending_paths.update(triple[1:3])
+        self._pending_reread.update(changes.get("reread", ()))
+        if self._pending_paths and not self._pending_poll.isActive():
+            self._pending_poll_state = None
+            self._pending_poll.start()
+
+    def take_pending_changes(self) -> bool:
+        """Drop changes that never got applied (the Library closed first); True if there
+        were any, so the caller refreshes the closed list the usual way."""
+        had = bool(self._pending_paths)
+        self._pending_paths.clear()
+        self._pending_reread.clear()
+        self._pending_poll.stop()
+        return had
+
+    def _pointer_pos_in_list(self):
+        """The pointer's position in the list's viewport, or None when it isn't over the
+        list (or something such as Book Detail covers the list there)."""
+        vp = self._list_view.viewport()
+        if not vp.isVisible():
+            return None
+        g = QCursor.pos()
+        p = vp.mapFromGlobal(g)
+        if not vp.rect().contains(p):
+            return None
+        w = QApplication.widgetAt(g)
+        if w is not None and w is not vp and not vp.isAncestorOf(w):
+            return None
+        return p
+
+    def _row_update_blocked(self) -> bool:
+        """Not during an animation or while the list is being handled (plan, "Nothing during
+        an animation")."""
+        if getattr(self, '_is_animating', False) or self._ui_busy():
+            return True
+        if QApplication.mouseButtons() != Qt.MouseButton.NoButton:
+            return True
+        if self._list_view.verticalScrollBar().isSliderDown():
+            return True
+        if self.sort_combo.view().isVisible() or self.style_combo.view().isVisible():
+            return True
+        return time.monotonic() < self._layout_change_until
+
+    def _poll_pending_changes(self) -> None:
+        if not self._pending_paths:
+            self._pending_poll.stop()
+            return
+        if not self.isVisible():
+            return
+        now = time.monotonic()
+        if self._row_update_blocked():
+            self._pending_poll_state = None
+            return
+        pos = self._pointer_pos_in_list()
+        state = (QCursor.pos() if pos is not None else None,
+                 self._list_view.verticalScrollBar().value())
+        if state != self._pending_poll_state:
+            self._pending_poll_state = state
+            self._pending_still_since = now
+            return
+        still = now - self._pending_still_since
+        if still >= (self._POINTER_STILL_S if pos is not None else 0.0):
+            self._apply_pending_changes()
+
+    def _capture_anchor(self):
+        """(at_top, book_id, y): the book to keep in place. The pointer's book, else the
+        current book if visible, else the first visible one. A list scrolled to the top
+        stays at the top whatever the anchor (Pryme: else a new book in "Last added" lands
+        out of sight above)."""
+        view = self._list_view
+        sb = view.verticalScrollBar()
+        at_top = sb.value() <= sb.minimum()
+        idx = None
+        pos = self._pointer_pos_in_list()
+        if pos is not None:
+            idx = view.indexAt(pos)
+        if idx is None or not idx.isValid():
+            cur = view.currentIndex()
+            if cur.isValid() and view.visualRect(cur).intersects(view.viewport().rect()):
+                idx = cur
+        if idx is None or not idx.isValid():
+            first = self._first_visible_row()
+            idx = self._book_model.index(first, 0) if first is not None else None
+        if idx is None or not idx.isValid():
+            return (at_top, None, 0)
+        return (at_top, idx.data(ROLE_BOOK).id, view.visualRect(idx).top())
+
+    def _restore_anchor(self, anchor) -> None:
+        at_top, book_id, y = anchor
+        view = self._list_view
+        sb = view.verticalScrollBar()
+        view.doItemsLayout()               # the scrollbar's new range, before setValue
+        if at_top:
+            sb.setValue(sb.minimum())
+            return
+        if book_id is None:
+            return
+        for row, b in enumerate(self._book_model._filtered):
+            if b.id == book_id:
+                sb.setValue(sb.value() + view.visualRect(self._book_model.index(row, 0)).top() - y)
+                return
+
+    def _visible_rows(self) -> dict:
+        """{book id: (x, y)} for the rows on screen: to tell whether a pass moved any."""
+        first = self._first_visible_row()
+        if first is None:
+            return {}
+        view = self._list_view
+        bottom = view.viewport().rect().bottom()
+        out = {}
+        for row in range(first, self._book_model.rowCount()):
+            r = view.visualRect(self._book_model.index(row, 0))
+            if r.top() > bottom:
+                break
+            out[self._book_model._filtered[row].id] = (r.x(), r.y())
+        return out
+
+    def _apply_pending_changes(self) -> None:
+        paths, reread = self._pending_paths, self._pending_reread
+        self._pending_paths, self._pending_reread = set(), set()
+        self._pending_poll.stop()
+        t0 = time.perf_counter()
+        model, view = self._book_model, self._list_view
+        sort_before = self.sort_combo.currentData()
+        self._rebuild_sort_combo()
+        if self.sort_combo.currentData() != sort_before:
+            # The sort's own menu entry went (the last book with progress or a finish was
+            # removed): the whole list changes, so one reset with the anchor put back.
+            anchor = self._capture_anchor()
+            self.refresh(force=True)
+            self._restore_anchor(anchor)
+            self.last_row_update = {"kind": "sort-reset", "ms": (time.perf_counter() - t0) * 1000}
+            return
+        fetched = self.db.get_visible_books_by_paths(paths)
+        for b in fetched:
+            b.speed = self.config.get_book_speed(b.id) or 1.0
+        fetched_ids = {b.id for b in fetched}
+        fetched_paths = {b.path for b in fetched}
+        removed = {b.id for b in model._books
+                   if b.path in paths and b.path not in fetched_paths and b.id not in fetched_ids}
+        known = {b.id for b in model._books}
+        inserted = [b for b in fetched if b.id not in known]
+        for b in fetched:
+            shown = model.book_for_id(b.id)
+            if shown is not None and shown.path != b.path:
+                self._delegate.rename_path(shown.path, b.path)
+        model.set_finished_dates(self.db.get_finished_book_data())
+        anchor = self._capture_anchor()
+        before = self._visible_rows()
+        t_prep = time.perf_counter()
+        view.setUpdatesEnabled(False)
+        try:
+            kind = model.apply_book_changes(fetched, removed)
+            model.emit_for_ids(fetched_ids)
+            t_model = time.perf_counter()
+            self._restore_anchor(anchor)
+        finally:
+            view.setUpdatesEnabled(True)
+        t_end = time.perf_counter()
+        t_pass = (t_end - t0) * 1000
+        stages = {"prep": round((t_prep - t0) * 1000, 1),
+                  "model": round((t_model - t_prep) * 1000, 1),
+                  "layout": round((t_end - t_model) * 1000, 1)}
+        self._refresh_search_match_state()
+        if self._visible_rows() != before:
+            self._click_block_until = time.monotonic() + self._CLICK_BLOCK_S
+        self._fix_states_after_rows_changed()
+        for b in fetched:
+            if b.path in reread and b.id not in {i.id for i in inserted}:
+                self._reload_cover_in_place(b)
+        if inserted and getattr(self, '_preload_queue', None):
+            self._preload_queue.extend(inserted)
+        QTimer.singleShot(0, self._load_visible_covers)
+        self.last_row_update = {"kind": kind, "ms": t_pass, "inserted": len(inserted),
+                                "removed": len(removed), "fetched": len(fetched), **stages}
+        logger.warning(f"[LIBRARY-ROWS] {kind}: +{len(inserted)} -{len(removed)} "
+                       f"fetched={len(fetched)} in {t_pass:.1f}ms {stages}")
+
+    def _fix_states_after_rows_changed(self) -> None:
+        """A removed book can't keep the keyboard highlight or the hover: they move to the
+        current row's book (which Qt moved to the next row), or clear."""
+        model, d = self._book_model, self._delegate
+        shown_paths = {b.path for b in model._filtered}
+        shown_ids = {b.id for b in model._filtered}
+        cur = self._list_view.currentIndex()
+        cur_book = cur.data(ROLE_BOOK) if cur.isValid() else None
+        if d._kbd_selected_path is not None and d._kbd_selected_path not in shown_paths:
+            d._kbd_selected_path = cur_book.path if cur_book else None
+        if d._kbd_hover_path is not None and d._kbd_hover_path not in shown_paths:
+            d._kbd_hover_path = cur_book.path if cur_book else None
+        if model._hovered_path is not None and model._hovered_path not in shown_ids:
+            model.set_hovered(None)
+
+    def _reload_cover_in_place(self, book) -> None:
+        """A re-read may have written a new thumbnail at the same path: load it again, but
+        keep showing the old one until the new one arrives (no placeholder flash); the sized
+        copies go when it does (_on_cover_loaded)."""
+        self._evict_sized_on_load.add(book.id)
+        self._trigger_cover_load(book)
 
     def _apply_current_sort_filter(self):
         text = self.search_field.text().lower().strip()
@@ -1701,6 +1932,9 @@ class LibraryPanel(QFrame):
         dpr = self.screen().devicePixelRatio() if self.screen() else 1.0
         pixmap.setDevicePixelRatio(dpr)
         _cover_cache[book_id] = pixmap  # write to cache directly
+        if book_id in self._evict_sized_on_load:
+            self._evict_sized_on_load.discard(book_id)
+            self._delegate.evict_sized_cover(book_id)
         if not getattr(self, '_is_animating', False):
             self._book_model.notify_cover_cached(book_id)  # emit dataChanged only if not sliding
 
@@ -1890,6 +2124,9 @@ class LibraryPanel(QFrame):
         BookModel.update_book_location). The lists' full refresh follows after the scan."""
         book = self.db.get_book_by_id(book_id) if self.db else None
         if book is not None:
+            shown = self._book_model.book_for_id(book_id)
+            if shown is not None:
+                self._delegate.rename_path(shown.path, book.path)
             self._book_model.update_book_location(book_id, book.path, book.cover_path)
 
     def set_playing_path(self, path: str) -> None:
@@ -2058,6 +2295,9 @@ class LibraryPanel(QFrame):
             if not self._preload_queue:
                 break
             book = self._preload_queue.pop(0)
+            # Look the book up by id: a relink since the queue was built changed its path
+            # and cover path, and the old thumbnail is gone (spec 5.3, plan item 3).
+            book = self._book_model.book_for_id(book.id) or book
             raw_needed = book.id not in _cover_cache
             sized_needed = (
                 sized_target is not None
@@ -2280,6 +2520,119 @@ class BookModel(QAbstractListModel):
         if book_id is not None:
             self._emit_for_id(book_id)
 
+    def apply_book_changes(self, upserts: list, removed_ids) -> str:
+        """A scan changed some books while the Library is open (folder-watch spec 5.3).
+        ``upserts``: visible books, fresh from the DB, added or replacing the row with the
+        same id; ``removed_ids``: books no longer visible. Updates ``_books``, then shows the
+        difference through sync_filtered: "rows", "reset" or "none"."""
+        removed = set(removed_ids)
+        fresh = {b.id: b for b in upserts}
+        books = []
+        for b in self._books:
+            if b.id in removed:
+                continue
+            books.append(fresh.pop(b.id, b))
+        books.extend(b for b in upserts if b.id in fresh)
+        self._books = books
+        return self.sync_filtered()
+
+    def sync_filtered(self) -> str:
+        """Recompute ``_filtered`` with the one rule (_apply_filter_and_sort) and tell the view
+        only what differs, by book id, so the current row, the selection and the hover stay
+        with their books (Pryme, 2026-12-23): remove runs, at most one reorder of the
+        surviving books (layoutChanged with changePersistentIndexList), then insert runs.
+
+        A search that had no match and now has one, or the reverse, swaps the whole list (a
+        no-match search shows every book), so that case is one reset. Returns "rows",
+        "reset" or "none"."""
+        old = self._filtered
+        old_no_match = self._filter_no_match
+        try:
+            self._apply_filter_and_sort()
+        except Exception:
+            self._filtered = old
+            self._filter_no_match = old_no_match
+            raise
+        new = self._filtered
+        self._filtered = old
+        if self._filter_no_match != old_no_match:
+            self.beginResetModel()
+            try:
+                self._filtered = new
+            finally:
+                self.endResetModel()
+            return "reset"
+        old_ids = [b.id for b in old]
+        new_ids = [b.id for b in new]
+        if old_ids == new_ids:
+            self._filtered = new
+            return "none"
+        root = QModelIndex()
+        keep = set(new_ids)
+        # 1. Remove runs, bottom up, so earlier row numbers stay valid.
+        row = len(old_ids) - 1
+        while row >= 0:
+            if old_ids[row] in keep:
+                row -= 1
+                continue
+            last = row
+            while row - 1 >= 0 and old_ids[row - 1] not in keep:
+                row -= 1
+            self.beginRemoveRows(root, row, last)
+            try:
+                del self._filtered[row:last + 1]
+            finally:
+                self.endRemoveRows()
+            row -= 1
+        # 2. One reorder of the survivors, if their order changed.
+        present = {b.id for b in self._filtered}
+        by_id = {b.id: b for b in new}
+        survivors = [i for i in new_ids if i in present]
+        current = [b.id for b in self._filtered]
+        if survivors != current:
+            self.layoutAboutToBeChanged.emit()
+            try:
+                new_row = {i: r for r, i in enumerate(survivors)}
+                persistent = self.persistentIndexList()
+                moved = []
+                for idx in persistent:
+                    r = idx.row()
+                    if 0 <= r < len(current) and current[r] in new_row:
+                        moved.append(self.index(new_row[current[r]], idx.column()))
+                    else:
+                        moved.append(QModelIndex())
+                self._filtered = [by_id[i] for i in survivors]
+                self.changePersistentIndexList(persistent, moved)
+            finally:
+                self.layoutChanged.emit()
+        else:
+            self._filtered = [by_id[i] for i in survivors]
+        # 3. Insert runs, top down: before each run the list matches new up to its start.
+        row = 0
+        while row < len(new_ids):
+            if new_ids[row] in present:
+                row += 1
+                continue
+            first = row
+            while row + 1 < len(new_ids) and new_ids[row + 1] not in present:
+                row += 1
+            self.beginInsertRows(root, first, row)
+            try:
+                self._filtered[first:first] = new[first:row + 1]
+            finally:
+                self.endInsertRows()
+            row += 1
+        self._filtered = new
+        return "rows"
+
+    def book_for_id(self, book_id):
+        """The model's Book for an id, or None. The map is rebuilt whenever ``_books`` is
+        replaced (set_books, apply_book_changes), so the preloader can call this per book."""
+        if getattr(self, '_by_id_src', None) is not self._books:
+            self._by_id = {b.id: b for b in self._books}
+            self._by_id_src = self._books
+        return self._by_id.get(book_id)
+
     # ── Sort / filter ───────────────────────────────────────────────────────
 
     def sort_books(self, field: str, direction: str) -> None:
@@ -2449,6 +2802,14 @@ class BookModel(QAbstractListModel):
         books = have + missing
         self._filtered = books
         self.filter_empty = self._filter_no_match
+
+    def emit_for_ids(self, ids) -> None:
+        """Repaint the rows of several books in one walk of the list."""
+        ids = set(ids)
+        for row, book in enumerate(self._filtered):
+            if book.id in ids:
+                idx = self.index(row)
+                self.dataChanged.emit(idx, idx, [Qt.DisplayRole])
 
     def _emit_for_id(self, book_id: int) -> None:
         for row, book in enumerate(self._filtered):
@@ -2702,6 +3063,31 @@ class BookDelegate(QStyledItemDelegate):
         _GRID_MARGINS/FONT_SIZES/ITEM_DIMENSIONS and has already been silently invalidated once
         (the margins were unified after the comment at the top of this file was written)."""
         return (path, self._view_mode)
+
+    def rename_path(self, old: str, new: str) -> None:
+        """A relink moved a book to a new folder: carry every per-book state this delegate
+        keys by path over to the new path (folder-watch spec 5.3), so the keyboard highlight,
+        the hover fade, the marquee and a pending click-to-filter stay with their book."""
+        if not old or old == new:
+            return
+        def swap(v):
+            return new if v == old else v
+        self._playing_path = swap(self._playing_path)
+        self._scroll_hovered_path = swap(self._scroll_hovered_path)
+        self._list_hovered_path = swap(self._list_hovered_path)
+        self._kbd_selected_path = swap(self._kbd_selected_path)
+        self._kbd_hover_path = swap(self._kbd_hover_path)
+        self._kbd_expand_path = swap(self._kbd_expand_path)
+        self._scroll_state = {(swap(k[0]),) + tuple(k[1:]): v
+                              for k, v in self._scroll_state.items()}
+        self._scroll_field_rects = {(swap(k[0]),) + tuple(k[1:]) if isinstance(k, tuple)
+                                    else swap(k): v
+                                    for k, v in self._scroll_field_rects.items()}
+        if old in self._hover_fade:
+            self._hover_fade[new] = self._hover_fade.pop(old)
+        if self.pending_field_filter and self.pending_field_filter[2] == old:
+            f, v, _ = self.pending_field_filter
+            self.pending_field_filter = (f, v, new)
 
     def set_playing_path(self, path: str) -> None:
         self._playing_path = path or ""
