@@ -1561,7 +1561,19 @@ class BookDetailPanel(QWidget):
                                 'narrator': book.narrator or '', 'year': book.year,
                                 'cover_path': book.cover_path, 'duration': book.duration})
         self._sync_header_from_fields()
-        self._refresh_header_cover(path)
+        self._reload_header_cover()
+
+    def _reload_header_cover(self) -> None:
+        """The header cover resolved as load_book does: the book's active cover (a custom
+        one, or the scanner's thumbnail), read from disk so a rewritten thumbnail shows. If it
+        can't be loaded, the cover showing stays (no placeholder over a real cover)."""
+        cover_path = self.db.get_active_cover_path(self._book_path) if self._book_path else None
+        if not cover_path or not os.path.exists(cover_path):
+            return
+        fresh = QPixmap()
+        fresh.load(cover_path)
+        if not fresh.isNull():
+            self._apply_cover(fresh)
 
     def on_book_relinked(self, old_path: str, new_path: str) -> None:
         """The scanner moved a book's row to a new folder. If this panel holds that book,

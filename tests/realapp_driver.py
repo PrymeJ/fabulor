@@ -24,6 +24,54 @@ def write_mp3(path, seconds):
         fh.write(FRAME * int(seconds / 0.026122))
 
 
+COVER_COLOURS = {"red": (200, 30, 40), "blue": (30, 60, 200), "green": (30, 170, 60),
+                 "yellow": (220, 200, 30)}
+
+
+def cover_jpeg(colour):
+    """A 300x450 cover-sized JPEG: a two-tone picture with a frame, mostly ``colour``."""
+    import io
+    from PIL import Image, ImageDraw
+    rgb = COVER_COLOURS[colour]
+    img = Image.new("RGB", (300, 450), rgb)
+    d = ImageDraw.Draw(img)
+    d.rectangle((10, 10, 289, 439), outline=(250, 250, 250), width=6)
+    d.rectangle((40, 300, 260, 380), fill=tuple(c // 2 for c in rgb))
+    buf = io.BytesIO()
+    img.save(buf, "JPEG", quality=90)
+    return buf.getvalue()
+
+
+def set_tags(path, title=None, cover=None):
+    """Change an MP3's title and/or embedded cover, keeping its other tags."""
+    from mutagen.id3 import APIC, ID3, ID3NoHeaderError, TIT2
+    try:
+        tags = ID3(path)
+    except ID3NoHeaderError:
+        tags = ID3()
+    if title is not None:
+        tags.setall("TIT2", [TIT2(encoding=3, text=title)])
+    if cover is not None:
+        tags.setall("APIC", [APIC(encoding=3, mime="image/jpeg", type=3, desc="Cover",
+                                  data=cover_jpeg(cover))])
+    tags.save(path)
+
+
+def colour_of(pixmap_or_image):
+    """The named cover colour closest to the picture's centre, or None (no picture or a
+    placeholder: nothing close)."""
+    if pixmap_or_image is None or pixmap_or_image.isNull():
+        return None
+    img = pixmap_or_image.toImage() if hasattr(pixmap_or_image, "toImage") else pixmap_or_image
+    c = img.pixelColor(img.width() // 2, img.height() // 3)
+    best, dist = None, 1e9
+    for name, rgb in COVER_COLOURS.items():
+        dd = sum((a - b) ** 2 for a, b in zip((c.red(), c.green(), c.blue()), rgb))
+        if dd < dist:
+            best, dist = name, dd
+    return best if dist < 3 * 40 ** 2 else None
+
+
 def main():
     scenario, root = sys.argv[1], sys.argv[2]
     import faulthandler
@@ -1113,6 +1161,29 @@ def main():
             out["applied"] = wait_until(lambda: lp.last_row_update is not prev, 10)
             out["click_blocked"] = time.monotonic() < lp._click_block_until
             out["after"] = under()
+            mw.close()
+        elif kind == "detail_cover":
+            # Fix 1 (Pryme, 2026-12-24): a title edit re-read while Book Detail is open
+            # keeps the book's real cover in the header (it drew the placeholder).
+            a = make_book("A - Loaded", 1, 30)
+            b = make_book("B - Covered", 1, 30)
+            set_tags(os.path.join(b, "01.mp3"), title="Covered", cover="red")
+            ScannerWorker(str(db.db_path)).run_scan()
+            save_position(a, 1.0)
+            mw = start()
+            mw.change_check._launch_done = True
+            panel = mw.book_detail_panel
+            mw.panel_manager.open_book_detail({"path": b}, tab="stats", context="library")
+            wait_until(lambda: panel.isVisible(), 5)
+            settle(1.0)
+            out["before"] = colour_of(panel._cover_label.pixmap())
+            set_tags(os.path.join(b, "01.mp3"), title="Covered Again")
+            settle(1.0)                                 # past COPYING_RECENT_S
+            mw.change_check._last_single.clear()
+            mw.change_check.check_book(b)
+            out["shown"] = wait_until(lambda: panel._title_label.text() == "Covered Again", 20)
+            settle(0.5)
+            out["after"] = colour_of(panel._cover_label.pixmap())
             mw.close()
         elif kind == "scale":
             # Plan_261223 step 7: the launch pass on 5000 books, 600 of them changed, while a

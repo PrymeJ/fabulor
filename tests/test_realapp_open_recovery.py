@@ -652,6 +652,12 @@ def test_the_loaded_book_reread_under_a_moving_pointer_waits(tmp_path_factory):
     assert r["queued"] and r["applied"]
 
 
+def test_a_title_edit_keeps_the_cover_in_book_detail(tmp_path_factory):
+    r = _run("check_detail_cover", tmp_path_factory)
+    assert r["before"] == "red" and r["shown"]
+    assert r["after"] == "red", r
+
+
 def test_the_launch_pass_at_5000_books(tmp_path_factory):
     """Plan_261223 step 7. OFFSCREEN timings (they read ~25% high for widget work); the
     numbers are written to CHECK_SCALE_DUMP for the as-built notes."""
