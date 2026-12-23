@@ -488,6 +488,9 @@ class LibraryPanel(QFrame):
     book_selected    = Signal(str)
     back_requested   = Signal()
     detail_requested = Signal(str)
+    # (book_id, book_path): a cached cover was replaced in place (reload_covers_in_place).
+    # Stats repaints from the shared _cover_cache.
+    cover_reloaded   = Signal(int, str)
 
     _open_count = 0
 
@@ -597,6 +600,11 @@ class LibraryPanel(QFrame):
         # leaves the window (checked live 2026-12-23), so a position alone can't tell.
         self._pointer_in_list = False
         self._evict_sized_on_load: set = set()
+        # Books whose cover changed on disk, reloaded in place a few at a time.
+        self._cover_reload_queue: list = []
+        self._cover_reload_timer = QTimer(self)
+        self._cover_reload_timer.setInterval(PRELOAD_INTERVAL_MS)
+        self._cover_reload_timer.timeout.connect(self._drain_cover_reloads)
         self.last_row_update = None                # timings of the last pass, for tests
 
         self._setup_ui()
@@ -1866,9 +1874,8 @@ class LibraryPanel(QFrame):
         if self._visible_rows() != before:
             self._click_block_until = time.monotonic() + self._CLICK_BLOCK_S
         self._fix_states_after_rows_changed()
-        for b in fetched:
-            if b.path in reread and b.id not in {i.id for i in inserted}:
-                self._reload_cover_in_place(b)
+        # A re-read book's new cover arrives through reload_covers_in_place (the scanner's
+        # covers_changed), open Library or closed.
         if inserted and getattr(self, '_preload_queue', None):
             self._preload_queue.extend(inserted)
         QTimer.singleShot(0, self._load_visible_covers)
@@ -1891,6 +1898,31 @@ class LibraryPanel(QFrame):
             d._kbd_hover_path = cur_book.path if cur_book else None
         if model._hovered_path is not None and model._hovered_path not in shown_ids:
             model.set_hovered(None)
+
+    def reload_covers_in_place(self, paths) -> None:
+        """These books' covers changed on disk (a re-read wrote a new thumbnail, or a relink
+        moved the cover): reload each cached picture in place, Library open or closed, with
+        no placeholder in between. A few per tick (PRELOAD_BATCH_SIZE), as the preloader."""
+        for path in paths:
+            if path not in self._cover_reload_queue:
+                self._cover_reload_queue.append(path)
+        if self._cover_reload_queue and not self._cover_reload_timer.isActive():
+            self._cover_reload_timer.start()
+
+    def _drain_cover_reloads(self) -> None:
+        if getattr(self, '_is_animating', False):
+            return
+        for _ in range(PRELOAD_BATCH_SIZE):
+            if not self._cover_reload_queue:
+                self._cover_reload_timer.stop()
+                return
+            book = self.db.get_book(self._cover_reload_queue.pop(0)) if self.db else None
+            if book is None:
+                continue
+            if book.id in _cover_cache or self._delegate.has_sized_cover(book.id):
+                self._reload_cover_in_place(book)
+        if not self._cover_reload_queue:
+            self._cover_reload_timer.stop()
 
     def _reload_cover_in_place(self, book) -> None:
         """A re-read may have written a new thumbnail at the same path: load it again, but
@@ -2007,6 +2039,8 @@ class LibraryPanel(QFrame):
         if book_id in self._evict_sized_on_load:
             self._evict_sized_on_load.discard(book_id)
             self._delegate.evict_sized_cover(book_id)
+            path = next((b.path for b in self._book_model._books if b.id == book_id), "")
+            self.cover_reloaded.emit(book_id, path)
         if not getattr(self, '_is_animating', False):
             self._book_model.notify_cover_cached(book_id)  # emit dataChanged only if not sliding
 
@@ -4086,6 +4120,9 @@ class BookDelegate(QStyledItemDelegate):
         logic lives in _lanczos_qimage — this only bridges QPixmap<->QImage (a GUI-thread
         operation). Do NOT call this off-thread; call _lanczos_qimage there instead."""
         return QPixmap.fromImage(BookDelegate._lanczos_qimage(cover.toImage(), w, h))
+
+    def has_sized_cover(self, book_id: int) -> bool:
+        return any(k[0] == book_id for k in self._sized_cover_cache)
 
     def evict_sized_cover(self, book_id: int) -> None:
         """Drop all cached pre-scaled pixmaps for a book — call whenever its source

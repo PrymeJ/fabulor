@@ -647,6 +647,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         self.scanner.progress.connect(self.library_controller._on_scan_progress)
         self.scanner.books_relinked.connect(self._on_books_relinked)
         self.scanner.covers_changed.connect(self._on_relinked_covers_changed)
+        self.library_panel.cover_reloaded.connect(self._on_library_cover_reloaded)
         self.scanner.files_changed.connect(self._on_files_changed)
         self.scanner.failed.connect(self.library_controller._on_scan_failed)
         self.scanner.finished.connect(self.library_controller._on_scan_finished)
@@ -3995,14 +3996,20 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         return True
 
     def _on_relinked_covers_changed(self, changes):
-        """A relink changed books' active cover files: reload them like any active-cover
-        change (Pryme, 2026-12-22: the Library kept the old picture until a restart while
-        the main window and Book Detail showed the new one)."""
+        """A relink changed books' active cover files, or a re-read wrote a new thumbnail:
+        reload them like any active-cover change (Pryme, 2026-12-22: the Library kept the old
+        picture until a restart while the main window and Book Detail showed the new one;
+        2026-12-24: the same after a Rescan with the Library closed)."""
         # Not _on_active_cover_changed: for the loaded book that re-applies the main cover,
         # and so the cover-art theme with fresh jitter, a fade in the middle of playback.
-        for book_path, file_path in changes:
-            self.library_panel.refresh_book_cover(book_path)
-            self.stats_panel.on_cover_changed(book_path, file_path)
+        # Reloaded in place (no placeholder while the new picture loads, Library open or
+        # closed); Stats and Tags repaint from the shared cache as each one lands
+        # (_on_library_cover_reloaded).
+        self.library_panel.reload_covers_in_place([p for p, _ in changes])
+
+    def _on_library_cover_reloaded(self, book_id, book_path):
+        """A changed cover is in the shared cache: Stats and Tags show it."""
+        self.stats_panel.on_cover_reloaded(book_id, book_path)
         self.tags_panel.refresh_books()
 
     def _current_book_id(self):

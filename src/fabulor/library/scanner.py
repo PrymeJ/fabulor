@@ -1111,6 +1111,7 @@ class ScannerWorker(QObject):
             changes = self._layout_changes(db, [(m, m["path"]) for m in writes
                                                 if m["path"] in known_paths])
             db.apply_scan_writes(writes, [], [], convert=self._converters(changes))
+            self._emit_reread_covers(db, writes, known_paths)
             self._after_layout_changes(db, changes)
             return []
 
@@ -1139,6 +1140,7 @@ class ScannerWorker(QObject):
             self.books_relinked.emit([(row["id"], row["path"], meta["path"]) for meta, row in pairs])
         if cover_changes:
             self.covers_changed.emit(cover_changes)
+        self._emit_reread_covers(db, writes, known_paths)
         self._after_layout_changes(db, changes)
         return [(row["id"], row["path"], meta["path"]) for meta, row in pairs]
 
@@ -1224,6 +1226,16 @@ class ScannerWorker(QObject):
             if 1800 <= y <= 2030:
                 return y
         return None
+
+    def _emit_reread_covers(self, db, writes, known_paths):
+        """Known books re-read with a new thumbnail (its bytes changed): covers_changed, so
+        the app reloads their cached pictures in place, Library closed or open, after a
+        small scan or a Full scan (Pryme, 2026-12-24)."""
+        changed = [(m["path"], db.get_active_cover_path(m["path"])) for m in writes
+                   if m.get("cover_changed") and m["path"] in known_paths]
+        if changed:
+            logger.warning(f"[SCAN-COVER] {len(changed)} re-read book(s) with a new cover")
+            self.covers_changed.emit(changed)
 
     def _extract_metadata(self, book_dir, extensions, db):
         try:
@@ -1406,6 +1418,7 @@ class ScannerWorker(QObject):
             files_for_db = []
 
         # Thumbnail Caching
+        cover_changed = False
         if cover_path:
             try:
                 cache_dir = Path(platformdirs.user_cache_dir("fabulor", "fabulor")) / "thumbnails_v2"
@@ -1449,7 +1462,22 @@ class ScannerWorker(QObject):
                     # downscale ratio. thumbnail() is in-place and aspect-preserving.
                     pil_img.thumbnail((320, 480), Image.Resampling.LANCZOS)
                     pil_img = pil_img.convert("RGB")
-                    pil_img.save(str(thumb_path), "JPEG", quality=88, optimize=True)
+                    # Written only when its bytes differ: a re-read of an unchanged cover
+                    # (every book on a Full scan) leaves the file alone, and a changed one
+                    # is reported so the app reloads its cached pictures (cover_changed).
+                    import io
+                    buf = io.BytesIO()
+                    pil_img.save(buf, "JPEG", quality=88, optimize=True)
+                    data = buf.getvalue()
+                    try:
+                        with open(thumb_path, "rb") as fh:
+                            same = fh.read() == data
+                    except OSError:
+                        same = False
+                    if not same:
+                        with open(thumb_path, "wb") as fh:
+                            fh.write(data)
+                        cover_changed = True
                     cover_path = str(thumb_path)
             except Exception:
                 pass
@@ -1507,6 +1535,8 @@ class ScannerWorker(QObject):
             # The one audio file's name (single-file books): its layout for a position
             # conversion (relink.convert_position).
             "single_file": audio_files[0].name if len(audio_files) == 1 else None,
+            # The thumbnail's bytes changed (or it is new): cached pictures must be reloaded.
+            "cover_changed": cover_changed,
         }
 
 class LibraryScanner(QObject):

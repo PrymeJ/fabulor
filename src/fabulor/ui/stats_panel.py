@@ -5297,6 +5297,32 @@ class StatsPanel(QWidget):
             if hasattr(self, f'{prefix}_model'):
                 self._delegate_refresh_cover_for_path(prefix, book_path, cover_path)
 
+    def on_cover_reloaded(self, book_id: int, book_path: str) -> None:
+        """The Library replaced this book's picture in the shared _cover_cache in place (its
+        cover changed on disk): repaint it here from the cache, with no placeholder in
+        between (unlike on_cover_changed, which evicts and loads)."""
+        pixmap = _cover_cache.get(book_id)
+        if pixmap is None or pixmap.isNull():
+            return
+        for prefix in self._STATS_DELEGATE_PREFIXES:
+            delegate = getattr(self, f'{prefix}_delegate', None)
+            if delegate is not None:
+                delegate.invalidate_cover(book_id)
+            model = getattr(self, f'{prefix}_model', None)
+            if model is None:
+                continue
+            idx = model.index_for_book_id(book_id)
+            if idx.isValid():
+                model.dataChanged.emit(idx, idx)
+        for name in ('_finished_scroll_row', '_day_finished_scroll', '_week_finished_scroll',
+                     '_month_finished_scroll'):
+            scroll_row = getattr(self, name, None)
+            if scroll_row is None:
+                continue
+            for widget in self._iter_finished_thumbs(scroll_row):
+                if widget._row_data.get("book_id") == book_id:
+                    widget._apply_cover(pixmap)
+
     _STATS_DELEGATE_PREFIXES = ('_day', '_week', '_month')
 
     def _delegate_refresh_cover_for_path(self, prefix: str, book_path: str, cover_path: str) -> None:

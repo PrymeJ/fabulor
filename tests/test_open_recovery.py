@@ -548,7 +548,9 @@ def test_a_relink_that_changes_the_cover_refreshes_the_library_not_the_main_cove
     db, loc, book = _library(tmp_path)
     mw = _mw(db, book, monkeypatch)
     mw._on_relinked_covers_changed([(str(book), "/cache/thumbnails_v2/new.jpg")])
-    mw.library_panel.refresh_book_cover.assert_called_once_with(str(book))
+    # Reloaded in place (2026-12-24): no evict, so no placeholder while it loads.
+    mw.library_panel.reload_covers_in_place.assert_called_once_with([str(book)])
+    assert not mw.library_panel.refresh_book_cover.called
     assert not mw._on_active_cover_changed.called, "no main-cover reload, no theme fade"
 
 

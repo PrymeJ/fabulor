@@ -1185,6 +1185,72 @@ def main():
             settle(0.5)
             out["after"] = colour_of(panel._cover_label.pixmap())
             mw.close()
+        elif kind == "cover_replace":
+            # Fix 2 (Pryme, 2026-12-24): a replaced embedded cover reaches the Library's
+            # cached pictures (and so Stats and Tags, which share them) with the Library
+            # closed, open, and after a Full scan; no placeholder in between, and a Full scan
+            # rewrites no unchanged thumbnail.
+            from PySide6.QtCore import QTimer as _QTimer
+            from fabulor.ui.library import _cover_cache
+            x = make_book("X - Covered", 1, 2)
+            y = make_book("Y - Steady", 1, 2)
+            set_tags(os.path.join(x, "01.mp3"), cover="red")
+            set_tags(os.path.join(y, "01.mp3"), cover="red")
+            ScannerWorker(str(db.db_path)).run_scan()
+            mw = start()
+            mw.change_check._launch_done = True
+            mw.folder_watcher.stop()
+            lp, ctl = mw.library_panel, mw.library_controller
+            x_id, y_id = db.get_book_id(x), db.get_book_id(y)
+            y_thumb = db.get_active_cover_path(y)
+            mw.panel_manager._open_library_flow()
+            wait_until(lambda: lp.isVisible() and not lp._is_animating, 5)
+            out["cached"] = wait_until(lambda: x_id in _cover_cache, 10)
+            out["start"] = colour_of(_cover_cache.get(x_id))
+            mw.panel_manager.hide_all_panels()
+            wait_until(lambda: not lp.isVisible(), 5)
+            settle(0.5)
+            gaps = []
+            watch = _QTimer()
+            watch.timeout.connect(lambda: gaps.append(x_id not in _cover_cache))
+            watch.start(20)
+            covers = []
+            mw.scanner.covers_changed.connect(lambda c: covers.append([p for p, _ in c]))
+
+            def rescan_to(colour, how):
+                set_tags(os.path.join(x, "01.mp3"), cover=colour)
+                settle(1.0)
+                if how == "full":
+                    ctl.start_full_scan()
+                    wait_until(lambda: mw.scanner.is_full_scan_running(), 5)
+                    wait_until(lambda: not mw.scanner.is_full_scan_running(), 60)
+                else:
+                    ctl._on_rescan_clicked()
+                    wait_until(lambda: mw._banner_link is not None, 60)
+                return wait_until(lambda: colour_of(_cover_cache.get(x_id)) == colour, 10)
+            y_mtime = os.stat(y_thumb).st_mtime_ns
+            out["closed"] = rescan_to("blue", "rescan")
+            out["closed_sized_gone"] = not any(k[0] == x_id
+                                               for k in lp._delegate._sized_cover_cache)
+            mw.panel_manager._open_library_flow()
+            wait_until(lambda: lp.isVisible() and not lp._is_animating, 5)
+            settle(0.5)
+            out["open"] = rescan_to("green", "rescan")
+            settle(0.5)
+            row = next(r for r, b in enumerate(lp._book_model._filtered) if b.id == x_id)
+            rect = lp._list_view.visualRect(lp._book_model.index(row, 0))
+            shot = lp._list_view.viewport().grab(rect).toImage()
+            out["open_painted"] = colour_of(shot)
+            mw.panel_manager.hide_all_panels()
+            wait_until(lambda: not lp.isVisible(), 5)
+            settle(0.5)
+            out["full"] = rescan_to("yellow", "full")
+            watch.stop()
+            out["placeholder_gap"] = any(gaps)
+            out["covers_changed"] = covers
+            out["y_thumb_untouched"] = os.stat(y_thumb).st_mtime_ns == y_mtime
+            out["y_colour"] = colour_of(_cover_cache.get(y_id))
+            mw.close()
         elif kind == "scale":
             # Plan_261223 step 7: the launch pass on 5000 books, 600 of them changed, while a
             # book plays and the Library slides open and shut. The main thread's worst gap
