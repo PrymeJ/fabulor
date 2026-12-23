@@ -2910,6 +2910,50 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
                        f"{pos:.1f} -> {converted:.1f}")
         return converted
 
+    def _close_resave_state(self):
+        """What closeEvent's second save needs, read before the player is terminated: the
+        loaded book's id, the files the player loaded, the stored file names the first save
+        is made against, and the position in the player's files (the guarded one while a
+        failed open is being resolved). None when there is nothing to save again."""
+        from .library.relink import layout_from_rows, layout_names
+        book = self._current_book
+        if (not self.player or book is None or not self.current_file
+                or book.path != self.current_file):
+            return None
+        loaded = self._player_layout()
+        if loaded is None:
+            return None
+        book_id = self._current_book_id()
+        if self._guard_on_for(book_id):
+            pos = self._open_guard["pos"]
+        elif self._position_trusted():
+            pos = self.player.time_pos
+        else:
+            return None
+        if pos is None:
+            return None
+        stored = layout_from_rows(self.db.get_book_files(book.path), book.duration)
+        return {"book_id": book_id, "path": book.path, "duration": book.duration,
+                "loaded": loaded, "names": layout_names(stored), "pos": pos}
+
+    def _resave_after_scan(self, state):
+        """closeEvent, after the scanner has stopped: if a scan changed the loaded book's
+        stored files since the first save, save its position again, converted from the
+        player's files into the new ones. The first save may have landed after that scan's
+        commit in the old files' terms, over the position the scan converted."""
+        if state is None:
+            return
+        from .library.relink import convert_position, layout_from_rows, layout_names
+        fresh = self.db.get_book_by_id(state["book_id"])
+        duration = fresh.duration if fresh is not None else state["duration"]
+        stored = layout_from_rows(self.db.get_book_files(state["path"]), duration)
+        if layout_names(stored) == state["names"]:
+            return
+        converted = convert_position(state["loaded"], stored, state["pos"])
+        logger.warning(f"[FILES-CHANGED] files changed while quitting: book_id="
+                       f"{state['book_id']} saved again {state['pos']:.1f} -> {converted:.1f}")
+        self._write_position(state["book_id"], converted)
+
     def _on_files_changed(self, changes):
         """A scan changed books' files and converted their saved positions. Only the loaded
         book needs more: it is reloaded in its new files."""
@@ -8011,15 +8055,11 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         # preloader. See NOTES.md 2026-08-12 "Signal source has been deleted" on close.
         self.library_panel.cancel_preload()
         QThreadPool.globalInstance().waitForDone(2000)
-        # The scanner stops BEFORE the position is saved: a scan that changed the loaded
-        # book's files commits (and converts the saved position) or doesn't, and nothing can
-        # convert after this save. The save then converts the player's position into the
-        # stored files if they differ (files_changed was never delivered: Pryme's point 6).
-        if self.scanner:
-            self.scanner.stop()
-            if self.scanner._worker_thread and self.scanner._worker_thread.isRunning():
-                self.scanner._worker_thread.quit()
-                self.scanner._worker_thread.wait()
+        # Everything is saved BEFORE the scanner is stopped: if its drive hangs, the wait
+        # below never ends, and nothing after it would run (Pryme). A scan that commits
+        # during or after these saves may change the loaded book's files; the second save
+        # after the wait converts the player's position into them (_resave_after_scan).
+        resave = self._close_resave_state()
         if self._guard_on_for(self._current_book_id()):
             self._open_guard["pos"] = self._in_stored_layout(self._open_guard["pos"])
         if self.player:
@@ -8041,6 +8081,13 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         # Quitting while a failed open is being resolved: the session above closed at the
         # guarded position; write that position too, over any seek target a slider wrote.
         self._release_open_guard(write=True)
+
+        if self.scanner:
+            self.scanner.stop()
+            if self.scanner._worker_thread and self.scanner._worker_thread.isRunning():
+                self.scanner._worker_thread.quit()
+                self.scanner._worker_thread.wait()
+        self._resave_after_scan(resave)
         event.accept()
 
     def _validate_smart_rewind_settings(self):

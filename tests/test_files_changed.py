@@ -5,6 +5,7 @@ Scan side: real scans on temp libraries; the saved position is converted in the 
 the scan's transaction) and in config (after the commit), each from its own value.
 App side: the real MainWindow methods on the stand-in from test_open_recovery."""
 import types
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -205,3 +206,71 @@ def test_lengths_alone_never_hold_a_finish(tmp_path, monkeypatch):
     mw.player.__dict__.update(_play_target=str(d / "01.mp3"), duration=43.0, time_pos=43.0)
     assert mw._eof_files_reload() is False
     assert mw.reloads == []
+
+
+# --- quitting -------------------------------------------------------------------------------
+
+class _Hung(Exception):
+    pass
+
+
+def _quitting(tmp_path, monkeypatch, on_wait):
+    """The loaded single-file book 02.mp3 (60 s) at 30 s, and a scanner whose thread is
+    still running at quit; ``on_wait(mw)`` runs where closeEvent waits for it."""
+    db, d = _book(tmp_path, {"02.mp3": 60})
+    mw = _mw(db, d, monkeypatch)
+    for name in APP + ["_close_resave_state", "_resave_after_scan"]:
+        setattr(mw, name, types.MethodType(getattr(MainWindow, name), mw))
+    mw.player.__dict__.update(_play_target=str(d / "02.mp3"), duration=60.0, time_pos=30.0,
+                              _logical_pos=30.0, _cached_time_pos=30.0)
+    mw.config.set_volume = mw.config.set_last_book_id = lambda *a: None
+    mw.session_recorder.clear_checkpoint = lambda: mw.session_recorder.events.append("clear")
+    thread = types.SimpleNamespace(isRunning=lambda: True, quit=lambda: None,
+                                   wait=lambda: on_wait(mw))
+    mw.scanner = types.SimpleNamespace(stop=lambda: None, _worker_thread=thread)
+    return mw, db, d
+
+
+def test_a_hung_scanner_never_stops_the_save(tmp_path, monkeypatch):
+    """Pryme: if the drive hangs, waiting for the scanner never ends, so everything is
+    saved before that wait."""
+    seen = {}
+
+    def hang(mw):
+        seen["positions"] = dict(mw.config.positions)
+        seen["events"] = list(mw.session_recorder.events)
+        raise _Hung                              # stands in for a wait that never returns
+
+    mw, db, d = _quitting(tmp_path, monkeypatch, hang)
+    book_id = mw._current_book.id
+    with pytest.raises(_Hung):
+        MainWindow.closeEvent(mw, MagicMock())
+    assert seen["positions"][book_id] == pytest.approx(30.0)
+    assert db.get_book(str(d)).progress == pytest.approx(30.0)
+    assert ("close", 30.0) in seen["events"] and "clear" in seen["events"]
+
+
+def test_files_changed_while_quitting_are_saved_again(tmp_path, monkeypatch):
+    """A Rescan adds 01.mp3 (20 s) while closeEvent waits, and the first save (30 s of the
+    old single file) lands after its commit: the second save converts it to 01's length
+    plus 30."""
+    def rescan_then_late_save(mw):
+        from pathlib import Path
+        _write_mp3(Path(mw.current_file) / "01.mp3", 20)
+        _rescan(mw.db)
+        mw._write_position(mw._current_book.id, 30.0)
+
+    mw, db, d = _quitting(tmp_path, monkeypatch, rescan_then_late_save)
+    book_id = mw._current_book.id
+    MainWindow.closeEvent(mw, MagicMock())
+    first = db.get_book_files(str(d))[0]["duration_ms"] / 1000
+    assert mw.config.positions[book_id] == pytest.approx(first + 30.0, abs=0.05)
+    assert db.get_book(str(d)).progress == pytest.approx(first + 30.0, abs=0.05)
+
+
+def test_nothing_is_saved_again_when_the_files_did_not_change(tmp_path, monkeypatch):
+    mw, db, d = _quitting(tmp_path, monkeypatch, lambda mw: None)
+    mw._write_position = MagicMock(side_effect=mw._write_position)
+    MainWindow.closeEvent(mw, MagicMock())
+    assert mw._write_position.call_count == 0
+    assert db.get_book(str(d)).progress == pytest.approx(30.0)
