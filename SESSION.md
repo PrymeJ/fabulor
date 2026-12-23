@@ -28,6 +28,15 @@ book's main cover isn't reloaded when a re-read changes it.
 The first full-suite run picked up in-progress edits from the working tree, so items 1 and 2
 were verified in a worktree at their own commit before pushing.
 
+**Later the same session (Pryme approved the three items):** `3cc3fbe` makes the Library's click
+block swallow a blocked press's release too, so a release over an author's name can't leave a
+filter waiting. Then measuring and planning only, no app code: `tools/fingerprint_cost.py`
+(read-only) found checking all 474 folders on Pryme's drive takes 0.16 s warm with `os.scandir`
+(half today's `content_sig`, same value), 0.3 s for 5000 synthetic books; cold still to measure
+with sudo. `review/Plan_261223_change_aware_rescan.md` plans the launch-time check of every book,
+Rescan as a change-aware scan with counts, right-click Full scan, FAT/exFAT time shifts, damaged
+books, the loaded book's labels and cover, and the locked-field notice. Waiting for Pryme's OK.
+
 ## Session Summary — 2026-12-23 Session 3 — Trial rescan, held reloads, hidden names, Library plan
 
 Branch `feature/book-identity`. Commits: `05f831b` (held reload), `907e39a` (hidden names), then
