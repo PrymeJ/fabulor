@@ -159,3 +159,20 @@ def test_current_row_and_selection_follow_their_books(qapp, seed):
         assert cur.isValid() and cur.data(Qt_UserRole_Book).id == cur_id
         assert _selected_ids(view) == {i for i in chosen if i not in removed}
 
+
+def test_metadata_edit_moves_the_row_with_signals(qapp):
+    """update_book_metadata used to re-sort with no signal: the view kept the old order."""
+    rng = random.Random(7)
+    model = BookModel()
+    view = QListView()
+    view.setModel(model)
+    books = [_book(rng, i) for i in range(1, 30)]
+    model.set_books(books)
+    first = model._filtered[0]
+    view.setCurrentIndex(model.index(0))
+    moved = []
+    model.layoutChanged.connect(lambda *a: moved.append(1))
+    model.update_book_metadata(first.id, "zzz last", first.author, first.narrator, first.year)
+    assert moved == [1]
+    assert _shown(model)[-1] == first.id
+    assert view.currentIndex().data(Qt_UserRole_Book).id == first.id

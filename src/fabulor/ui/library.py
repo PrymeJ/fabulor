@@ -2480,7 +2480,10 @@ class BookModel(QAbstractListModel):
                 book.narrator = narrator or None
                 book.year = year
                 break
-        self._apply_filter_and_sort()
+        # Re-sort with row signals: this used to call _apply_filter_and_sort with none, so
+        # after a title edit the view's rows and the model's rows disagreed until the next
+        # reset (2026-12-23, the same update code as a scan's row-by-row changes).
+        self.sync_filtered()
         self._emit_for_id(book_id)
 
     def update_book_location(self, book_id: int, path: str, cover_path) -> None:
