@@ -314,7 +314,11 @@ class ScannerWorker(QObject):
         flagged = db.get_missing_book_paths()
         result = {"relinked": [], "inserted": [], "reread": [], "flagged": [],
                   "held": [], "unsettled": [], "pending": [], "gone_unflagged": [],
-                  "snapshots": {}, "unflagged": []}
+                  "snapshots": {}, "unflagged": [],
+                  # What this scan was asked (the watcher matches results to its requests).
+                  "request": {"locations": None if self._locations is None
+                              else list(self._locations),
+                              "ready": sorted(self._ready), "flag_gone": self._flag_gone}}
 
         listed, skipped, new_dirs, reread_dirs, walked = self._list_locations(
             db, locations, known_paths, flagged)
@@ -1308,6 +1312,11 @@ class LibraryScanner(QObject):
     def is_running(self):
         """True while any scan (full or small) is running, until its end is handled."""
         return self._busy
+
+    def has_pending_work(self):
+        """True while a scan runs or one is queued. A watcher's request made while this is
+        False and never answered was lost (stop() clears the queue)."""
+        return self._busy or self._queued_small is not None or self._queued_full is not None
 
     def is_full_scan_running(self):
         """True while a full scan runs, or one is queued behind a small scan. This, not

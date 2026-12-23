@@ -36,6 +36,7 @@ RECHECK_S = 600.0            # the re-check window, restarted whenever the folde
 FLAG_AFTER_S = 30.0          # a gone row is flagged once it has been gone this long
 EXISTENCE_S = 10.0           # while a location is absent
 ROOT_CHECK_S = 60.0          # every root's device and inode, all the time (item 8)
+LOST_CHECK_S = 1.0           # while a request is unanswered: is the scanner still on it?
 
 # folder_snapshot of a folder with no entries at all.
 EMPTY_SNAPSHOT = hashlib.sha1(b"").hexdigest()
@@ -104,6 +105,8 @@ class WatchCore:
         self._tracks = {}         # path -> _Track
         self._rechecks = {}       # path -> _Recheck
         self._gone = {}           # path -> when first reported gone and unflagged
+        self._flag_sent = {}      # path -> when a flag_gone=True request was made for it
+        self._lost_check_at = None
         self._sched = _Scheduled()
         self._held = False
         self._running = False
@@ -173,8 +176,9 @@ class WatchCore:
             self._drop(path, "location removed")
         for path in [p for p in self._rechecks if relink.is_under(p, loc)]:
             del self._rechecks[path]
-        for path in [p for p in self._gone if relink.is_under(p, loc)]:
-            del self._gone[path]
+        for gone in (self._gone, self._flag_sent):
+            for path in [p for p in gone if relink.is_under(p, loc)]:
+                del gone[path]
         self._sched.fired.discard(loc)
 
     def stop(self):
@@ -189,6 +193,8 @@ class WatchCore:
         self._tracks.clear()
         self._rechecks.clear()
         self._gone.clear()
+        self._flag_sent.clear()
+        self._lost_check_at = None
         self._roots.clear()
         self._parents.clear()
         self._sched = _Scheduled()
@@ -241,6 +247,7 @@ class WatchCore:
         mentioned = set()
         for _book_id, old, new in result.get("relinked", []):
             self._gone.pop(old, None)
+            self._flag_sent.pop(old, None)
             mentioned.add(new)
             if new in self._tracks:
                 self._drop(new, "relinked")
@@ -266,14 +273,56 @@ class WatchCore:
         for path in result.get("unsettled", []):
             mentioned.add(path)
             self._track(path, snapshots.get(path), now)
-        for path in result.get("gone_unflagged", []):
-            self._gone.setdefault(path, now)
+        request = result.get("request")
         for path in result.get("flagged", []):
             self._gone.pop(path, None)
+            self._flag_sent.pop(path, None)
+        if request is not None and request.get("flag_gone") is True:
+            # That request has run: what it didn't flag isn't gone any more.
+            for path in list(self._flag_sent):
+                loc = self._loc_of(path)
+                if request["locations"] is None or loc in request["locations"]:
+                    del self._flag_sent[path]
+        for path in result.get("gone_unflagged", []):
+            if path not in self._flag_sent:
+                self._gone.setdefault(path, now)
+        answered = None if request is None else set(request.get("ready", []))
         for path, track in self._tracks.items():
-            if track.state == "awaiting" and path not in mentioned:
+            if (track.state == "awaiting" and path not in mentioned
+                    and (answered is None or path in answered)):
                 track.state = "copying"         # the scan stopped, or its location went
                 track.next_due = now + CONFIRM_S
+
+    def on_scan_failed(self, *_args):
+        """A small scan failed: it sends no result, so its requests are made again."""
+        if self._running:
+            self._retry_unanswered("the scan failed")
+
+    def _outstanding(self):
+        return bool(self._flag_sent) or any(t.state == "awaiting"
+                                            for t in self._tracks.values())
+
+    def _arm_lost_check(self):
+        if self._lost_check_at is None and self._outstanding():
+            self._lost_check_at = self._clock() + LOST_CHECK_S
+
+    def _retry_unanswered(self, why):
+        """Every request still waiting for an answer is made again: awaiting folders go back
+        to copying (their next snapshot asks again), and gone rows waiting for a flag are due
+        at once."""
+        now = self._clock()
+        n = 0
+        for track in self._tracks.values():
+            if track.state == "awaiting":
+                track.state, track.next_due = "copying", now
+                n += 1
+        for path in self._flag_sent:
+            self._gone[path] = now - FLAG_AFTER_S
+        n += len(self._flag_sent)
+        self._flag_sent.clear()
+        self._lost_check_at = None
+        if n:
+            logger.warning(f"[WATCH] {n} request(s) unanswered ({why}); asking again")
 
     def start_rechecks(self, paths):
         """Books just inserted by any scan (correction 3): re-checked for RECHECK_S,
@@ -405,7 +454,8 @@ class WatchCore:
         """The earliest time something is due, or None."""
         if not self._running:
             return None
-        times = [self._sched.debounce_at, self._root_check_at, self._existence_at]
+        times = [self._sched.debounce_at, self._root_check_at, self._existence_at,
+                 self._lost_check_at]
         if not self._snapshot_busy:
             times += [t.next_due for t in self._tracks.values() if t.state != "awaiting"]
             times += [t.retry_at for t in self._tracks.values()
@@ -432,15 +482,25 @@ class WatchCore:
             if due:
                 for p in due:
                     del self._gone[p]
+                    self._flag_sent[p] = now
                 locs = sorted({loc for loc in map(self._loc_of, due) if loc is not None})
                 if locs:
                     logger.warning(f"[WATCH] {len(due)} book(s) gone for "
                                    f"{FLAG_AFTER_S:.0f}s; asking to flag them")
                     self._scanner.start_small(locations=locs, ready={}, wait=False,
                                               flag_gone=True)
+                    self._arm_lost_check()
         for path, r in list(self._rechecks.items()):
             if not r.dirty and now >= r.deadline:
                 del self._rechecks[path]
+        if self._lost_check_at is not None and now >= self._lost_check_at:
+            self._lost_check_at = None
+            pending = getattr(self._scanner, "has_pending_work", None)
+            if self._outstanding() and pending is not None and not pending():
+                # Nothing running or queued, and no answer: the request was lost (stop()
+                # clears the queue, Pryme 2026-12-23).
+                self._retry_unanswered("no scan running or queued")
+            self._arm_lost_check()
         if self._root_check_at is not None and now >= self._root_check_at:
             self._root_check_at = now + ROOT_CHECK_S
             self._want_ident([loc for loc, root in self._roots.items() if not root.absent])
@@ -495,6 +555,7 @@ class WatchCore:
             locs = sorted({self._tracks[p].loc for p in ready})
             logger.warning(f"[WATCH] {len(ready)} folder(s) settled; asking to insert them")
             self._scanner.start_small(locations=locs, ready=ready, wait=False, flag_gone=None)
+            self._arm_lost_check()
         if reread:
             logger.warning(f"[WATCH] {len(reread)} recently added book(s) changed; re-reading")
             self._reread(sorted(reread))
@@ -662,6 +723,10 @@ class FolderWatcher(QObject):
 
     def start_rechecks(self, paths):
         self.core.start_rechecks(paths)
+        self._rearm()
+
+    def on_scan_failed(self, *args):
+        self.core.on_scan_failed(*args)
         self._rearm()
 
     def stop(self):

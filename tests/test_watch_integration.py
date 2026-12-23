@@ -43,6 +43,7 @@ def watched(tmp_path, monkeypatch):
     scanner.small_scan_result.connect(results.append)
     scanner.small_scan_result.connect(watcher.on_scan_result)
     watcher.reread_requested.connect(rereads.append)
+    scanner.small_scan_failed.connect(watcher.on_scan_failed)
     yield db, loc, scanner, watcher, results, rereads
     watcher.stop()
     scanner.stop()
@@ -72,3 +73,61 @@ def test_a_flagged_book_coming_back_as_a_copy_waits_and_is_re_checked(watched, t
     _write_mp3(book / "02.mp3", 30)
     assert _spin(10, until=lambda: rereads), "the re-check saw the second file"
     assert rereads[-1] == [str(book)]
+
+
+def _slow_listing(monkeypatch, seconds, times=1):
+    """The next ``times`` small scans list their locations ``seconds`` late."""
+    real = ScannerWorker._list_locations
+    left = [times]
+
+    def slow(self, *a, **kw):
+        if left[0] > 0:
+            left[0] -= 1
+            time.sleep(seconds)
+        return real(self, *a, **kw)
+
+    monkeypatch.setattr(ScannerWorker, "_list_locations", slow)
+
+
+def test_an_insert_request_dropped_by_stop_is_made_again(watched, monkeypatch):
+    """Pryme, 2026-12-23: scanner.stop() clears the queued request, no result ever comes,
+    and the folder stayed awaiting for good."""
+    db, loc, scanner, watcher, results, rereads = watched
+    watcher.start([str(loc)], held=False)
+    book = loc / "A - Book"
+    book.mkdir()
+    _write_mp3(book / "01.mp3", 30)
+    # The root event's scan reports it unsettled; once it holds still the watcher asks to
+    # insert it. Make that request wait behind a slow scan, then drop the queue.
+    assert _spin(5, until=lambda: watcher.core._tracks.get(str(book)) is not None
+                 and not scanner.is_running())
+    other = loc.parent / "other"                                # a scan that never
+    other.mkdir()                                               # mentions the book
+    db.add_scan_location(str(other))
+    _slow_listing(monkeypatch, 3.0)
+    scanner.start_small(locations=[str(other)], wait=False)
+    assert _spin(5, until=lambda: scanner._queued_small is not None
+                 and str(book) in scanner._queued_small["ready"])
+    scanner.stop()                                              # the queue is cleared
+    assert _spin(10, until=lambda: db.get_book(str(book)) is not None), \
+        [r.get("request") for r in results]
+
+
+def test_a_failed_scan_is_asked_again(watched, monkeypatch):
+    db, loc, scanner, watcher, results, rereads = watched
+    real = ScannerWorker._ready_now
+    failed = []
+
+    def fail_once(self, *a, **kw):
+        if self._ready and not failed:
+            failed.append(1)
+            raise RuntimeError("a disk error")
+        return real(self, *a, **kw)
+
+    monkeypatch.setattr(ScannerWorker, "_ready_now", fail_once)
+    watcher.start([str(loc)], held=False)
+    book = loc / "A - Book"
+    book.mkdir()
+    _write_mp3(book / "01.mp3", 30)
+    assert _spin(10, until=lambda: db.get_book(str(book)) is not None)
+    assert failed == [1]

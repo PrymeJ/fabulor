@@ -58,10 +58,15 @@ class FS:
 class Scanner:
     def __init__(self):
         self.calls = []
+        self.busy = False
+
+    def has_pending_work(self):
+        return self.busy
 
     def start_small(self, locations=None, ready=None, wait=True, flag_gone=None):
         self.calls.append({"locations": locations, "ready": dict(ready or {}), "wait": wait,
                            "flag_gone": flag_gone})
+        self.busy = True                         # running or queued until a test says not
 
 
 def _core(locations=(LOC,), held=False):
@@ -224,7 +229,8 @@ def test_an_unmentioned_awaiting_folder_goes_back_to_copying():
     _tracked(core)
     _run(core, 5)
     assert core._tracks[BOOK].state == "awaiting"
-    core.on_scan_result({})                      # stopped by a Rescan, say
+    core.on_scan_result({"request": {"locations": [LOC], "ready": [BOOK],
+                                     "flag_gone": None}})      # stopped by a Rescan, say
     assert core._tracks[BOOK].state == "copying"
     _run(core, 5)
     assert len(_inserts(core)) == 2
@@ -492,3 +498,79 @@ def test_re_read_books_are_dropped_and_re_checked():
     assert BOOK not in core._tracks and BOOK in core._rechecks
     core.on_scan_result({"unflagged": [LOC + "/B"]})
     assert LOC + "/B" not in core._rechecks, "unchanged: nothing to re-check"
+
+
+# --- lost and failed requests (Pryme, 2026-12-23) ----------------------------------------
+
+def _awaiting(core):
+    core.fs.states[BOOK] = _state()
+    _tracked(core)
+    _run(core, 5)
+    assert core._tracks[BOOK].state == "awaiting"
+
+
+def test_a_dropped_insert_request_is_made_again():
+    """scanner.stop() clears the queued request: no result ever arrives."""
+    core = _core()
+    _awaiting(core)
+    core.scanner.busy = True                     # its scan is queued or running
+    _run(core, 10)
+    assert core._tracks[BOOK].state == "awaiting" and len(_inserts(core)) == 1
+    core.scanner.busy = False                    # ...and the queue was cleared
+    _run(core, 1.5)
+    assert len(_inserts(core)) == 2
+
+
+def test_a_failed_scan_is_asked_again():
+    core = _core()
+    _awaiting(core)
+    core.scanner.busy = True
+    core.on_scan_failed("boom")
+    _run(core, 0.1)
+    assert len(_inserts(core)) == 2
+
+
+def test_another_scans_result_leaves_a_request_waiting():
+    core = _core()
+    _awaiting(core)
+    core.scanner.busy = True
+    core.on_scan_result({"request": {"locations": [LOC2], "ready": [], "flag_gone": None}})
+    assert core._tracks[BOOK].state == "awaiting"
+
+
+def test_a_lost_flag_request_is_made_again():
+    """_gone was emptied when the request was made, before the scan had done it."""
+    core = _core()
+    core.on_scan_result({"gone_unflagged": [BOOK]})
+    _run(core, 31)
+    flags = lambda: [c for c in core.scanner.calls if c["flag_gone"]]
+    assert len(flags()) == 1
+    core.scanner.busy = False                    # the queue was cleared
+    _run(core, 1.5)
+    assert len(flags()) == 2, "nothing ran or was queued: asked again"
+    core.on_scan_result({"request": {"locations": [LOC], "ready": [], "flag_gone": True},
+                         "flagged": [BOOK]})
+    _run(core, 60)
+    assert len(flags()) == 2 and core._gone == {} and core._flag_sent == {}
+
+
+def test_a_flag_request_answered_without_flagging_is_done():
+    """The scan found the folder again: nothing to flag, nothing to ask again."""
+    core = _core()
+    core.on_scan_result({"gone_unflagged": [BOOK]})
+    core.scanner.busy = True
+    _run(core, 31)
+    core.on_scan_result({"request": {"locations": [LOC], "ready": [], "flag_gone": True}})
+    core.scanner.busy = False
+    _run(core, 60)
+    assert len([c for c in core.scanner.calls if c["flag_gone"]]) == 1
+
+
+def test_a_held_scans_gone_report_does_not_restart_a_sent_flag():
+    core = _core()
+    core.on_scan_result({"gone_unflagged": [BOOK]})
+    core.scanner.busy = True
+    _run(core, 31)
+    core.on_scan_result({"request": {"locations": [LOC], "ready": [], "flag_gone": None},
+                         "gone_unflagged": [BOOK]})
+    assert BOOK in core._flag_sent and BOOK not in core._gone
