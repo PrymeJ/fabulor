@@ -93,6 +93,9 @@ _LONG_SKIP_THROTTLE_S = 0.18
 _LAUNCH_REVEAL_WAIT_MS = 1500
 # The change check's launch pass waits this long with no animation or load (Plan_261223).
 _CHANGE_CHECK_QUIET_S = 3.0
+# While the change check's re-read batches run, a closed Library's refresh waits for them,
+# but at most this long, so rows never stay stale for the whole run (Plan_261223 step 7).
+_REREAD_REFRESH_HOLD_S = 10.0
 
 # How long after a physical MouseButtonPress a TabFocusReason focus event is still attributed to
 # that press rather than to real keyboard navigation — see _update_focus_marker's MODALITY
@@ -3237,6 +3240,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         self._files_reload_held = None
         self._settled_refresh_pending = False
         self._settled_changes = None                 # merged small-scan reports, not yet shown
+        self._settled_since = 0.0                    # when that refresh started waiting
         # The small scan at launch (folder-watch spec 5.2). _launch_restore: the id of a
         # last-played book whose folder moved while the app was closed, to load if the launch
         # scan relinks it; _launch_restore_path: its new path, waiting for open panels to
@@ -3714,6 +3718,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         if self._settled_refresh_pending:
             return
         self._settled_refresh_pending = True
+        self._settled_since = time.monotonic()
         self._refresh_when_settled()
 
     def _on_loaded_book_reread(self, path):
@@ -3749,6 +3754,13 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             return
         if self.library_panel._preload_paused():
             QTimer.singleShot(100, self._refresh_when_settled)
+            return
+        if (not self.library_panel.isVisible() and self.change_check.is_active()
+                and time.monotonic() - self._settled_since < _REREAD_REFRESH_HOLD_S):
+            # The change check is still finding and re-reading books: one refresh after it,
+            # not one per batch (each refresh of a closed 5000-book Library took 125-186 ms
+            # offscreen; Plan_261223 step 7).
+            QTimer.singleShot(300, self._refresh_when_settled)
             return
         changes, self._settled_changes = self._settled_changes, None
         if self.library_panel.isVisible():

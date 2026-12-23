@@ -213,6 +213,10 @@ class ChangeCheck(QObject):
     def is_rereading(self):
         return self.rereads.busy()
 
+    def is_active(self):
+        """Books still being checked, or changed books still waiting to be re-read."""
+        return bool(self.rereads.busy() or self._items or self.checker.pending())
+
     def stop(self, timeout=1.0):
         """At quit: no more draining, cancel and join the thread for up to ``timeout``."""
         self._stopped = True

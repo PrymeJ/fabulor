@@ -1011,6 +1011,106 @@ def main():
             out["samples"] = len(samples)
             out["advanced_s"] = round((samples[-1][1] or 0) - (samples[0][1] or 0), 1)
             mw.close()
+        elif kind == "scale":
+            # Plan_261223 step 7: the launch pass on 5000 books, 600 of them changed, while a
+            # book plays and the Library slides open and shut. The main thread's worst gap
+            # (a 5 ms timer) is compared with the same playback and slide without the pass.
+            # OFFSCREEN timings: this harness reads ~25% high for widget work (CLAUDE.md).
+            n = int(os.environ.get("CHECK_SCALE_BOOKS", "5000"))
+            n_changed = int(os.environ.get("CHECK_SCALE_CHANGED", "600"))
+            books = []
+            for i in range(n):
+                d = os.path.join(lib, f"Writer {i % 7} - Title {i:05}")
+                os.makedirs(d)
+                write_mp3(os.path.join(d, "01.mp3"), 0.3)
+                books.append(d)
+            playing = make_book("A - Playing", 1, 120)
+            t = time.monotonic()
+            ScannerWorker(str(db.db_path)).run_scan()
+            out["seed_scan_s"] = round(time.monotonic() - t, 1)
+            save_position(playing, 1.0)
+            for d in books[:n_changed]:
+                write_mp3(os.path.join(d, "02.mp3"), 0.3)
+            mw = start()
+            cc = mw.change_check
+            cc._launch_done = True                      # started by hand below
+            # A slower drive than this scratch disk: 1 ms a folder (5 s for 5000), so the
+            # slide below falls inside the check, not only inside the re-reads.
+            delay = float(os.environ.get("CHECK_SCALE_DELAY_MS", "1")) / 1000
+            real_check = cc.checker._check
+
+            def slow_check(*x, **k):
+                time.sleep(delay)
+                return real_check(*x, **k)
+            cc.checker._check = slow_check
+            out["delay_ms"] = delay * 1000
+            mw.toggle_play_pause()
+            out["played"] = wait_playing(mw)
+            ticks = []
+            tick = QTimer()
+            tick.setInterval(5)
+            tick.timeout.connect(lambda: ticks.append(time.perf_counter()))
+            pm, lp = mw.panel_manager, mw.library_panel
+
+            def worst(t0, t1):
+                ts = [x for x in ticks if t0 <= x <= t1]
+                return round(max((b - a for a, b in zip(ts, ts[1:])), default=0) * 1000, 1)
+
+            def slide():
+                t0 = time.perf_counter()
+                pm._open_library_flow()
+                wait_until(lambda: lp.isVisible() and not lp._is_animating, 5)
+                settle(0.3)
+                pm.hide_all_panels()
+                wait_until(lambda: not pm.is_any_panel_visible()
+                           and not pm.is_any_panel_animating(), 5)
+                return t0, time.perf_counter()
+
+            settle(3.0)                                 # past COPYING_RECENT_S, settled
+            tick.start()
+            c0 = time.perf_counter()
+            settle(2.0)
+            s0, s1 = slide()
+            settle(2.0)
+            c1 = time.perf_counter()
+            out["control"] = {"worst_ms": worst(c0, c1), "slide_worst_ms": worst(s0, s1)}
+            done = []
+            cc.tag_done.connect(lambda tag, counts: done.append((time.perf_counter(), counts)))
+            refreshes = []
+            for obj, name in ((lp, "refresh"), (mw, "_refresh_hidden_lists"),
+                              (mw.library_controller, "apply_current_state")):
+                real = getattr(obj, name)
+
+                def timed(*x, _r=real, _n=name, **k):
+                    t = time.perf_counter()
+                    v = _r(*x, **k)
+                    refreshes.append((_n, round((time.perf_counter() - t) * 1000, 1)))
+                    return v
+                setattr(obj, name, timed)
+            p0 = time.perf_counter()
+            cc._launch_done = False
+            cc.start_launch_pass()
+            out["start_pass_ms"] = round((time.perf_counter() - p0) * 1000, 1)
+            settle(0.2)
+            out["slide_during_pass"] = cc.checker.pending() > 0
+            s0, s1 = slide()
+            wait_until(lambda: done, 600)
+            p_done = time.perf_counter()
+            wait_until(lambda: not cc.rereads.busy(), 600)
+            r_done = time.perf_counter()
+            settle(1.0)
+            tick.stop()
+            out["pass"] = {"check_s": round(done[0][0] - p0, 2) if done else None,
+                           "counts": done[0][1] if done else None,
+                           "reread_s": round(r_done - p0, 2),
+                           "worst_ms": worst(p0, r_done),
+                           "worst_check_only_ms": worst(p0, p_done),
+                           "slide_worst_ms": worst(s0, s1)}
+            out["refreshes"] = refreshes
+            out["changed_reread"] = sum(1 for d in books[:n_changed]
+                                        if len(db.get_book_files(d)) == 2)
+            out["still_playing"] = bool(mw.player.time_pos) and not mw.player.pause
+            mw.close()
         elif kind == "unreachable":
             # A location that can't be reached: its changed book isn't judged (not re-read,
             # not flagged); the other location's changed book is re-read.

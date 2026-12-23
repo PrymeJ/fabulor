@@ -627,3 +627,15 @@ def test_a_rescan_reports_its_result_with_the_full_scan_link(tmp_path_factory):
     assert r["full_text"][0].startswith("Full scan: ") and r["full_text"][1]
     assert r["cancel"] == ["Scan cancelled.", True, True]
     assert r["right_click_full"]
+
+
+def test_the_launch_pass_at_5000_books(tmp_path_factory):
+    """Plan_261223 step 7. OFFSCREEN timings (they read ~25% high for widget work); the
+    numbers are written to CHECK_SCALE_DUMP for the as-built notes."""
+    r = _run("check_scale", tmp_path_factory, stall_s=1200)
+    dump = os.environ.get("CHECK_SCALE_DUMP")
+    if dump:
+        with open(dump, "w") as fh:
+            json.dump(r, fh, indent=1)
+    assert r["played"] and r["still_playing"] and r["slide_during_pass"]
+    assert r["changed_reread"] == 600 and r["pass"]["counts"]["changed"] == 600
