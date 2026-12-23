@@ -659,3 +659,30 @@ def test_a_book_changed_while_closed_is_re_read_once_it_holds_still():
     assert core.rereads == []
     _run(core, fw.CONFIRM_S)                     # 5 s later, still the same: re-read
     assert core.rereads == [BOOK]
+
+
+# --- the change check's handoffs (review/Plan_261223_change_aware_rescan.md) -----------
+
+def test_batch_re_reads_of_the_change_check_get_no_re_check():
+    """The change check's batches re-read folders that weren't being written; the 10-minute
+    re-check is only for books that may still be copying (Pryme, 2026-12-23)."""
+    core = _core()
+    other = LOC + "/B - Other"
+    core.on_scan_result({"reread": [BOOK, other],
+                         "request": {"locations": [], "ready": [], "flag_gone": None,
+                                     "reread": [BOOK, other], "reread_settled": [BOOK]}})
+    assert BOOK not in core._rechecks
+    assert other in core._rechecks
+
+
+def test_a_changed_book_still_being_written_is_re_read_once_it_holds_still():
+    core = _core()
+    core.fs.states[BOOK] = _state("s1")
+    core.recheck_changed([BOOK])
+    _run(core, 0.1)                              # the first snapshot is the baseline
+    assert core.rereads == []
+    core.fs.states[BOOK] = _state("s2")          # still being copied
+    _run(core, fw.CONFIRM_S)
+    assert core.rereads == []
+    _run(core, fw.CONFIRM_S)                     # s2 twice: it holds still
+    assert core.rereads == [BOOK]

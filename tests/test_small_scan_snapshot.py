@@ -318,9 +318,10 @@ def test_flag_gone_false_reports_instead_of_flagging(tmp_path):
 # --- the merged queue -----------------------------------------------------------------------
 
 def _req(locations=None, ready=None, wait=True, flag_gone=None, reread=None,
-         compare_recent=False):
+         compare_recent=False, reread_settled=None):
     return {"locations": locations, "ready": ready or {}, "wait": wait, "flag_gone": flag_gone,
-            "reread": reread or {}, "compare_recent": compare_recent}
+            "reread": reread or {}, "compare_recent": compare_recent,
+            "reread_settled": reread_settled or []}
 
 
 def test_merging_keeps_every_callers_request():
@@ -337,6 +338,13 @@ def test_merging_keeps_re_reads_and_the_launch_comparison():
     m = merge_small_requests(merge_small_requests(merge_small_requests(None, launch),
                                                   watcher), later)
     assert m["reread"] == {"/a/x": "s2", "/a/y": "s3"} and m["compare_recent"] is True
+
+
+def test_merging_joins_the_change_checks_settled_re_reads():
+    batch = _req([], reread={"/a/x": "*"}, wait=False, reread_settled=["/a/x"])
+    watcher = _req([], reread={"/a/y": "s1"}, wait=False)
+    m = merge_small_requests(merge_small_requests(None, batch), watcher)
+    assert m["reread_settled"] == ["/a/x"] and set(m["reread"]) == {"/a/x", "/a/y"}
 
 
 def test_a_request_to_flag_survives_a_later_one_that_would_hold():
