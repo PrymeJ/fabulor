@@ -3004,9 +3004,12 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         if self._panels_open():
             QTimer.singleShot(200, self._try_held_files_reload)
             return
-        self._files_reload_held = None
+        new = self._files_reload_held[2]
         logger.warning("[FILES-CHANGED] panels closed; reloading the loaded book")
-        self._check_loaded_files()
+        # The held layout itself, not _check_loaded_files: that compares file names only,
+        # and a file that grew under its own name (a stalled Dolphin copy) has the same
+        # names, so nothing reloaded (Pryme, 2026-12-23).
+        self._adopt_new_files(new)
 
     def _adopt_new_files(self, new):
         """Reload the loaded book in the files ``new`` (a layout), at its live position
@@ -3070,6 +3073,11 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         from .library.relink import layout_names
         book_id = self._current_book_id()
         if self._reload_pending is not None and self._reload_pending["book_id"] == book_id:
+            return True
+        held = self._files_reload_held
+        if held is not None and held[0] == book_id:
+            # A reload held for an open panel: the end reached is the old files' end, even if
+            # the names are the same (a file grew). Wait; the reload runs when panels close.
             return True
         diff = self._files_differ_from_player()
         if diff is None:

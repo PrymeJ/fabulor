@@ -416,3 +416,33 @@ def test_a_location_added_in_settings_is_watched_and_dropped_when_removed(tmp_pa
     r = _run("watch_location_added", tmp_path_factory)
     assert r["watched"] and r["inserted"]
     assert r["unwatched"] and r["still_watching_lib"]
+
+
+@pytest.mark.parametrize("kind", ["multi", "single"])
+def test_a_file_that_grew_under_its_name_reloads_when_the_library_closes(kind, tmp_path_factory):
+    # Pryme, 2026-12-23: the held reload was dropped when the names hadn't changed, leaving
+    # the player at 90 s against 120 (multi) and 30 s against 60 (single).
+    r = _run(f"watch_grow_{kind}", tmp_path_factory)
+    assert r["launch_reread"] and r["library_opened"] and r["files_changed"]
+    assert r["held"] and r["library_still_open"]
+    old, new = (30.0, 60.0) if kind == "single" else (90.0, 120.0)
+    assert r["duration_while_held"] == pytest.approx(old, abs=1.5)
+    assert r["reloaded"] and not r["held_after"]
+    assert r["duration_after"] == pytest.approx(new, abs=1.5)
+    # Only a file's end moved: the position stays where it was.
+    assert r["config_while_held"] == pytest.approx(r["live_while_held"], abs=1.5)
+    assert r["time_pos_after"] == pytest.approx(r["live_while_held"], abs=4)
+
+
+def test_the_end_reached_while_a_reload_is_held_is_not_a_finish(tmp_path_factory):
+    # 02 grows 30 -> 40 while the Library is open. mpv plays the grown data past the old
+    # length (89.8), so the end-of-book check comes at 02's real end; with the reload held
+    # it must wait, not write "finished" (Pryme, 2026-12-23).
+    r = _run("watch_grow_eof", tmp_path_factory)
+    assert r["launch_reread"] and r["library_opened"] and r["files_changed"] and r["held"]
+    assert r["played"] and r["reached_old_end"], "the end-of-book check never ran"
+    assert r["library_still_open"]
+    assert not r["finished_while_held"] and r["finished_events_while_held"] == 0
+    assert r["reloaded"] and r["duration_after"] == pytest.approx(99.7, abs=1.5)
+    # Reloaded where playback stopped, which is the new end: finishing there is right.
+    assert r["time_pos_after"] == pytest.approx(r["eof_pos_while_held"], abs=2)

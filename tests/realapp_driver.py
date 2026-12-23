@@ -897,6 +897,81 @@ def main():
         out["playing_after"] = not mw.player.pause
         out["held_after"] = mw._files_reload_held is not None
 
+    elif scenario.startswith("watch_grow_"):
+        # A file of the loaded book grows under its own name while the Library is open (a
+        # stalled Dolphin copy, Pryme 2026-12-23): the held reload must run when the Library
+        # closes, though the file names are the same. MP3s without a Xing header, so mpv takes
+        # each file's length from its size when it opens it.
+        # watch_grow_multi: 01 (60 s) + 02 growing 30 -> 60. watch_grow_single: 01 growing
+        # 30 -> 60. watch_grow_eof: 02 grows 30 -> 40 and plays to its end while held.
+        from fabulor.library import folder_watch
+        folder_watch.IDLE_POLL_S = 2.0      # the re-check's poll; 30 s in the app
+        kind = scenario[len("watch_grow_"):]
+        single = kind == "single"
+        grow = "01.mp3" if single else "02.mp3"
+        a = make_book("A - Growing", 1, 20 if single else 60)
+        if not single:
+            write_mp3(os.path.join(a, grow), 20)
+        ScannerWorker(str(db.db_path)).run_scan()
+        book_id = save_position(a, {"single": 10.0, "multi": 50.0, "eof": 80.0}[kind])
+        # Grown while Fabulor was closed, so the launch comparison re-reads it and the
+        # re-check window is open when the session starts.
+        write_mp3(os.path.join(a, grow), 30)
+        changed = []
+        mw = start(wait_launch_scan=False)
+        mw.scanner.files_changed.connect(changed.append)
+        want = 30.0 if single else 90.0
+        out["launch_reread"] = wait_until(
+            lambda: mw.player.duration is not None and abs(mw.player.duration - want) < 1.5
+            and mw._open_guard is None and mw._reload_pending is None
+            and mw.player.time_pos is not None and not mw.player.is_seeking, 30)
+        settle(1)
+        changed.clear()
+        eof_waits = []
+        real_eof = mw._eof_files_reload
+        mw._eof_files_reload = lambda: (lambda r: (eof_waits.append(r), r)[1])(real_eof())
+        mw.toggle_play_pause()              # playing first: Play closes open panels
+        out["played"] = wait_playing(mw)
+        mw.panel_manager._open_library_flow()
+        out["library_opened"] = wait_until(lambda: mw.library_panel.isVisible(), 5)
+        settle(1.5)
+        with open(os.path.join(a, grow), "ab") as fh:
+            # The end-of-book case grows 02 by 10 s only, so playback reaches its end soon.
+            fh.write(FRAME * int((10 if kind == "eof" else 30) / 0.026122))
+        out["files_changed"] = wait_until(lambda: changed, 30)
+        settle(1)
+        out["held"] = mw._files_reload_held is not None
+        out["duration_while_held"] = mw.player.duration
+        out["time_pos_at_hold"] = mw.player.time_pos
+        if kind == "eof":
+            out["reached_old_end"] = wait_until(lambda: any(eof_waits), 25)
+            settle(2)
+            out["eof_pos_while_held"] = mw.player.time_pos
+        out["library_still_open"] = mw.library_panel.isVisible()
+        out["finished_while_held"] = mw._eof_event_written
+        with db._get_conn() as conn:
+            out["finished_events_while_held"] = conn.execute(
+                "SELECT COUNT(*) FROM book_events WHERE book_path = ? "
+                "AND event_type = 'finished'", (a,)).fetchone()[0]
+        live = mw.player.time_pos
+        out["live_while_held"] = live
+        out["config_while_held"] = Config().get_last_position(book_id)
+        mw.panel_manager.hide_all_panels()
+        want = 60.0 if single else 100.0 if kind == "eof" else 120.0
+        out["reloaded"] = wait_until(
+            lambda: mw.player.duration is not None and abs(mw.player.duration - want) < 1.5
+            and mw._open_guard is None and mw._reload_pending is None
+            and mw.player.time_pos is not None and not mw.player.is_seeking, 20)
+        settle(1.5)
+        out["duration_after"] = mw.player.duration
+        out["time_pos_after"] = mw.player.time_pos
+        out["held_after"] = mw._files_reload_held is not None
+        out["finished"] = mw._eof_event_written
+        with db._get_conn() as conn:
+            out["finished_events"] = conn.execute(
+                "SELECT COUNT(*) FROM book_events WHERE book_path = ? "
+                "AND event_type = 'finished'", (a,)).fetchone()[0]
+
     elif scenario == "watch_new_book_library_open":
         # Item 7: a book copied in shows up; the list refresh waits while the Library is open.
         mw = start()
