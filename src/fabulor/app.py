@@ -88,6 +88,8 @@ _LONG_SKIP_THROTTLE_S = 0.18
 # The longest a launch holds the window back for the small scan to relink a moved last-played
 # book (folder-watch spec 5.2, Pryme 2026-12-23). After it the window shows the carousel.
 _LAUNCH_REVEAL_WAIT_MS = 1500
+# The change check's launch pass waits this long with no animation or load (Plan_261223).
+_CHANGE_CHECK_QUIET_S = 3.0
 
 # How long after a physical MouseButtonPress a TabFocusReason focus event is still attributed to
 # that press rather than to real keyboard navigation — see _update_focus_marker's MODALITY
@@ -655,6 +657,15 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         self.scanner.small_scan_result.connect(self.folder_watcher.on_scan_result)
         self.scanner.small_scan_failed.connect(self.folder_watcher.on_scan_failed)
         self.scanner.inserted_books.connect(self.folder_watcher.on_inserted_books)
+        # The change check (review/Plan_261223_change_aware_rescan.md): every book's folder
+        # against its stored fingerprint, on its own thread; changed books are re-read in
+        # batches of 20. The launch pass starts after the launch scan (_arm_change_check).
+        from .library.change_check import ChangeCheck
+        self.change_check = ChangeCheck(
+            self.db, self.scanner, self.folder_watcher, ScannerWorker.AUDIO_EXTS,
+            busy=self._change_check_should_wait, playing_path=lambda: self.current_file,
+            locations=self.db.get_scan_locations, parent=self)
+        self._check_quiet_since = None
         self.quote_timer.timeout.connect(self.library_controller._rotate_quote)
         self.library_controller._refresh_folder_list()
 
@@ -2481,6 +2492,9 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         isn't current_file belongs to the previous book (spec 5.0, late results)."""
         self._player_book = path
         self._relinked_since_load = set()
+        check = getattr(self, "change_check", None)
+        if check is not None:
+            check.check_book(path)              # off the main thread; never delays the load
         self._clear_launch_restore()            # any load: the user has a book now
         self._load_pos_known = False
         self._vt_loaded_index = None
@@ -3718,9 +3732,9 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         logger.warning(f"[LAUNCH-SCAN] start (restore armed: {self._launch_restore})")
         # The roots are watched before the scan lists them (correction 2). With the watcher
         # on, the scan doesn't wait to settle: unsettled folders are handed to the watcher.
-        # compare_recent: books added in the last day that changed while closed (correction 3).
+        # Books that changed while closed are found by the change check afterwards.
         self._start_folder_watch(held=True)
-        self.scanner.start_small(wait=False, compare_recent=True)
+        self.scanner.start_small(wait=False)
 
     def _on_launch_scan_finished(self, _processed, cancelled):
         """The launch scan ended (finished, cancelled by a Rescan, or failed: failed still
@@ -3731,6 +3745,36 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         logger.warning(f"[LAUNCH-SCAN] finished cancelled={cancelled}")
         self.folder_watcher.release()
         self._reveal_window()                    # no relink in time: the carousel, as before
+        self._arm_change_check()
+
+    # --- The change check at launch (Plan_261223 section 1) ------------------------------
+
+    def _change_check_should_wait(self):
+        """The checker pauses before its next folder while an animation runs, a book is
+        loading or reloading, or a full scan runs."""
+        return bool(self.library_panel._ui_busy() or self._switch.is_active
+                    or self._reload_pending is not None
+                    or self.scanner.is_full_scan_running())
+
+    def _arm_change_check(self):
+        self._check_quiet_since = None
+        QTimer.singleShot(200, self._maybe_start_change_check)
+
+    def _maybe_start_change_check(self):
+        """Start the launch pass once the window is shown, the restore flow is done, and
+        3 s have passed with nothing to wait for."""
+        if self.change_check._stopped:
+            return
+        now = time.monotonic()
+        if (self._reveal_pending or self._restore_flow_pending()
+                or self._change_check_should_wait()):
+            self._check_quiet_since = None
+        elif self._check_quiet_since is None:
+            self._check_quiet_since = now
+        elif now - self._check_quiet_since >= _CHANGE_CHECK_QUIET_S:
+            self.change_check.start_launch_pass()
+            return
+        QTimer.singleShot(200, self._maybe_start_change_check)
 
     def _start_folder_watch(self, held):
         """Watch every scan location's root. ``held``: their events wait for release() (the
@@ -8262,6 +8306,9 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         # share this one global pool, so this covers all of them, not just the
         # preloader. See NOTES.md 2026-08-12 "Signal source has been deleted" on close.
         self.library_panel.cancel_preload()
+        # The change check's thread: cancel and join for up to 1 s; if a dead drive holds
+        # it longer, quit anyway (a daemon whose results are never read).
+        self.change_check.stop(1.0)
         # The watcher's snapshot tasks share the pool: stop it first, so no new one starts
         # after the wait (a pool thread still running Python at exit can crash it).
         self.folder_watcher.stop()

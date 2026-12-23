@@ -3056,6 +3056,11 @@ class PanelManager:
         panel = self.main_window.book_detail_panel
         if panel.isVisible():
             return
+        # Check this book's folder for changes on every opening (at most every 30 s), off
+        # the main thread (Plan_261223 section 1).
+        check = getattr(self.main_window, "change_check", None)
+        if check is not None:
+            check.check_book(book_data.get("path") or book_data.get("book_path"))
         # Remember what this is opening ON TOP OF, for the blur suspend/resume pair.
         # Written AFTER the early-return above so a dropped duplicate open can never
         # clobber a live value. active_full_panel() already excludes mid-close panels

@@ -844,8 +844,10 @@ def main():
                                 if t.state == "awaiting"]
 
     elif scenario == "watch_launch_changed":
-        # Item 7, the launch comparison (correction 3): a book added in the last day that
-        # gained a file while Fabulor was closed is re-read; an older one waits for a Rescan.
+        # The change check at launch (Plan_261223 section 1, replacing the one-day rule):
+        # every book that gained a file while Fabulor was closed is re-read, however old.
+        # Both were written just now, so they count as still being copied and go through
+        # the watcher's re-check (two snapshots that agree, then a re-read).
         a = make_book("A - Recent", 2, 30)
         c = make_book("C - Older", 2, 30)
         ScannerWorker(str(db.db_path)).run_scan()
@@ -860,6 +862,127 @@ def main():
         out["a_after_s"] = round(time.monotonic() - t, 1)
         settle(3)
         out["c_files"] = len(db.get_book_files(c))
+
+    elif scenario.startswith("check_"):
+        # The change check (review/Plan_261223_change_aware_rescan.md sections 1 and 7).
+        import shutil
+        import threading
+        from fabulor.library import freshness
+        freshness.COPYING_RECENT_S = 0.5      # files written by the scenario aren't "copying"
+        kind = scenario[len("check_"):]
+        if kind == "many_changed":
+            # 200 books changed while closed; a failed open in the middle of their re-reads
+            # gets its retry after at most the running batch, not after all of them.
+            books = [make_book(f"Author {i:03} - Book", 1, 2) for i in range(200)]
+            gone = make_book("Zed - Gone", 1, 2)
+            ScannerWorker(str(db.db_path)).run_scan()
+            for b in books:
+                write_mp3(os.path.join(b, "02.mp3"), 2)
+            settle(1)
+            mw = start()
+            batches = []
+            real_pump = mw.change_check.rereads.pump
+
+            def pump():
+                b = real_pump()
+                if b:
+                    batches.append((time.monotonic(), len(b)))
+                return b
+            mw.change_check.rereads.pump = pump
+            resolved, left = [], []
+
+            def on_resolved(*_a):
+                resolved.append(time.monotonic())
+                left.append(len(mw.change_check.rereads))
+            mw._open_retry.resolved.connect(on_resolved)
+            retry_started = []
+            real_start = mw._open_retry.start
+
+            def retry_start(book_id):
+                retry_started.append(time.monotonic())
+                return real_start(book_id)
+            mw._open_retry.start = retry_start
+            out["batches_started"] = wait_until(lambda: len(batches) >= 2, 60)
+            shutil.rmtree(gone)
+            t_open = time.monotonic()
+            mw._on_book_selected_from_library(gone)
+            wait_until(lambda: resolved, 60)
+            out["retry_started"] = bool(retry_started)
+            out["resolved"] = bool(resolved)
+            out["left_at_resolve"] = left[0] if left else None
+            out["batches_before_retry"] = (
+                sum(1 for t, _ in batches if t_open < t < resolved[0]) if resolved else None)
+            done = wait_until(lambda: all(len(db.get_book_files(b)) == 2 for b in books), 180)
+            out["all_reread"] = done
+            out["batch_sizes"] = [n for _, n in batches]
+            out["rechecked"] = sum(1 for b in books if b in mw.folder_watcher.core._rechecks)
+            mw.close()
+        elif kind == "quit_during":
+            # Quitting while the launch pass is stuck on a dead drive: closeEvent waits at
+            # most 1 s for the thread, the book and its position are kept, and nothing the
+            # thread finds later reaches the database or Qt.
+            books = [make_book(f"Author {i:02} - Book", 1, 2) for i in range(20)]
+            ScannerWorker(str(db.db_path)).run_scan()
+            book_id = save_position(books[0], 1.0)
+            mw = start()
+            stuck = threading.Event()
+            real_check = mw.change_check.checker._check
+
+            def slow_check(path, *a, **kw):
+                if path == books[3]:
+                    stuck.set()
+                    time.sleep(6)
+                    return "changed", False
+                return real_check(path, *a, **kw)
+            mw.change_check.checker._check = slow_check
+            late = []
+            real_set = LibraryDB.set_fingerprints
+            LibraryDB.set_fingerprints = lambda self, rows: late.append(rows)
+            out["stuck"] = wait_until(stuck.is_set, 30)
+            real_stop = mw.change_check.stop
+            timing = {}
+
+            def timed_stop(timeout=1.0):
+                t0 = time.monotonic()
+                r = real_stop(timeout)
+                timing["s"], timing["ended"] = round(time.monotonic() - t0, 2), r
+                return r
+            mw.change_check.stop = timed_stop
+            t0 = time.monotonic()
+            mw.close()
+            out["close_s"] = round(time.monotonic() - t0, 2)
+            out["stop"] = timing
+            n_reread_requests = len(mw.change_check.rereads)
+            settle(7)                          # the stuck check returns into nothing
+            LibraryDB.set_fingerprints = real_set
+            out["late_writes"] = late
+            out["reread_after_quit"] = n_reread_requests
+            out["after_quit"] = stored(book_id)
+            out["last_book_kept"] = Config().get_last_book_id() == book_id
+        elif kind == "unreachable":
+            # A location that can't be reached: its changed book isn't judged (not re-read,
+            # not flagged); the other location's changed book is re-read.
+            lib2 = os.path.join(root, "books2")
+            os.makedirs(lib2)
+            db.add_scan_location(lib2)
+            a = make_book("A - Here", 1, 2)
+            far = os.path.join(lib2, "F - Far")
+            os.makedirs(far)
+            write_mp3(os.path.join(far, "01.mp3"), 2)
+            ScannerWorker(str(db.db_path)).run_scan()
+            write_mp3(os.path.join(a, "02.mp3"), 2)
+            write_mp3(os.path.join(far, "02.mp3"), 2)
+            settle(1)
+            mw = start()
+            mw.change_check.checker._reachable = lambda loc, rec: loc != lib2
+            unreachable = []
+            mw.change_check.location_unreachable.connect(unreachable.append)
+            out["a_reread"] = wait_until(lambda: len(db.get_book_files(a)) == 2, 30)
+            settle(2)
+            out["far_files"] = len(db.get_book_files(far))
+            out["far_missing"] = db.is_book_missing(far)
+            out["unreachable"] = unreachable
+            mw.close()
 
     elif scenario == "watch_reread_loaded_panel":
         # Item 7: a watcher re-read of the loaded book while a panel is open is held until

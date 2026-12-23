@@ -266,9 +266,8 @@ def merge_small_requests(queued, new):
     the stronger request wins, True over None over False. Holding is a deferral that a later
     scan can make up; a request to flag (a retry, the watcher's 30 s mark) must not be lost
     to a later request that would have held, or the gone rows wait for another event.
-    ``reread`` ({path: snapshot}) is merged like ``ready``; ``compare_recent`` holds if
-    either asked for it; ``reread_settled`` (re-reads the watcher shouldn't re-check after)
-    is joined."""
+    ``reread`` ({path: snapshot}) is merged like ``ready``; ``reread_settled`` (re-reads
+    the watcher shouldn't re-check after) is joined."""
     if queued is None:
         return dict(new)
     if queued["locations"] is None or new["locations"] is None:
@@ -283,8 +282,6 @@ def merge_small_requests(queued, new):
                                                         new.get("reread", {}).get(p)) else snap)
                        for p, snap in {**queued.get("reread", {}),
                                        **new.get("reread", {})}.items()},
-            "compare_recent": queued.get("compare_recent", False)
-            or new.get("compare_recent", False),
             "reread_settled": sorted(set(queued.get("reread_settled", []))
                                      | set(new.get("reread_settled", [])))}
 
@@ -322,7 +319,7 @@ class ScannerWorker(QObject):
     result = Signal(dict)
 
     def __init__(self, db_path, force_refresh=False, locations=None, ready=None, wait=True,
-                 flag_gone=None, reread=None, compare_recent=False, reread_settled=None):
+                 flag_gone=None, reread=None, reread_settled=None):
         super().__init__()
         self.db_path = db_path
         self._running = threading.Event()
@@ -342,9 +339,6 @@ class ScannerWorker(QObject):
         # {path: snapshot the watcher saw hold still}. Re-read only if the folder still has
         # that snapshot; otherwise reported as reread_skipped (it changed again).
         self._reread = dict(reread or {})
-        # The launch comparison (correction 3, across a quit): books added in the last day
-        # whose fingerprint differs from their folder are reported as changed_recent.
-        self._compare_recent = compare_recent
         # The change check's batch re-reads (Plan_261223 section 1): reported back in the
         # result's request, so the watcher starts no re-check for them.
         self._reread_settled = sorted(reread_settled or [])
@@ -450,7 +444,6 @@ class ScannerWorker(QObject):
         result = {"relinked": [], "inserted": [], "reread": [], "flagged": [],
                   "held": [], "unsettled": [], "pending": [], "gone_unflagged": [],
                   "snapshots": {}, "unflagged": [], "reread_skipped": [],
-                  "changed_recent": [],
                   # {path: snapshot before its files were read} for inserted and re-read
                   # books: the re-check's baseline.
                   "read_snapshots": {},
@@ -541,9 +534,6 @@ class ScannerWorker(QObject):
         if not done:
             return self._small_end(result, processed, True)
 
-        if self._compare_recent:
-            result["changed_recent"] = self._changed_recent(db, flagged)
-
         if self._wait:
             settled, unsettled, stopped = self._settle(rest, previous)
         else:
@@ -585,26 +575,6 @@ class ScannerWorker(QObject):
             db.mark_books_missing(to_flag)
         result["flagged"] = to_flag
         return self._small_end(result, processed, False)
-
-    def _changed_recent(self, db, flagged):
-        """Books added in the last day whose stored fingerprint differs from their folder's
-        (spec 5.3, correction 3: a book inserted half-copied just before a quit). Not
-        re-read here: the watcher re-checks them and re-reads each once it holds still."""
-        changed = []
-        recent = [p for p in db.get_recently_added_book_paths(1.0) if p not in flagged]
-        stored = db.get_content_sig_map(recent)
-        for path in recent:
-            try:
-                files = [f for f in Path(path).iterdir() if f.is_file()]
-            except OSError:
-                continue                  # gone or unreachable: not this check's business
-            sig = content_sig(files, self.AUDIO_EXTS)
-            if sig and sig != stored.get(path):
-                changed.append(path)
-        if changed:
-            logger.warning(f"[SMALL-SCAN] {len(changed)} recently added book(s) changed "
-                           f"since they were read: {changed!r}")
-        return changed
 
     def _small_end(self, result, processed, cancelled):
         """Report what the small scan did (result, before finished), then finish."""
@@ -1565,13 +1535,13 @@ class LibraryScanner(QObject):
         return self._mode if self._busy else None
 
     def start_small(self, locations=None, ready=None, wait=True, flag_gone=None, reread=None,
-                    compare_recent=False, reread_settled=None):
+                    reread_settled=None):
         """A small scan. Requests made while a scan runs are merged into one queued request
         (merge_small_requests) that keeps every caller's locations and ready folders, and
         waits to settle if any caller asked for that (spec 5.3)."""
         request = {"locations": None if locations is None else list(locations),
                    "ready": dict(ready or {}), "wait": wait, "flag_gone": flag_gone,
-                   "reread": dict(reread or {}), "compare_recent": compare_recent,
+                   "reread": dict(reread or {}),
                    "reread_settled": sorted(reread_settled or [])}
         if self._busy:
             self._queued_small = merge_small_requests(self._queued_small, request)
@@ -1586,7 +1556,6 @@ class LibraryScanner(QObject):
         extra = {} if request is None else {
             "ready": request["ready"], "wait": request["wait"],
             "flag_gone": request["flag_gone"], "reread": request.get("reread", {}),
-            "compare_recent": request.get("compare_recent", False),
             "reread_settled": request.get("reread_settled", [])}
         self.worker = ScannerWorker(self.db_path, force_refresh=force_refresh,
                                     locations=locations, **extra)

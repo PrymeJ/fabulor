@@ -2108,39 +2108,45 @@ class LibraryDB:
                                 "IS NOT NULL AND " + self._READABLE_SIG_SQL).fetchall()
         return {p: s for p, s in rows if p in wanted}
 
-    def get_fingerprint_rows(self, locations=None) -> list:
+    def get_fingerprint_rows(self, locations=None, paths=None) -> list:
         """[{id, path, content_sig, content_shape, last_played}] of every book that is not
         deleted or missing, for the change check (Plan_261223 section 1). Excluded books
-        are included: a re-read keeps them excluded. ``locations``: only those under them."""
+        are included: a re-read keeps them excluded. ``locations``: only those under them;
+        ``paths``: only those books."""
+        sql = ("SELECT id, path, content_sig, content_shape, last_played FROM books "
+               "WHERE is_deleted = 0 AND is_missing = 0")
+        args = ()
+        if paths is not None:
+            paths = list(paths)
+            if not paths:
+                return []
+            sql += f" AND path IN ({','.join('?' * len(paths))})"
+            args = tuple(paths)
         with self._get_conn() as conn:
-            rows = conn.execute(
-                "SELECT id, path, content_sig, content_shape, last_played FROM books "
-                "WHERE is_deleted = 0 AND is_missing = 0").fetchall()
+            rows = conn.execute(sql, args).fetchall()
         out = [dict(r) for r in rows]
         if locations is not None:
             prefixes = [loc if loc.endswith(os.sep) else loc + os.sep for loc in locations]
             out = [r for r in out if any(r["path"].startswith(p) for p in prefixes)]
         return out
 
-    def set_fingerprints(self, triples) -> None:
-        """[(path, content_sig, content_shape)]: rewrite stored fingerprints without a
-        re-read (a clock shift on a FAT drive, or a shape seeded for an unchanged book)."""
-        if not triples:
+    def set_fingerprints(self, rows) -> None:
+        """[(path, content_sig, content_shape)] or [(path, content_sig, content_shape,
+        expected)]: rewrite stored fingerprints without a re-read (a clock shift on a FAT
+        drive, or a shape seeded for an unchanged book). With ``expected``, only a row
+        whose content_sig is still that value is changed, so a re-read that landed after
+        the check isn't overwritten."""
+        if not rows:
             return
+        plain = [(r[1], r[2], r[0]) for r in rows if len(r) == 3]
+        guarded = [(r[1], r[2], r[0], r[3]) for r in rows if len(r) == 4]
         with self._get_conn() as conn:
-            conn.executemany("UPDATE books SET content_sig = ?, content_shape = ? "
-                             "WHERE path = ?", [(sig, shape, p) for p, sig, shape in triples])
-
-    def get_recently_added_book_paths(self, days) -> list:
-        """Paths of books whose row was added within ``days`` (date_added is UTC, like
-        CURRENT_TIMESTAMP), any flags but is_missing. For the launch comparison (folder-watch
-        spec 5.3, correction 3). Called from the scanner worker thread."""
-        with self._get_conn() as conn:
-            rows = conn.execute(
-                "SELECT path FROM books WHERE is_missing = 0 "
-                "AND date_added >= datetime('now', ?)", (f"-{float(days) * 24:.3f} hours",)
-            ).fetchall()
-        return sorted(r[0] for r in rows)
+            if plain:
+                conn.executemany("UPDATE books SET content_sig = ?, content_shape = ? "
+                                 "WHERE path = ?", plain)
+            if guarded:
+                conn.executemany("UPDATE books SET content_sig = ?, content_shape = ? "
+                                 "WHERE path = ? AND content_sig IS ?", guarded)
 
     def get_missing_book_paths(self) -> set:
         """Paths of books flagged is_missing=1, regardless of the other flags.

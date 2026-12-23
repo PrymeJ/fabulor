@@ -54,7 +54,7 @@ def test_without_the_per_file_part_it_is_never_stale(tmp_path):
 
 def _req(reread):
     return {"locations": None, "ready": {}, "wait": False, "flag_gone": None,
-            "reread": reread, "compare_recent": False}
+            "reread": reread, "reread_settled": []}
 
 
 def test_an_app_reread_is_not_replaced_by_a_watcher_snapshot():

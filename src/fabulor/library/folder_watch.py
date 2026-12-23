@@ -282,13 +282,6 @@ class WatchCore:
             r = self._rechecks.get(path)
             if r is not None:
                 r.dirty, r.next_due = True, now + CONFIRM_S
-        # Books added in the last day that changed while Fabulor was closed (the launch
-        # comparison): re-read once they hold still, like a change seen in the window.
-        changed = result.get("changed_recent", [])
-        if changed:
-            self.start_rechecks(changed)
-            for path in changed:
-                self._rechecks[path].dirty = True
         for path in result.get("held", []):
             mentioned.add(path)
             if path in self._tracks:

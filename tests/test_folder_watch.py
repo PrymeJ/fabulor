@@ -651,16 +651,6 @@ def test_a_skipped_re_read_is_asked_again_once_the_folder_holds_still():
     assert core.scanner.calls[-1]["reread"] == {BOOK: "s3"}
 
 
-def test_a_book_changed_while_closed_is_re_read_once_it_holds_still():
-    core = _core()
-    core.fs.states[BOOK] = _state("s1")
-    core.on_scan_result({"changed_recent": [BOOK]})
-    _run(core, 0.1)                              # the first snapshot is the baseline
-    assert core.rereads == []
-    _run(core, fw.CONFIRM_S)                     # 5 s later, still the same: re-read
-    assert core.rereads == [BOOK]
-
-
 # --- the change check's handoffs (review/Plan_261223_change_aware_rescan.md) -----------
 
 def test_batch_re_reads_of_the_change_check_get_no_re_check():

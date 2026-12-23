@@ -108,3 +108,11 @@ def test_fingerprint_rows_and_set_fingerprints(tmp_path):
     db.set_fingerprints([("/l/A - B", "s2", "h2")])
     assert db.get_content_sig_map(["/l/A - B", "/m/C - D"]) == {"/l/A - B": "s2"}
     assert db.get_content_shape_map(["/l/A - B"]) == {"/l/A - B": "h2"}
+    assert [r["path"] for r in db.get_fingerprint_rows(paths=["/m/C - D"])] == ["/m/C - D"]
+    assert db.get_fingerprint_rows(paths=[]) == []
+    # Guarded: only a row still holding the checked value is rewritten.
+    db.set_fingerprints([("/l/A - B", "s3", "h3", "s-old")])
+    assert db.get_content_sig_map(["/l/A - B"]) == {"/l/A - B": "s2"}
+    db.set_fingerprints([("/l/A - B", "s3", "h3", "s2"), ("/m/C - D", "!y", "hy", "!x")])
+    assert db.get_content_sig_map(["/l/A - B"]) == {"/l/A - B": "s3"}
+    assert [r["content_sig"] for r in db.get_fingerprint_rows(paths=["/m/C - D"])] == ["!y"]

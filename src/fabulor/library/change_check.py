@@ -1,0 +1,210 @@
+"""The change check's main-thread side (review/Plan_261223_change_aware_rescan.md sections 1
+and 7): feeds the FreshnessChecker thread from the database, drains its results on a 100 ms
+timer, stores clock-shifted fingerprints, and sends changed books to the RereadQueue (or to
+the watcher's re-check when a folder is still being written).
+
+The app supplies three callables: ``busy()`` (pause while true: an animation, a book
+loading, a full scan), ``playing_path()`` (the loaded book, checked first and used for the
+slow-drive throttle) and ``locations()`` (the scan locations)."""
+import logging
+import os
+import time
+
+from PySide6.QtCore import QObject, QTimer, Signal
+
+from . import open_check
+from .freshness import CheckItem, FreshnessChecker, RereadQueue
+
+logger = logging.getLogger(__name__)
+
+DRAIN_MS = 100
+SINGLE_CHECK_S = 30.0          # a book is checked on load or Book Detail at most this often
+LAUNCH_TAG = "launch"
+
+
+class ChangeCheck(QObject):
+    # A tag's last book was checked: (tag, {kind: count}).
+    tag_done = Signal(str, dict)
+    # A location couldn't be reached; its books weren't checked.
+    location_unreachable = Signal(str)
+    # Paths found changed: (paths, still being written). For the Rescan's count.
+    found_changed = Signal(list, bool)
+    # The re-read queue emptied (every changed book has been re-read or handed over).
+    rereads_idle = Signal()
+
+    def __init__(self, db, scanner, watcher, audio_exts, busy, playing_path, locations,
+                 parent=None, checker=None, clock=time.monotonic):
+        super().__init__(parent)
+        self._db = db
+        self._scanner = scanner
+        self._watcher = watcher
+        self._busy = busy
+        self._playing_path = playing_path
+        self._locations = locations
+        self._clock = clock
+        self.checker = checker or FreshnessChecker(audio_exts)
+        self.rereads = RereadQueue(scanner)
+        self._items = {}                     # path -> CheckItem, while it's being checked
+        self._last_single = {}               # path -> when it was last checked on its own
+        self._launch_done = False
+        self._open_tags = set()              # tags whose "done" hasn't been drained yet
+        self._playing_dev_for = None
+        self._stopped = False
+        self._was_rereading = False
+        self._timer = QTimer(self)
+        self._timer.setInterval(DRAIN_MS)
+        self._timer.timeout.connect(self._tick)
+        scanner.small_scan_result.connect(self._on_scan_result)
+        scanner.small_scan_finished.connect(self._on_scan_finished)
+
+    # --- what to check ----------------------------------------------------------------------
+
+    def _make_items(self, rows, tag):
+        locs = self._locations()
+        identity = {}
+        items = []
+        for r in rows:
+            loc = open_check.location_of(r["path"], locs)
+            if loc is None:
+                continue                      # its location was removed: not ours to judge
+            if loc not in identity:
+                identity[loc] = self._db.get_location_identity(loc)
+            items.append(CheckItem(r["path"], loc, identity[loc], r["content_sig"],
+                                   r["content_shape"], tag))
+        return items
+
+    def start_launch_pass(self):
+        """Every book, once per launch: the loaded book first, then the recently played
+        (newest first), then the rest by location and path."""
+        if self._launch_done or self._stopped:
+            return
+        self._launch_done = True
+        rows = self._db.get_fingerprint_rows()
+        loaded = self._playing_path()
+        played = sorted((r for r in rows if r["last_played"] and r["path"] != loaded),
+                        key=lambda r: r["last_played"], reverse=True)
+        played_paths = {r["path"] for r in played}
+        rest = sorted((r for r in rows if r["path"] != loaded
+                       and r["path"] not in played_paths), key=lambda r: r["path"])
+        first = [r for r in rows if r["path"] == loaded]
+        items = self._make_items(first + played + rest, LAUNCH_TAG)
+        logger.warning(f"[CHECK] launch pass: {len(items)} book(s)")
+        self._submit(items)
+
+    def check_book(self, path):
+        """One book (on load, on Book Detail), at the front, at most every SINGLE_CHECK_S."""
+        if self._stopped or not path:
+            return
+        now = self._clock()
+        last = self._last_single.get(path)
+        if last is not None and now - last < SINGLE_CHECK_S:
+            return
+        rows = self._db.get_fingerprint_rows(paths=[path])
+        if not rows:
+            return
+        self._last_single[path] = now
+        self._submit(self._make_items(rows, None), front=True)
+
+    def check_locations(self, locations, tag):
+        """Every book under ``locations`` (None: all), counted under ``tag``. Returns how
+        many were queued; a tag_done follows unless that is 0."""
+        rows = self._db.get_fingerprint_rows(locations=locations)
+        items = self._make_items(rows, tag)
+        self._submit(items)
+        return len(items)
+
+    def _submit(self, items, front=False):
+        if not items:
+            return
+        for it in items:
+            self._items.setdefault(it.path, it)
+            if it.tag is not None:
+                self._open_tags.add(it.tag)
+        self.checker.submit(items, front=front)
+        if not self._timer.isActive():
+            self._timer.start()
+
+    # --- the main-thread timer --------------------------------------------------------------
+
+    def _tick(self):
+        if self._stopped:
+            return
+        self.checker.set_paused(bool(self._busy()))
+        self._update_playing_dev()
+        shifted, changed_now, copying = [], [], []
+        for kind, path, data, tag in self.checker.drain():
+            item = self._items.pop(path, None) if path is not None else None
+            if kind == "unchanged":
+                if item is not None and data and data != item.stored_shape:
+                    shifted.append((path, item.stored_sig, data, item.stored_sig))  # seed
+            elif kind == "shifted":
+                logger.warning(f"[FP-SHIFT] {path!r}: file times moved by whole quarter "
+                               f"hours; fingerprint updated, no re-read")
+                shifted.append((path, data[0], data[1],
+                                item.stored_sig if item is not None else data[0]))
+            elif kind == "changed":
+                (copying if data else changed_now).append(path)
+            elif kind == "unreachable":
+                self.location_unreachable.emit(path)
+            elif kind == "done":
+                self._open_tags.discard(tag)
+                logger.warning(f"[CHECK] {tag}: {data}")
+                self.tag_done.emit(tag, data)
+        if shifted:
+            self._db.set_fingerprints(shifted)
+        if changed_now:
+            logger.warning(f"[CHECK] {len(changed_now)} changed book(s) to re-read")
+            loaded = self._playing_path()
+            front = [p for p in changed_now if p == loaded]
+            self.rereads.add(front, front=True)
+            self.rereads.add([p for p in changed_now if p != loaded])
+            self.found_changed.emit(changed_now, False)
+        if copying:
+            logger.warning(f"[CHECK] {len(copying)} changed book(s) still being written; "
+                           f"re-read once they hold still: {copying!r}")
+            self._watcher.recheck_changed(copying)
+            self.found_changed.emit(copying, True)
+        self.rereads.pump()
+        rereading = self.rereads.busy()
+        if self._was_rereading and not rereading:
+            self.rereads_idle.emit()
+        self._was_rereading = rereading
+        if (not rereading and not self._items and not self._open_tags
+                and self.checker.pending() == 0):
+            self._timer.stop()
+
+    def _update_playing_dev(self):
+        path = self._playing_path()
+        if path == self._playing_dev_for:
+            return
+        self._playing_dev_for = path
+        dev = None
+        if path:
+            try:
+                dev = os.stat(path).st_dev
+            except OSError:
+                dev = None
+        self.checker.set_playing_dev(dev)
+
+    # --- the scanner's answers --------------------------------------------------------------
+
+    def _on_scan_result(self, result):
+        _reread, skipped = self.rereads.on_result(result)
+        if skipped:
+            # Changed again, or a copy in progress, by the time the batch ran.
+            self._watcher.recheck_changed(skipped)
+
+    def _on_scan_finished(self, processed, cancelled):
+        self.rereads.on_finished(processed, cancelled)
+        if self.rereads.busy() and not self._timer.isActive() and not self._stopped:
+            self._timer.start()
+
+    def is_rereading(self):
+        return self.rereads.busy()
+
+    def stop(self, timeout=1.0):
+        """At quit: no more draining, cancel and join the thread for up to ``timeout``."""
+        self._stopped = True
+        self._timer.stop()
+        self.rereads.clear()
+        return self.checker.stop(timeout)

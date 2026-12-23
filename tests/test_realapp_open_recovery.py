@@ -389,10 +389,36 @@ def test_a_lost_insert_request_is_made_again(tmp_path_factory, how):
     assert r["inserted_after_loss_s"] < 20
 
 
-def test_a_recent_book_changed_while_closed_is_re_read_at_launch(tmp_path_factory):
+def test_a_book_changed_while_closed_is_re_read_at_launch_however_old(tmp_path_factory):
     r = _run("watch_launch_changed", tmp_path_factory)
-    assert r["a_reread"] and r["a_after_s"] < 20
-    assert r["c_files"] == 2, "added two days ago: waits for a Rescan"
+    assert r["a_reread"] and r["a_after_s"] < 25
+    assert r["c_files"] == 3, "added two days ago: the change check finds it too"
+
+
+def test_200_changed_books_are_re_read_in_batches_and_a_failed_open_waits_for_one(
+        tmp_path_factory):
+    r = _run("check_many_changed", tmp_path_factory, stall_s=400)
+    assert r["batches_started"] and r["retry_started"] and r["resolved"]
+    assert r["left_at_resolve"] > 0, "the retry didn't wait for every re-read"
+    assert r["batches_before_retry"] <= 1, "at most the running batch went first"
+    assert r["all_reread"]
+    assert max(r["batch_sizes"]) <= 20 and sum(r["batch_sizes"]) == 200
+    assert r["rechecked"] == 0, "batch re-reads get no 10-minute re-check"
+
+
+def test_quitting_during_the_change_check_waits_at_most_a_second(tmp_path_factory):
+    r = _run("check_quit_during", tmp_path_factory)
+    assert r["stuck"]
+    assert r["stop"]["ended"] is False and r["stop"]["s"] <= 1.3
+    assert r["late_writes"] == [] and r["reread_after_quit"] == 0
+    assert r["last_book_kept"] and r["after_quit"]["config"] >= 1.0, "position not lost"
+
+
+def test_the_change_check_leaves_an_unreachable_locations_books_alone(tmp_path_factory):
+    r = _run("check_unreachable", tmp_path_factory)
+    assert r["a_reread"]
+    assert r["far_files"] == 0 and r["far_missing"] is False, "a single file: not re-read"
+    assert r["unreachable"] == [r["unreachable"][0]] and r["unreachable"][0].endswith("books2")
 
 
 def test_a_re_read_of_the_loaded_book_waits_for_the_open_panel(tmp_path_factory):
