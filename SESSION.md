@@ -1,3 +1,44 @@
+## Session Summary — 2026-12-23 Session 3 — Trial rescan, held reloads, hidden names, Library plan
+
+Branch `feature/book-identity`. Commits: `05f831b` (held reload), `907e39a` (hidden names), then
+docs and the plan.
+
+**Trial rescan (Pryme's OK):** his DB and config copied to a scratch folder, both locations
+scanned read-only against the copies (an audit hook refuses any write outside the folder; its
+self-test runs first). Run on the pushed code and again on the final code: same result. 718
+books; no position, progress, flag, path or duration changes; nothing written outside. Two file
+lists change, positions kept: Oblomov (2 stale rows dropped, now one `Oblomov.m4b`; 0.2 s) and
+The Golden Notebook (its stale `._fab_tmp_` row and the m4b row dropped, single file; 0.1 s).
+
+**Held reload with the same file names (`05f831b`):** `_try_held_files_reload` went through
+`_check_loaded_files`, which compares names only, so a file that grew under its name (a stalled
+Dolphin copy) never reloaded: 90 against 120 s, 30 against 60. It now reloads in the held
+layout, and the end-of-book check waits while a reload is held. Real-app tests for a multi-file
+and a single-file book growing with the Library open, and one playing to its end while held;
+all three fail without the fix. Found while writing them: with MP3s that have no Xing header,
+mpv keeps playing a file that grew after it opened it, past the old length (to 108 s of an
+89.8 s book), so the end-of-book check comes at the grown file's real end.
+
+**Hidden names (`907e39a`):** a name starting with `.` is hidden; hidden files are never audio,
+cover or cue, and hidden folders directly in a location are never books. One check
+(`scanner.is_hidden_name`) in the scanner, `content_sig`, the snapshot's audio test, the
+player's `_resolve_playlist` and `open_check`; the `._fab_tmp_` rule is gone. The snapshot still
+counts hidden files (rsync). A known book whose folder becomes hidden is flagged missing, keeps
+everything, and comes back when renamed back. Pryme's DB and folders: no book in a hidden folder,
+no hidden audio or image files inside book folders, so no stored fingerprint changes. Tests:
+`._` partners (multi and single, scanner and real app: in after 6 s, opens and plays), a hidden
+folder, a `_` folder, an rsync copy, a book whose folder becomes hidden, a hidden lone image.
+
+**Not fixed, for Pryme:**
+- `Player.extract_cover` (cover fallback) takes the first audio file by name, `._01.mp3` first.
+  One line in player.py, not in the approved change.
+- A single-file book that gains a second file while Fabulor is closed fails to open at launch
+  ("no audio files in folder": no `book_files` rows yet), and the launch re-read that adds the
+  rows doesn't reload it: `_adopt_new_files` returns because the player has no layout. Found by
+  a test setup, reproduced once; not in this round's items.
+
+**Library plan:** `review/Plan_261223_library_row_updates.md`, waiting for Pryme's OK.
+
 ## Session Summary — 2026-12-23 Session 2 — Fourth step 5 review, the watcher connected
 
 Branch `feature/book-identity`. Commits: `c0fb607` and `e4844af` (seek off a file's last 2 s),

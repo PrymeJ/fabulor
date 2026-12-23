@@ -827,6 +827,9 @@ is a strict xfail until then.
 
 #### The open Library
 
+**Superseded by the full plan, `review/Plan_261223_library_row_updates.md` (2026-12-23),
+waiting for Pryme's OK.** The sketch below is kept for history.
+
 Not `LibraryPanel.refresh()`: that goes through `BookModel.set_books`, a model reset, which
 clears the selection and the current row. I haven't checked whether it keeps the scroll position
 (its comment claims a `layoutChanged`, the code resets). The watcher's changes go in row by row:
@@ -1003,10 +1006,24 @@ Real-app tests (the subprocess driver, real watcher, temp locations):
      again: awaiting folders go back to copying, unsent flags are due at once (`ae8fc60`).
    - The re-check's baseline is the snapshot taken before the scan read the files (small scan
      `read_snapshots`, full scan `inserted_books`), not one taken after the report (`bdac95d`).
-   - Fabricator's `._fab_tmp_<ms>.m4b` (its save's temporary output, renamed over the target)
-     is a temporary name, and the scanner's audio lists and fingerprint skip temporary names
-     (`92a26ae`). `Player._resolve_playlist` and `open_check` still count it; they agree with
-     each other, and changing the player needs Pryme's OK.
+   - ~~Fabricator's `._fab_tmp_<ms>.m4b` is a temporary name (`92a26ae`).~~ Replaced by the
+     general rule (Pryme, 2026-12-23, `907e39a`): **a name starting with `.` is hidden.** A
+     hidden file is never book audio, cover art or a cue file; a hidden folder directly inside
+     a location is never a book (full scan, small scan, so the watcher too). `_` names are not
+     hidden. One check, `scanner.is_hidden_name`, used by the scanner, `content_sig`,
+     `folder_snapshot`'s `has_audio`, `Player._resolve_playlist` (approved) and `open_check`.
+     The snapshot still counts hidden files, so an rsync copy still waits; `.fuse_hidden…`
+     stays ignored there. A known book whose folder becomes hidden is flagged missing like any
+     folder gone (row, progress and history kept) and comes back when renamed back. Why:
+     macOS `._01.mp3` partners on NTFS/exFAT/USB kept a book pending 10 minutes as
+     unreadable, and a `.Trash-1000` holding an MP3 was added as a book. Pryme's DB has no
+     book in a hidden folder and no hidden name in `book_files` except The Golden Notebook's
+     stale `._fab_tmp_` row, which a Rescan drops. Not covered: `Player.extract_cover` (a
+     cover fallback) still takes the first audio file by name, so `._01.mp3` first; a
+     one-line player.py change, waiting for Pryme's OK.
+   - A held reload of the loaded book runs when the panels close even if the file names are
+     unchanged (a file grew under its name: a stalled Dolphin copy), and the end-of-book check
+     waits while one is held, so the old files' end isn't written as "finished" (`05f831b`).
 
    **The wiring, as built:**
    - **Re-reading a known book:** the re-check asks the scanner directly,
@@ -1045,7 +1062,8 @@ Real-app tests (the subprocess driver, real watcher, temp locations):
    - **Timing as built:** a folder event, or the first minute, gives a confirming snapshot 5 s
      after the change was seen. Past the first minute, growth that sends no event is seen at
      the 10 s cadence and confirmed 10 s later: up to about 20 s, not 16.
-5. The Library's row-by-row update.
+5. The Library's row-by-row update: planned in `review/Plan_261223_library_row_updates.md`
+   (2026-12-23), waiting for Pryme's OK.
 6. Real-app tests, measurements (main-thread share while 50 folders copy in; worst frame gap
    during a burst, with and without an open Library), live checks for Pryme.
 
