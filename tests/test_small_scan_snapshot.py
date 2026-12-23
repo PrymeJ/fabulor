@@ -442,3 +442,42 @@ def test_a_waiting_scan_settles_a_returning_copy_before_reading_it(tmp_path):
     worker.run_small_scan()
     assert got[0]["reread"] == [str(a)]
     assert len(db.get_book_files(str(a))) == 2
+
+
+# --- the snapshot before the read (Pryme, 2026-12-23) -----------------------------------
+
+def _file_arrives_during_the_read(monkeypatch, folder):
+    real = ScannerWorker._extract_metadata
+
+    def read(self, book_dir, *a, **kw):
+        meta = real(self, book_dir, *a, **kw)
+        if str(book_dir) == str(folder):
+            _write_mp3(folder / "02.mp3", 40)       # the copy finishes meanwhile
+        return meta
+
+    monkeypatch.setattr(ScannerWorker, "_extract_metadata", read)
+
+
+def test_a_small_scan_reports_the_snapshot_from_before_the_read(tmp_path, monkeypatch):
+    db, loc, _ = _library(tmp_path)
+    d = _new_folder(loc, "C - Ready")
+    before = folder_snapshot(d, AUDIO)[1]
+    _file_arrives_during_the_read(monkeypatch, d)
+    worker = _small(db, ready={str(d): before}, wait=False)
+    got = _results(worker)
+    worker.run_small_scan()
+    assert got[0]["inserted"] == [str(d)]
+    assert got[0]["read_snapshots"] == {str(d): before}
+    assert folder_snapshot(d, AUDIO)[1] != before
+
+
+def test_a_full_scan_reports_its_inserted_books_with_those_snapshots(tmp_path, monkeypatch):
+    db, loc, _ = _library(tmp_path)
+    d = _new_folder(loc, "C - New")
+    before = folder_snapshot(d, AUDIO)[1]
+    _file_arrives_during_the_read(monkeypatch, d)
+    worker = ScannerWorker(str(db.db_path), force_refresh=True)
+    got = []
+    worker.inserted_books.connect(got.append)
+    worker.run_scan()
+    assert got == [{str(d): before}], "known books re-read by the Rescan aren't listed"

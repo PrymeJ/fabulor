@@ -192,6 +192,9 @@ class ScannerWorker(QObject):
     # were converted in the DB and config (folder-watch spec 5.3, correction 1). The main
     # thread reloads the loaded book if it is one of them.
     files_changed = Signal(list)
+    # The full scan's inserted books, {path: snapshot taken before its files were read},
+    # emitted before finished: the watcher starts their re-check (spec 5.3, correction 3).
+    inserted_books = Signal(dict)
     # The small scan's report, emitted just before finished: lists of what it relinked
     # ((book_id, old_path, new_path)), inserted, re-read, flagged missing, held back
     # (spec 4.2) and left unsettled. Launch uses it to skip a refresh when nothing
@@ -216,6 +219,7 @@ class ScannerWorker(QObject):
         # waiting. flag_gone: True flags gone rows, False reports them instead, None (the
         # default) flags unless this is a no-wait scan with folders still unsettled.
         self._ready = dict(ready or {})
+        self._inserted = {}
         self._wait = wait
         self._flag_gone = flag_gone
 
@@ -300,12 +304,17 @@ class ScannerWorker(QObject):
             # This also covers a stop inside the LAST book, where the loop ran out
             # before its top-of-loop check could see it (relinks held back either way).
             self._write_results(db, pending, known_paths, cancelled=True)
+            self._emit_inserted()
             self._finish(processed, True)
             return
 
         self._write_results(db, pending, known_paths, cancelled=False)
-
+        self._emit_inserted()
         self._finish(processed, False)
+
+    def _emit_inserted(self):
+        if self._inserted:
+            self.inserted_books.emit(dict(self._inserted))
 
     def _run_small_scan(self):
         db = LibraryDB(self.db_path)
@@ -315,6 +324,9 @@ class ScannerWorker(QObject):
         result = {"relinked": [], "inserted": [], "reread": [], "flagged": [],
                   "held": [], "unsettled": [], "pending": [], "gone_unflagged": [],
                   "snapshots": {}, "unflagged": [],
+                  # {path: snapshot before its files were read} for inserted and re-read
+                  # books: the re-check's baseline.
+                  "read_snapshots": {},
                   # What this scan was asked (the watcher matches results to its requests).
                   "request": {"locations": None if self._locations is None
                               else list(self._locations),
@@ -527,6 +539,9 @@ class ScannerWorker(QObject):
                                if m["path"] not in held and m["path"] not in relinked_new]
         result["reread"] += [m["path"] for m in pending if m["path"] in known_paths]
         result["held"] += sorted(held)
+        listed = set(result["inserted"]) | set(result["reread"])
+        result["read_snapshots"].update({m["path"]: m.get("read_snapshot") for m in pending
+                                         if m["path"] in listed})
         return True, processed
 
     def _held_back(self, db, new):
@@ -800,7 +815,17 @@ class ScannerWorker(QObject):
                 continue
 
             try:
+                # A new folder's (or a requested re-read's) snapshot, taken BEFORE its files
+                # are read: the watcher's re-check compares against it, so a folder read
+                # half-copied and finished before the scan reports it is still re-read
+                # (Pryme, 2026-12-23). Known books in a forced Rescan aren't snapshotted.
+                read_snapshot = None
+                if book_path not in known_paths or book_path in reread:
+                    snap = folder_snapshot(book_dir, self.AUDIO_EXTS)
+                    read_snapshot = snap[1] if snap is not None else None
                 metadata = self._extract_metadata(book_dir, self.AUDIO_EXTS, db)
+                if metadata is not None:
+                    metadata["read_snapshot"] = read_snapshot
                 if metadata is None:
                     processed += 1
                     self._processed = processed
@@ -854,6 +879,7 @@ class ScannerWorker(QObject):
         never re-matched. A cancelled scan holds back every new folder that matches any gone
         row (uniqueness can't be judged on a partial set) and records no candidates.
         Returns the relinks it made as (book_id, old_path, new_path)."""
+        self._inserted = {}
         if not pending:
             return []
         new_folders = [m for m in pending if m["path"] not in known_paths]
@@ -864,6 +890,8 @@ class ScannerWorker(QObject):
                 logger.warning(f"[RELINK-HELD] {path} matches a gone book; scan cancelled, "
                                f"held back until the next scan completes")
             writes = [m for m in pending if m["path"] not in held]
+            self._inserted = {m["path"]: m.get("read_snapshot") for m in writes
+                              if m["path"] not in known_paths}
             changes = self._layout_changes(db, [(m, m["path"]) for m in writes
                                                 if m["path"] in known_paths])
             db.apply_scan_writes(writes, [], [], convert=self._converters(changes))
@@ -873,6 +901,8 @@ class ScannerWorker(QObject):
         pairs, candidates = relink.match(new_folders, gone)
         relinked = {meta["path"] for meta, _ in pairs}
         writes = [m for m in pending if m["path"] not in relinked]
+        self._inserted = {m["path"]: m.get("read_snapshot") for m in writes
+                          if m["path"] not in known_paths}
         changes = self._layout_changes(
             db, [(m, m["path"]) for m in writes if m["path"] in known_paths]
             + [(meta, row["path"]) for meta, row in pairs])
@@ -1273,6 +1303,7 @@ class LibraryScanner(QObject):
     books_relinked = Signal(list)  # relayed from ScannerWorker; arrives before finished
     covers_changed = Signal(list)  # relayed from ScannerWorker; after books_relinked
     files_changed = Signal(list)   # relayed from ScannerWorker; after covers_changed
+    inserted_books = Signal(dict)  # relayed from ScannerWorker (full scans); before finished
     failed = Signal(str)           # relayed from ScannerWorker; arrives before finished
     small_scan_result = Signal(dict)         # arrives before small_scan_finished
     small_scan_failed = Signal(str)          # arrives before small_scan_finished
@@ -1362,6 +1393,7 @@ class LibraryScanner(QObject):
         self.worker.books_relinked.connect(self.books_relinked.emit)
         self.worker.covers_changed.connect(self.covers_changed.emit)
         self.worker.files_changed.connect(self.files_changed.emit)
+        self.worker.inserted_books.connect(self.inserted_books.emit)
         if mode == "full":
             self._worker_thread.started.connect(self.worker.run_scan)
             self.worker.progress.connect(self.progress.emit)

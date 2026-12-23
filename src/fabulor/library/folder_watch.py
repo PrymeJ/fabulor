@@ -261,7 +261,8 @@ class WatchCore:
                 self._drop(path, "re-read" if path in result.get("reread", []) else "unflagged")
         # Re-read books get the re-check too (Pryme, 2026-12-23): a flagged book coming back
         # as a copy can be read before its last files arrive, like a new one.
-        self.start_rechecks(result.get("inserted", []) + result.get("reread", []))
+        self.start_rechecks(result.get("inserted", []) + result.get("reread", []),
+                            result.get("read_snapshots"))
         for path in result.get("held", []):
             mentioned.add(path)
             if path in self._tracks:
@@ -324,16 +325,23 @@ class WatchCore:
         if n:
             logger.warning(f"[WATCH] {n} request(s) unanswered ({why}); asking again")
 
-    def start_rechecks(self, paths):
+    def start_rechecks(self, paths, snapshots=None):
         """Books just inserted by any scan (correction 3): re-checked for RECHECK_S,
-        restarted whenever the folder changes."""
+        restarted whenever the folder changes. ``snapshots`` {path: snapshot taken before
+        the scan read its files} is the baseline: a folder read half-copied that finished
+        before the scan reported it differs from it at once, so it is re-read (Pryme,
+        2026-12-23: a baseline taken after the report would be the finished folder)."""
         now = self._clock()
+        snapshots = snapshots or {}
         for path in paths:
             r = self._rechecks.get(path)
             if r is None:
-                self._rechecks[path] = _Recheck(path, deadline=now + RECHECK_S, next_due=now)
+                self._rechecks[path] = _Recheck(path, deadline=now + RECHECK_S, next_due=now,
+                                                last=snapshots.get(path))
             else:
                 r.deadline = now + RECHECK_S
+                if snapshots.get(path) is not None:
+                    r.last, r.next_due = snapshots[path], now
 
     # --- tracked folders ------------------------------------------------------------------
 
@@ -721,8 +729,13 @@ class FolderWatcher(QObject):
         self.core.on_scan_result(result)
         self._rearm()
 
-    def start_rechecks(self, paths):
-        self.core.start_rechecks(paths)
+    def start_rechecks(self, paths, snapshots=None):
+        self.core.start_rechecks(paths, snapshots)
+        self._rearm()
+
+    def on_inserted_books(self, inserted):
+        """A full scan's inserted books, {path: snapshot before its files were read}."""
+        self.core.start_rechecks(list(inserted), inserted)
         self._rearm()
 
     def on_scan_failed(self, *args):

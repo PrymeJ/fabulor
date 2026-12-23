@@ -574,3 +574,25 @@ def test_a_held_scans_gone_report_does_not_restart_a_sent_flag():
     core.on_scan_result({"request": {"locations": [LOC], "ready": [], "flag_gone": None},
                          "gone_unflagged": [BOOK]})
     assert BOOK in core._flag_sent and BOOK not in core._gone
+
+
+# --- the re-check's baseline (Pryme, 2026-12-23) -----------------------------------------
+
+def test_the_re_check_starts_from_the_snapshot_taken_before_the_read():
+    """A folder read half-copied that finished before the scan reported it: the finished
+    folder must not become the baseline."""
+    core = _core()
+    core.fs.states[BOOK] = _state("finished")
+    core.on_scan_result({"inserted": [BOOK], "read_snapshots": {BOOK: "half"}})
+    _run(core, 0.1)                              # the first poll: differs from "half"
+    assert core.rereads == []
+    _run(core, fw.CONFIRM_S)                     # and holds still
+    assert core.rereads == [BOOK]
+
+
+def test_without_a_read_snapshot_the_first_poll_is_the_baseline():
+    core = _core()
+    core.fs.states[BOOK] = _state("s1")
+    core.start_rechecks([BOOK])
+    _run(core, 120)
+    assert core.rereads == []
