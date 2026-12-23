@@ -718,8 +718,17 @@ whose name is unknown (`None`) when it comes from the books row alone.
 `convert_position(old, new, pos)` finds the file and offset `pos` falls in under `old` (the last
 file if past the end), then that file **by name** under `new`, and returns its new start plus
 the offset, clamped to the file's new length.
-- The old file is gone: the start of the first new file that sorts after it, else the start of
-  the last file.
+- **The old file's name isn't in the new layout** (fixed 2026-12-23, `c421cec`, Pryme's rule:
+  the first version reset positions to 0 when files were renamed in place, when MP3s became one
+  M4B, and for a converted book whose stale rows were still in the DB): exactly one new file of
+  the old file's length (2 s) takes the same offset; else, if the layouts share no names or the
+  totals match within 2 s, the position is kept, clamped to the new total; else the file really
+  was removed, and the position goes to the start of the first new file that sorts after it in
+  the scanner's own file order (`file_order_key`), else the start of the last file.
+- **Never in a file's last 2 s** (`7697888`, Pryme's item 3): a converted position within 2 s of
+  a file's end goes to the next file's start plus 0.05 s, and one exactly on a boundary 0.05 s
+  into the later file. The player abandons a seek into a file's last 2 s and plays that file
+  from its start (below, "An open near a file's end").
 - **The old file's name is unknown** (Pryme's point 3: `02.mp3` alone, then `01.mp3` arrives):
   the loaded book uses the player's own file name, which it knows; an unloaded book takes the
   one new file whose length matches the old duration within 2 s. None or several: the position
@@ -764,11 +773,16 @@ finishing or make it reload). If they differ, it reloads in the new files instea
 file's end is where the next one starts), at most once per file list (`_files_reloaded_for`). A
 reload on its way also holds the finish.
 
-**Quitting between the commit and `files_changed`** (Pryme's point 6). `closeEvent` now stops
-and joins the scanner **before** it saves the position: after that, no commit can happen
-behind the save. `_save_current_progress` (and the guard's position at quit) converts the
-player's position into the stored files whenever their file lists differ, so a commit whose
-signal was never delivered still gets a position in the new files.
+**Quitting between the commit and `files_changed`** (Pryme's point 6). `_save_current_progress`
+(and the guard's position at quit) converts the player's position into the stored files whenever
+their file lists differ, so a commit whose signal was never delivered still gets a position in
+the new files. **Order at quit** (`c315cb7`, Pryme's item 4: the first version waited for the
+scanner before saving, and a hung drive would have meant no save at all): everything is saved
+first (position, session, open guard), then the scanner is stopped and waited for, then, if a
+scan changed the loaded book's stored file list in between, its position is saved again,
+converted from the player's files (`_close_resave_state` reads what that needs before the player
+is terminated; `_resave_after_scan`). The second save covers a first save that landed after a
+commit in the old files' terms.
 
 **A narrow case, noted:** the save-at-quit and end-of-book paths build the stored layout from
 the DB, which doesn't keep a single-file book's file name. So for a multi-file book reduced to
@@ -791,6 +805,25 @@ test `test_a_file_added_before_the_playing_one_keeps_the_listener_in_place` (Pry
 `02.mp3` playing at 30.9 s, `01.mp3` of 19.9 s added, Rescan: back in `02.mp3` at offset 31.0,
 playing; saved at quit 51.9 in config and the DB). Each conversion was disabled in turn to check
 the tests fail.
+
+#### An open near a file's end (found 2026-12-23, player fix awaiting Pryme's OK)
+
+Pryme's report (mpv 0.37), confirmed here on mpv 0.42.0 with the real-app scenario
+`near_file_end_<pos>`: files of 60, 60 and 30 s, saved at 119 (or 118.5), open at 59.84, the
+start of `02.mp3`; saved at 117.5, they open at 117.5. The cut-off is the 2.0 s near-EOF guard,
+not `_on_pause_test`'s 1.5 s: `seek_async(119)` starts the cross-file play of `02.mp3` with a
+pending local seek of 59.2, and `_on_file_loaded` abandons a pending seek with less than 2 s left
+in its file, leaving the player at the file's start. It broke the end-of-book reload too (the old
+end, 120.0, reloaded and played on from 60); the conversion rule above now keeps converted
+positions out of that zone, and `test_the_end_of_the_old_files_reloads_into_the_new_file` checks
+the reload lands in `03.mp3`, playing, not finished.
+
+**Proposed player.py change (not made):** where `seek_async` would abandon a VT seek for landing
+within 2 s of its file's end (the cross-file pending seek, and the same-file guard), go to the
+next file's start plus 0.05 s instead when there is a next file, as natural playback would
+reach in under 2 s. The last file keeps today's refusal. The alternative, clamping to 2 s before
+the file's end, replays up to 2 s. `test_opening_within_2_s_of_a_files_end_does_not_restart_that_file`
+is a strict xfail until then.
 
 #### The open Library
 
@@ -950,7 +983,23 @@ Real-app tests (the subprocess driver, real watcher, temp locations):
    changes 3-7 (design section above).
 4. `FolderWatcher`: roots, debounce, tracked folders, snapshots, pending (and its 10-minute
    retry for partly readable books), the re-check, the existence check, the slow root
-   device/inode check (item 8); wired to Settings' add/remove.
+   device/inode check (item 8); wired to Settings' add/remove. **Built 2026-12-23 (`fd2b7f9`),
+   not connected** (Pryme: unit tests first). `library/folder_watch.py`: `WatchCore` holds the
+   rules with the clock, watches, disk work and scanner passed in; `FolderWatcher` is the Qt
+   shell (one single-shot timer rearmed to the next due time, pool tasks for snapshots and root
+   checks, the disk reporting a folder's age so the core's clock can be monotonic).
+   `tests/test_folder_watch.py`: 31 tests. Left for the wiring:
+   - **Re-reading a known book:** the re-check emits `reread_requested(paths)`; the small scan
+     re-reads only flagged books today, so the scanner needs a way to re-read given paths.
+   - **The launch comparison** for books added in the last day (correction 3) is scanner/DB
+     work, not the watcher's.
+   - **The full scan's inserted list** for `start_rechecks`.
+   - **A watcher re-read of the loaded book while a panel is open** (Pryme's item 5): held until
+     no panel is open, so the Library doesn't close by itself; a Rescan may still reload at once.
+     `_adopt_new_files` needs to know which kind of scan changed the files.
+   - **Timing as built:** a folder event, or the first minute, gives a confirming snapshot 5 s
+     after the change was seen. Past the first minute, growth that sends no event is seen at
+     the 10 s cadence and confirmed 10 s later: up to about 20 s, not 16.
 5. The Library's row-by-row update.
 6. Real-app tests, measurements (main-thread share while 50 folders copy in; worst frame gap
    during a burst, with and without an open Library), live checks for Pryme.

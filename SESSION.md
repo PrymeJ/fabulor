@@ -1,8 +1,8 @@
 ## Session Summary — 2026-12-23 Session 1 — Failed-seek bar, relinked cover, launch small scan
 
 Branch `feature/book-identity`. Commits: `34d0917` (step 4 plan), `aaacedd`, `6fd8ce1`,
-`a65f6b1` (step 4), `4747dcd` (no carousel flash), the step 5 plan and its first pieces. All
-pushed.
+`a65f6b1` (step 4), `4747dcd` (no carousel flash), the step 5 plan and its first pieces, then
+`c421cec`, `7697888`, `c315cb7`, `fd2b7f9` (third review). All pushed.
 
 **Chapter bar jumping back after a failed open** (`aaacedd`, Pryme's patch reviewed and applied):
 `_pending_seek_display` also holds the bars at `player._failed_seek_target` for the moment before
@@ -61,6 +61,22 @@ files grow under their final names; the list stays for other tools. The spec gai
 root device/inode check (item 8). `watch_probe.py` stops on Ctrl+C. FolderWatcher and the
 Library update are still not started. **A reload after a file change closes any open panel**,
 like the retry's reload: worth knowing for the watcher's re-check.
+
+**Pryme's third review: a position reset, and four fixes.** Pryme found that 9eb9936 reset
+saved positions to 0 when no file name matched (files renamed in place, MP3s replaced by one
+M4B, a converted book's stale rows): one Rescan could have reset every converted book. Fixed
+first, alone, and pushed (`c421cec`) with his rule (one file of the old length, else keep the
+position when no names are shared or the totals match, else the removed-file rule in the
+scanner's own file order). **Pryme's library, read-only:** no `[FILES-CHANGED]` line in any log;
+two visible books are multi-row but hold one audio file now, Oblomov (rows for an old MP3 and
+the M4B, progress 0.235) and The Golden Notebook (a row for a once-scanned `._fab_tmp_…m4b`, a
+name `is_temporary_name` doesn't catch, progress 0); the rule keeps both positions, and a Rescan
+would drop their stale rows. Nothing changed. Item 3: an open within 2 s of a file's end restarts
+that file (confirmed on mpv 0.42.0: 119 in 60/60/30 opens at 59.84); converted positions now
+avoid a file's last 2 s (`7697888`), and a player.py fix is proposed in the spec, not made.
+Item 4: `closeEvent` saves everything before waiting for the scanner, then saves again if a scan
+changed the loaded book's files (`c315cb7`). FolderWatcher built with 31 unit tests, not
+connected (`fd2b7f9`); what the wiring still needs is listed in spec 5.3, order of work item 4.
 
 **Earlier note, now done: Pryme's live checks**, listed in TESTING.md under "Launch small scan, relinked
 cover, failed-seek bar — 2026-12-23 Session 1". None of the three changes has been checked live
