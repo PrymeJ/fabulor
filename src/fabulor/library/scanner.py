@@ -990,7 +990,8 @@ class ScannerWorker(QObject):
             if len(image_files) == 1:
                 cover_path = str(image_files[0])
 
-        audio_files = sorted([f for f in all_files if f.suffix.lower() in extensions])
+        audio_files = sorted([f for f in all_files if f.suffix.lower() in extensions],
+                             key=relink.file_order_key)
         if len(audio_files) > 1:
             # A multi-file book stores each file's path in book_files; a name that isn't
             # valid UTF-8 can't be stored. Skip only this book (full support: TODO.md).

@@ -88,6 +88,30 @@ def test_a_book_down_to_one_file_loses_its_rows_and_keeps_its_place(tmp_path):
     assert db.get_book(str(d)).progress == pytest.approx(10.0, abs=0.05)
 
 
+@pytest.mark.parametrize("case", ["renamed", "one_file", "stale_rows"])
+def test_no_name_match_never_resets_a_position(tmp_path, case):
+    """Pryme, 2026-12-23: three 60 s files saved at 130 s, then a Rescan, gave 0.0 when the
+    files were renamed in place, replaced by one file, or (a book converted earlier) when
+    stale rows of the old files were still in the DB."""
+    db, d = _book(tmp_path, {"01.mp3": 60, "02.mp3": 60, "03.mp3": 60})
+    if case == "renamed":
+        for i in (1, 2, 3):
+            (d / f"0{i}.mp3").rename(d / f"Part {i}.mp3")
+    else:
+        rows = db.get_book_files(str(d))
+        for i in (1, 2, 3):
+            (d / f"0{i}.mp3").unlink()
+        _write_mp3(d / "Book.mp3", 180)
+        if case == "stale_rows":
+            # The book as an earlier scan left it: one file, the three old rows kept.
+            ScannerWorker(str(db.db_path), force_refresh=True).run_scan()
+            db.upsert_book_files(str(d), rows)
+    book_id = _saved(db, d, 130.0, 130.0)
+    _rescan(db)
+    assert db.get_book(str(d)).progress == pytest.approx(130.0)
+    assert Config().get_last_position(book_id) == pytest.approx(130.0)
+
+
 def test_an_unstarted_book_stays_unstarted(tmp_path):
     db, d = _book(tmp_path, {"02.mp3": 60})
     book_id = db.get_book_id(str(d))

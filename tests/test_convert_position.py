@@ -77,3 +77,45 @@ def test_layout_changed_and_names():
     assert layout_changed([A, B], [A, ("02.mp3", 61.0)])
     assert layout_names([("a.m4b", 5.0)]) == ()
     assert layout_names([A, B]) == ("01.mp3", "02.mp3")
+
+
+# --- No file name matches (Pryme, 2026-12-23: 9eb9936 reset these to 0) ----------------------
+
+OLD3 = [("01.mp3", 60.0), ("02.mp3", 60.0), ("03.mp3", 60.0)]
+
+
+def test_files_renamed_in_place_keep_the_position():
+    new = [("Part 1.mp3", 60.0), ("Part 2.mp3", 60.0), ("Part 3.mp3", 60.0)]
+    assert convert_position(OLD3, new, 130.0) == 130.0
+
+
+def test_mp3s_replaced_by_one_m4b_keep_the_position():
+    assert convert_position(OLD3, [("Book.m4b", 180.0)], 130.0) == 130.0
+    # The same, read from the books row (no name): the save-at-quit path.
+    assert convert_position(OLD3, [(None, 180.0)], 130.0) == 130.0
+
+
+def test_stale_rows_of_an_earlier_conversion_keep_the_position():
+    """A book converted to one M4B earlier, whose three MP3 rows were never removed (before
+    9eb9936 a book down to one file kept them): the Rescan sees 3 rows -> 1 file."""
+    assert convert_position(OLD3, [("Book.m4b", 179.2)], 130.0) == 130.0
+
+
+def test_a_file_added_in_front_still_converts():
+    assert convert_position(OLD3[:2], [("00.mp3", 30.0)] + OLD3[:2], 70.0) == 100.0
+
+
+def test_one_file_of_the_same_length_takes_the_place_of_a_renamed_one():
+    old = [("01.mp3", 60.0), ("02.mp3", 45.0)]
+    new = [("01.mp3", 60.0), ("02 - Chapter Two.mp3", 45.0), ("03.mp3", 30.0)]
+    assert convert_position(old, new, 70.0) == 70.0
+
+
+def test_a_removed_file_is_placed_in_the_scanners_order_not_as_plain_text():
+    """A removed file is placed among the new files by file_order_key, the key the scanner
+    sorts book_files by, so both agree on what comes after it."""
+    from fabulor.library.relink import file_order_key
+    old = [("a.mp3", 60.0), ("b.mp3", 61.5), ("c.mp3", 63.0)]
+    new = [("a.mp3", 60.0), ("c.mp3", 63.0)]
+    assert sorted(["c.mp3", "a.mp3"], key=file_order_key) == ["a.mp3", "c.mp3"]
+    assert convert_position(old, new, 90.0) == 60.0

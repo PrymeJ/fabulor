@@ -291,13 +291,27 @@ def layout_changed(old, new, tolerance=0.5):
     return False
 
 
+def file_order_key(name):
+    """The scanner's order for a book's audio files (it sorts Path objects): the order of
+    its book_files rows. convert_position places a removed file by this same key."""
+    from pathlib import PurePath
+    return PurePath(name)
+
+
 def convert_position(old, new, pos, log=None):
     """``pos`` (seconds into the book under the ``old`` layout) under the ``new`` layout: the
     same file, found by name, at the same offset, clamped to its new length.
 
     - Past the old end: the last file, at its offset.
-    - The old file is gone: the start of the first new file that sorts after it, else the
-      start of the last file.
+    - The old file's name isn't in the new layout, in this order (Pryme, 2026-12-23: files
+      renamed in place, or MP3s replaced by one M4B, must not reset a position to 0):
+      1. exactly one new file matches the old file's length: that file, same offset;
+      2. the layouts share no names, or their totals match within DURATION_TOLERANCE_S:
+         the position is kept, clamped to the new total (the same audio, renamed or
+         re-encoded; also a book whose stale rows from an earlier conversion are still in
+         the DB);
+      3. otherwise the file really was removed: the start of the first new file after it in
+         the scanner's order (file_order_key), else the start of the last file.
     - The old file's name is unknown (a single-file book read from its books row): the one
       new file whose length matches the old book's, within DURATION_TOLERANCE_S. None, or
       more than one: the position is kept (clamped to the new end) and ``log`` is told.
@@ -334,11 +348,24 @@ def convert_position(old, new, pos, log=None):
             return min(pos, new_total)
     else:
         names = [n for n, _ in new]
+        old_total = sum(length for _, length in old)
         if name in names:
             target = names.index(name)
-        elif len(new) == 1 and new[0][0] is None:
-            target = 0
         else:
-            later = [j for j, n in enumerate(names) if n is not None and n > name]
-            return starts[later[0]] if later else starts[-1]
+            hits = [j for j, (_, length) in enumerate(new)
+                    if abs(length - old_len) <= DURATION_TOLERANCE_S]
+            shared = {n for n, _ in old} & {n for n in names if n is not None}
+            if len(hits) == 1:
+                target = hits[0]
+            elif not shared or abs(old_total - new_total) <= DURATION_TOLERANCE_S:
+                if log is not None:
+                    log(f"{name!r} not in the new files, which "
+                        f"{'share no names' if not shared else 'have the same total'}; "
+                        f"position {pos:.1f} kept")
+                return min(pos, new_total)
+            else:
+                key = file_order_key(name)
+                later = [j for j, n in enumerate(names)
+                         if n is not None and file_order_key(n) > key]
+                return starts[later[0]] if later else starts[-1]
     return starts[target] + min(offset, new[target][1])
