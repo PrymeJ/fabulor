@@ -80,12 +80,21 @@ def test_fuse_hidden_files_are_ignored(tmp_path):
 
 def test_temporary_names():
     for name in ("02.mp3.part", "x.crdownload", "a.TMP", "b.partial", "c.download",
-                 "d.filepart", "e.!qB", "f.opdownload", ".02.mp3.Ab12Cd",
-                 "._fab_tmp_1782477747930.m4b", "._fab_tmp_1782477747930.mp3"):
+                 "d.filepart", "e.!qB", "f.opdownload", ".02.mp3.Ab12Cd"):
         assert is_temporary_name(name), name
+    # Fabricator's "._fab_tmp_" files and macOS "._" partners are hidden, not temporary
+    # (is_hidden_name), so an abandoned one never holds a folder back for 10 minutes.
     for name in ("02.mp3", "cover.jpg", ".fuse_hidden0000001a00000001", "partial.mp3",
-                 "_fab_tmp_1.m4b"):
+                 "_fab_tmp_1.m4b", "._fab_tmp_1782477747930.m4b", "._01.mp3"):
         assert not is_temporary_name(name), name
+
+
+def test_hidden_names():
+    for name in (".Trash-1000", "._01.mp3", ".02.mp3.Ab12Cd", "._fab_tmp_1.m4b",
+                 ".DS_Store", ".covers"):
+        assert scanner_mod.is_hidden_name(name), name
+    for name in ("_Drafts", "_fab_tmp_1.m4b", "01.mp3", "a.mp3"):
+        assert not scanner_mod.is_hidden_name(name), name
 
 
 # --- the waiting small scan (failed-open retry, launch) ---------------------------------

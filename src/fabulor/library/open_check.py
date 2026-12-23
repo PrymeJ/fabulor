@@ -69,7 +69,9 @@ def check_inputs(inputs, path, files=True):
         names = [f for f in Path(path).iterdir() if f.is_file()]
     except OSError:
         return MISSING
-    audio = [f for f in names if f.suffix.lower() in AUDIO_EXTS]
+    from .scanner import is_hidden_name
+    # Hidden files never count (macOS "._01.mp3"), as in the scanner and the player.
+    audio = [f for f in names if f.suffix.lower() in AUDIO_EXTS and not is_hidden_name(f.name)]
     if not audio:
         return MISSING
     # The stored rows matter only while the folder has more than one audio file, as in

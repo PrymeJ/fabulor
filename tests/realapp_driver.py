@@ -972,6 +972,45 @@ def main():
                 "SELECT COUNT(*) FROM book_events WHERE book_path = ? "
                 "AND event_type = 'finished'", (a,)).fetchone()[0]
 
+    elif scenario.startswith("hidden_partners_"):
+        # Hidden names (Pryme, 2026-12-23): a book copied from a Mac carries "._01.mp3"
+        # partners. Copied in while Fabulor runs, it goes in at once (it used to wait 10
+        # minutes as unreadable) with the right file count, and opens and plays normally.
+        # hidden_partners_multi / hidden_partners_single.
+        multi = scenario.endswith("_multi")
+        mw = start()
+        d = os.path.join(lib, "C - From A Mac")
+        os.makedirs(d)
+        names = ["01.mp3", "02.mp3"] if multi else ["01.mp3"]
+        for name in names:
+            write_mp3(os.path.join(d, name), 40)
+            with open(os.path.join(d, "._" + name), "wb") as fh:
+                fh.write(b"\x00\x05\x16\x07" + b"\x00" * 4092)
+        t = time.monotonic()
+        out["inserted"] = wait_until(lambda: db.get_book(d) is not None, 40)
+        out["inserted_after_s"] = round(time.monotonic() - t, 1)
+        if not out["inserted"]:
+            print("RESULT " + json.dumps(out), flush=True)
+            os._exit(0)
+        out["db_files"] = [os.path.basename(r["file_path"]) for r in db.get_book_files(d)]
+        book = db.get_book(d)
+        out["duration"] = book.duration if book else None
+        settle(1)
+        failures = []
+        mw.player.load_failed.connect(failures.append)
+        mw._on_book_play_requested(d)
+        out["opened"] = wait_until(lambda: mw.current_file == d
+                                   and mw.player.time_pos is not None
+                                   and mw._open_guard is None, 15)
+        settle(1)
+        if mw.player.pause:
+            mw.toggle_play_pause()
+        out["played"] = wait_playing(mw)
+        out["player_duration"] = mw.player.duration
+        out["player_files"] = [os.path.basename(f["file_path"])
+                               for f in (mw.player._virtual_timeline or [])]
+        out["load_failures"] = failures
+
     elif scenario == "watch_new_book_library_open":
         # Item 7: a book copied in shows up; the list refresh waits while the Library is open.
         mw = start()

@@ -466,9 +466,13 @@ class Player(QObject):
     _AUDIO_EXTENSIONS = {'.m4b', '.mp3', '.m4a', '.flac'}
 
     def _resolve_playlist(self, path: str) -> tuple:
+        from .library.scanner import is_hidden_name
+        # Hidden files are never the book's audio or cue (macOS "._01.mp3" partners):
+        # the same rule as the scanner and open_check (Pryme, 2026-12-23).
         files = sorted(
             f for f in Path(path).iterdir()
             if f.is_file() and f.suffix.lower() in self._AUDIO_EXTENSIONS
+            and not is_hidden_name(f.name)
         )
         if not files:
             return (path, None)
@@ -477,7 +481,8 @@ class Player(QObject):
             if audio_file.suffix.lower() in ('.m4b', '.m4a'):
                 chapter_source = self._get_chapter_source_setting()
                 if chapter_source == 'cue':
-                    cue_files = [f for f in Path(path).iterdir() if f.suffix.lower() == '.cue']
+                    cue_files = [f for f in Path(path).iterdir()
+                                 if f.suffix.lower() == '.cue' and not is_hidden_name(f.name)]
                     cue_path = self._select_cue_file(cue_files, path)
                     if cue_path:
                         book = self.db.get_book(path)

@@ -67,7 +67,8 @@ def content_sig(files, audio_exts):
     entries = []
     try:
         for f in files:
-            if f.suffix.lower() in wanted and not is_temporary_name(f.name):
+            if (f.suffix.lower() in wanted and not is_hidden_name(f.name)
+                    and not is_temporary_name(f.name)):
                 st = f.stat()
                 entries.append(b"\0".join((os.fsencode(f.name), str(st.st_size).encode(),
                                            str(st.st_mtime_ns).encode())))
@@ -82,24 +83,33 @@ def content_sig(files, audio_exts):
 _TEMP_SUFFIXES = ('.part', '.crdownload', '.tmp', '.partial', '.download', '.filepart',
                   '.!qb', '.opdownload')
 _RSYNC_TEMP = re.compile(r'^\..+\.[A-Za-z0-9]{6}$')    # rsync's hidden ".name.XXXXXX"
-# Fabricator's save writes "._fab_tmp_<ms>.m4b" (or the target's extension) beside the
-# target and renames it over at the end (fabricator src/main/ffmpeg.ts, refineFile). It
-# ends in an audio extension, so without this it counted as one of the book's files.
-_TEMP_PREFIXES = ('._fab_tmp_',)
 # A temporary file untouched this long is abandoned (a cancelled copy) and no longer holds
 # the folder back; the folder is judged by its other files.
 ABANDONED_TEMP_S = 600.0
 
 
 def is_temporary_name(name):
+    """A name a copy writes under before renaming the file into place. Used only to tell
+    that a copy is still in progress (folder_snapshot); whether a file belongs to the book
+    is is_hidden_name and is_book_audio."""
     lower = name.lower()
-    return (lower.endswith(_TEMP_SUFFIXES) or name.startswith(_TEMP_PREFIXES)
-            or bool(_RSYNC_TEMP.match(name)))
+    return lower.endswith(_TEMP_SUFFIXES) or bool(_RSYNC_TEMP.match(name))
+
+
+def is_hidden_name(name):
+    """A hidden file or folder: its name starts with '.' (Pryme, 2026-12-23). A hidden file
+    is never book audio, cover art or a cue file: macOS leaves "._01.mp3" resource-fork
+    files beside the real ones on NTFS, exFAT and USB drives, and rsync and Fabricator write
+    to hidden temporary names. A hidden folder directly inside a location is never a book
+    (".Trash-1000"). Names starting with '_' are not hidden. The one check shared by the
+    scanner, content_sig, Player._resolve_playlist and open_check, so they all agree."""
+    return name.startswith('.')
 
 
 def is_book_audio(name, audio_exts):
-    """An audio file of the book: an audio extension under a final (not temporary) name."""
-    return os.path.splitext(name)[1].lower() in audio_exts and not is_temporary_name(name)
+    """An audio file of the book: an audio extension, not hidden, not a temporary name."""
+    return (os.path.splitext(name)[1].lower() in audio_exts and not is_hidden_name(name)
+            and not is_temporary_name(name))
 
 
 def folder_snapshot(folder, audio_exts, now=None):
@@ -132,7 +142,7 @@ def folder_snapshot(folder, audio_exts, now=None):
                 if is_temporary_name(e.name):
                     if now - st.st_mtime < ABANDONED_TEMP_S:
                         unfinished = True
-                elif os.path.splitext(e.name)[1].lower() in audio_exts:
+                elif is_book_audio(e.name, audio_exts):
                     has_audio = True
     except OSError:
         return None
@@ -504,7 +514,8 @@ class ScannerWorker(QObject):
             if not root.exists():
                 continue
             try:
-                entries = [e for e in root.iterdir() if e.is_dir()]
+                entries = [e for e in root.iterdir()
+                           if e.is_dir() and not is_hidden_name(e.name)]
             except OSError:
                 continue          # unreachable, not empty (same rule as the full scan)
             found = False
@@ -767,7 +778,7 @@ class ScannerWorker(QObject):
                 for entry in root.iterdir():
                     if not self._running.is_set():
                         return None
-                    if entry.is_dir():
+                    if entry.is_dir() and not is_hidden_name(entry.name):
                         # A path SQLite can't store (not valid UTF-8, e.g. a Latin-1 name)
                         # would fail the whole scan's write. Skip just this folder; as a
                         # skipped dir it never reads as "gone" either. Full support: TODO.md.
@@ -1091,8 +1102,11 @@ class ScannerWorker(QObject):
         tag_year = None
         cover_path = ""
 
+        # Cover art comes from visible files only (a hidden "._cover.jpg" is a macOS
+        # resource fork, not an image). content_sig above filters for itself.
+        visible = [f for f in all_files if not is_hidden_name(f.name)]
         cover_names = {'cover', 'folder', 'front', 'art'}
-        for f in all_files:
+        for f in visible:
             if f.suffix.lower() in {'.jpg', '.jpeg', '.png'}:
                 if f.stem.lower() in cover_names:
                     cover_path = str(f)
@@ -1105,7 +1119,7 @@ class ScannerWorker(QObject):
         # one is a guess; leave cover_path unset and let the embedded-tag
         # fallback below handle it instead.
         if not cover_path:
-            image_files = [f for f in all_files if f.suffix.lower() in {'.jpg', '.jpeg', '.png'}]
+            image_files = [f for f in visible if f.suffix.lower() in {'.jpg', '.jpeg', '.png'}]
             if len(image_files) == 1:
                 cover_path = str(image_files[0])
 

@@ -187,10 +187,10 @@ def test_latin1_image_name_two_file_book(tmp_path):
     assert row["content_sig"]
 
 
-def _leftover_fabricator_temp(book, age_s=3600):
-    """A real, playable file under Fabricator's temporary name, untouched for age_s
-    (a stopped or crashed save). Fabricator writes it beside the target as
-    ._fab_tmp_<ms><ext> and renames it over the target when the save finishes."""
+def _hidden_audio(book, age_s=3600):
+    """A real, playable file under a hidden name, untouched for age_s: a stopped
+    Fabricator save ("._fab_tmp_<ms><ext>"). Hidden names are never book audio (Pryme,
+    2026-12-23), whatever wrote them."""
     tmp = book / "._fab_tmp_1782477747930.mp3"
     _write_mp3(tmp, 40)
     old = os.path.getmtime(tmp) - age_s
@@ -198,10 +198,15 @@ def _leftover_fabricator_temp(book, age_s=3600):
     return tmp
 
 
-def test_a_fabricator_temp_file_is_not_one_of_the_books_files(tmp_path):
+APPLEDOUBLE = b"\x00\x05\x16\x07" + b"\x00" * 4092     # a macOS "._" partner's header
+
+
+def test_a_hidden_audio_file_is_not_one_of_the_books_files(tmp_path):
     db, loc, book = _library(tmp_path)
     before = _folder_sig(book)
-    tmp = _leftover_fabricator_temp(book)
+    tmp = _hidden_audio(book)
+    (book / "._01.mp3").write_bytes(APPLEDOUBLE)
+    (book / "._cover.jpg").write_bytes(APPLEDOUBLE)
     _scan(db, force=True)
     files = [r["file_path"] for r in db.get_book_files(str(book))]
     assert str(tmp) not in files and len(files) == 2
@@ -209,10 +214,21 @@ def test_a_fabricator_temp_file_is_not_one_of_the_books_files(tmp_path):
     assert abs(db.get_book(str(book)).duration - 2 * 40) < 2
 
 
-def test_a_folder_with_only_a_fabricator_temp_file_is_not_a_book(tmp_path):
+def test_a_folder_with_only_a_hidden_audio_file_is_not_a_book(tmp_path):
     db, loc, _ = _library(tmp_path)
     d = loc / "Other - Not A Book"
     d.mkdir()
-    _leftover_fabricator_temp(d)
+    _hidden_audio(d)
     _scan(db, force=True)
     assert db.get_book(str(d)) is None
+
+
+def test_a_hidden_image_is_never_the_cover(tmp_path):
+    # The lone-image rule would otherwise take "._front.jpg" as the cover.
+    db, loc, _ = _library(tmp_path)
+    d = loc / "One - Image"
+    d.mkdir()
+    _write_mp3(d / "01.mp3", 40)
+    (d / "._front.jpg").write_bytes(APPLEDOUBLE)
+    _scan(db, force=True)
+    assert "._front" not in (db.get_book(str(d)).cover_path or "")

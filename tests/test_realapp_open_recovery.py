@@ -446,3 +446,16 @@ def test_the_end_reached_while_a_reload_is_held_is_not_a_finish(tmp_path_factory
     assert r["reloaded"] and r["duration_after"] == pytest.approx(99.7, abs=1.5)
     # Reloaded where playback stopped, which is the new end: finishing there is right.
     assert r["time_pos_after"] == pytest.approx(r["eof_pos_while_held"], abs=2)
+
+
+@pytest.mark.parametrize("kind", ["multi", "single"])
+def test_a_book_with_macos_partners_goes_in_at_once_and_opens(kind, tmp_path_factory):
+    # Hidden names (Pryme, 2026-12-23): "._01.mp3" partners are never book audio. Such a
+    # book used to be kept pending as unreadable, so it went in 10 minutes late.
+    r = _run(f"hidden_partners_{kind}", tmp_path_factory)
+    assert r["inserted"] and r["inserted_after_s"] < 20
+    names = ["01.mp3", "02.mp3"] if kind == "multi" else []
+    assert r["db_files"] == names and r["player_files"] == names
+    assert r["duration"] == pytest.approx(80.0 if kind == "multi" else 40.0, abs=1.5)
+    assert r["opened"] and r["played"] and r["load_failures"] == []
+    assert r["player_duration"] == pytest.approx(r["duration"], abs=1.5)
