@@ -1,8 +1,9 @@
 # Plan: updating the open Library row by row (folder-watch spec 5.3, step 5 item 5)
 
-Written 2026-12-23 against `907e39a` (branch `feature/book-identity`). Not built: waiting for
-Pryme's OK. Replaces the short sketch under "The open Library" in
-`review/Spec_261222_folder_watch.md` 5.3.
+Written 2026-12-23 against `907e39a` (branch `feature/book-identity`). Approved by Pryme with
+changes and built the same day (`ee51f8c`, `490df44`): see "As built" at the end; where it
+differs from the plan above it, "As built" holds. Replaces the short sketch under "The open
+Library" in `review/Spec_261222_folder_watch.md` 5.3.
 
 ## What happens today
 
@@ -190,3 +191,66 @@ result, one operation).
 2. Should the closed Library also update row by row, so it reopens where it was? The plan
    leaves today's refresh on opening.
 3. A new book arriving in view: just appear (as the spec says now), or a brief sign?
+
+## As built (2026-12-23, `ee51f8c` and `490df44`)
+
+**Pryme's changes to the plan:**
+- **Pointer over the list:** no waiting for it to leave. Changes apply once the pointer has been
+  still for 2 s, with no button held and no scrolling, using the anchor. Clicks on the list are
+  ignored for 0.5 s after a pass that moved visible rows (`_click_block_until`, in the viewport
+  event filter). All changes wait, not only those touching visible rows: in a grid an insert
+  outside the view can still shift visible cells.
+- **At the top:** a list scrolled to the top stays at the top, whatever the anchor.
+- **Reordering:** one `layoutChanged` with `changePersistentIndexList` for the surviving books,
+  instead of `beginMoveRows` and a longest increasing subsequence. Order: remove runs, one
+  reorder if needed, insert runs (`BookModel.sync_filtered`).
+- **The other refreshes:** while the Library is open, Tags, Stats and Excluded Books refresh at
+  once (their panels can't be open with the Library, so nothing moves on screen);
+  `apply_current_state()` waits for the Library to close (it can restyle the window behind it).
+  The Library can't be opened in the empty state, so correction 5's first-book case is still
+  handled on close.
+- **`update_book_metadata`** uses `sync_filtered` (its own commit, `490df44`).
+- **Answers:** (1) as above; (2) the closed Library keeps today's refresh, and a change that
+  never got applied before the Library closed gets it too (`take_pending_changes`); (3) new
+  books just appear.
+
+**Where things live:** `BookModel.apply_book_changes` / `sync_filtered` / `book_for_id` (an
+id map, also used by the preloader at dispatch); `LibraryPanel.queue_scan_changes`,
+`_poll_pending_changes` (100 ms), `_capture_anchor` / `_restore_anchor`,
+`_apply_pending_changes`; `BookDelegate.rename_path`; `LibraryDB.get_visible_books_by_paths`;
+app `_on_small_scan_result` merges reports into `_settled_changes`, `_refresh_when_settled`
+hands them to the open Library.
+
+**Not done from the plan:** the loaded book's main cover and cover theme are not reloaded when a
+re-read changes its cover (item 4's last sentence). The Library row's cover is.
+
+**Known limit, as the plan said:** in a grid, a book inserted before the anchor shifts the
+anchor one cell, so it keeps its row but can change column; the pointer can end up over the
+neighbouring book. The 0.5 s click block covers a click in that moment.
+
+**Tests:** `tests/test_library_row_updates.py` (2400 random scan-like changes under
+`QAbstractItemModelTester` in Fatal mode, each compared with a fresh filter and sort; current
+row and selection on a real `QListView`; the no-match reset; the metadata edit).
+Real app (`rows_*` in `tests/realapp_driver.py`, 150 books): each view mode in Title sort, a
+search in List and 2 per row (a non-matching arrival stays out), 3 per row in Last added
+descending, the top case, a still pointer (applied after 2.2 s, clicks blocked then free), and
+the current book's folder removed (the current row moves to the next book). Every case: no
+reset, anchor y unchanged to the pixel, scroll still on a row boundary, current row and
+selection kept, order equal to a fresh sort.
+
+**Measured** (offscreen, which reads ~25% high; 5000 books, 50 folders copied in at once, one
+pass each time):
+
+| Mode | Title: pass ms | Last added ↓: pass ms | worst main-thread gap ms |
+|---|---|---|---|
+| List | 60 | 52 | 148 / 92 |
+| 1 per row | 40 | 44 | 50 / 68 |
+| 2 per row | 53 | 45 | 76 / 68 |
+| 3 per row | 47 | 64 | 98 / 100 |
+| Square | 46 | 66 | 75 / 74 |
+
+A pass splits into about 10 ms of DB and sort menu, 12-26 ms in the model and 15-30 ms of Qt
+layout (`doItemsLayout`, needed to put the anchor back). The worst gap covers the whole window
+from the scan's result to the repaint, including Tags/Stats/Excluded refreshes (8-14 ms).
+`FABULOR_SCALE=1 pytest -k 50_arrivals` reruns it.
+

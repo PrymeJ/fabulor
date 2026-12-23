@@ -828,7 +828,8 @@ is a strict xfail until then.
 #### The open Library
 
 **Superseded by the full plan, `review/Plan_261223_library_row_updates.md` (2026-12-23),
-waiting for Pryme's OK.** The sketch below is kept for history.
+built the same day (`ee51f8c`, `490df44`; see the plan's "As built").** The sketch below is kept
+for history.
 
 Not `LibraryPanel.refresh()`: that goes through `BookModel.set_books`, a model reset, which
 clears the selection and the current row. I haven't checked whether it keeps the scroll position
@@ -1048,22 +1049,22 @@ Real-app tests (the subprocess driver, real watcher, temp locations):
      (`_hold_files_reload`) and adopted when none is open; a Rescan reloads at once. While
      held, the tick saves the position converted into the new files, never the old files'
      seconds over the scan's conversion.
-   - **The list refresh** after a small scan is today's `library_panel.refresh()`, held while
-     the Library is open.
+   - **The list refresh** after a small scan is today's `library_panel.refresh()` while the
+     Library is closed; the open Library updates row by row (item 5).
    - **Real-app tests** (`tests/test_realapp_open_recovery.py`): the flagged copy with a 4 s
      pause ends with both files; a dropped and a failed insert request are made again; a
      recent book changed while closed is re-read at launch and an older one isn't; a re-read
      of the loaded book waits for Settings to close and lands at the converted position; a new
-     book waits for the open Library's refresh; a location added in Settings is watched and
-     dropped on removal; a playing multi-file book renamed in place is relinked within about
+     book appears in the open Library without a refresh (changed with item 5); a location
+     added in Settings is watched and dropped on removal; a playing multi-file book renamed in place is relinked within about
      1 s, before its next file, with no failed open. Item 3's and item 4's tests fail with
      their fixes reverted. `multifile_boundary` now stops the watcher: it tests the
      failed-open path, which the watcher otherwise heads off.
    - **Timing as built:** a folder event, or the first minute, gives a confirming snapshot 5 s
      after the change was seen. Past the first minute, growth that sends no event is seen at
      the 10 s cadence and confirmed 10 s later: up to about 20 s, not 16.
-5. The Library's row-by-row update: planned in `review/Plan_261223_library_row_updates.md`
-   (2026-12-23), waiting for Pryme's OK.
+5. The Library's row-by-row update: built 2026-12-23 (`ee51f8c`, `490df44`) from
+   `review/Plan_261223_library_row_updates.md` with Pryme's changes; see its "As built".
 6. Real-app tests, measurements (main-thread share while 50 folders copy in; worst frame gap
    during a burst, with and without an open Library), live checks for Pryme.
 

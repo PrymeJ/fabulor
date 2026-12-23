@@ -1,3 +1,33 @@
+## Session Summary — 2026-12-23 Session 4 — extract_cover, stale rows, the open Library row by row
+
+Branch `feature/book-identity`. Commits: `3cfb9b6` (extract_cover), `2f76e92` (stale rows),
+`ee51f8c` (Library rows), `490df44` (metadata edit), then docs.
+
+**extract_cover (`3cfb9b6`, Pryme's OK for player.py):** skips hidden files, so a `._01.mp3`
+partner is no longer picked as the first audio file.
+
+**Stale rows (`2f76e92`):** a single-file book that gained a file while Fabulor was closed has no
+`book_files` rows and failed every open ("no audio files in folder"). `open_check` has a new
+STALE result: several audio files and rows for none or only some of them. A failed open whose
+check is STALE, or OK with nothing loaded, asks the scanner to re-read that book
+(`REREAD_NOW`) and reloads it, once per open: at the converted guarded position if something was
+loaded, else at the saved position the scan converted. Real-app tests: added today and 10 days
+ago, at launch and picked from the Library, plus the rows-fixed-before-the-check case; all open
+at 30 s, playing. A stored file that is gone stays MISSING (a folder being moved away loses its
+files one by one), my reading of "rows don't match the folder", for Pryme to confirm.
+
+**Open Library row by row (`ee51f8c`, `490df44`):** built from the plan with Pryme's changes;
+details, tests and 5000-book timings in the plan's "As built". Remove runs, one `layoutChanged`
+reorder, insert runs; the anchor (pointer's book, else current, else first visible) keeps its
+place to the pixel; top stays top; with the pointer over the list, changes wait until it has
+been still 2 s, and clicks are ignored for 0.5 s after visible rows moved. Tags, Stats and
+Excluded Books refresh at once; `apply_current_state()` waits for the Library to close. The old
+"a new book waits for the open Library" test now checks the opposite. Not done: the loaded
+book's main cover isn't reloaded when a re-read changes it.
+
+The first full-suite run picked up in-progress edits from the working tree, so items 1 and 2
+were verified in a worktree at their own commit before pushing.
+
 ## Session Summary — 2026-12-23 Session 3 — Trial rescan, held reloads, hidden names, Library plan
 
 Branch `feature/book-identity`. Commits: `05f831b` (held reload), `907e39a` (hidden names), then
