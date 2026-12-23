@@ -637,6 +637,13 @@ def test_a_rescan_right_after_a_tag_edit_says_changed(tmp_path_factory):
     assert r["took_s"] >= 2.0
 
 
+def test_book_detail_on_a_book_not_loaded_shows_its_reread(tmp_path_factory):
+    r = _run("check_detail_reread", tmp_path_factory)
+    assert r["loaded_is_a"] and r["db_title"]
+    assert r["shown"], "the open panel shows the new title"
+    assert r["db_title2"] and r["while_editing"] == [True, "Typed"]
+
+
 def test_the_launch_pass_at_5000_books(tmp_path_factory):
     """Plan_261223 step 7. OFFSCREEN timings (they read ~25% high for widget work); the
     numbers are written to CHECK_SCALE_DUMP for the as-built notes."""

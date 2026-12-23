@@ -1010,6 +1010,41 @@ def main():
             out["samples"] = len(samples)
             out["advanced_s"] = round((samples[-1][1] or 0) - (samples[0][1] or 0), 1)
             mw.close()
+        elif kind == "detail_reread":
+            # Fix 2 (Pryme, 2026-12-23): Book Detail open on a book that isn't loaded shows
+            # its new title once its re-read lands, and leaves a field being edited alone.
+            from mutagen.id3 import ID3, TIT2
+
+            def retag(path, title):
+                tags = ID3()
+                tags.add(TIT2(encoding=3, text=title))
+                tags.save(os.path.join(path, "01.mp3"))
+            a = make_book("A - Loaded", 1, 30)
+            b = make_book("B - Detail", 1, 30)
+            ScannerWorker(str(db.db_path)).run_scan()
+            save_position(a, 1.0)
+            mw = start()
+            mw.change_check._launch_done = True
+            out["loaded_is_a"] = mw.current_file == a
+            retag(b, "Detail Title")
+            settle(1.0)                                 # past COPYING_RECENT_S
+            panel = mw.book_detail_panel
+            mw.panel_manager.open_book_detail({"path": b}, tab="stats", context="library")
+            wait_until(lambda: panel.isVisible(), 5)
+            out["db_title"] = wait_until(lambda: db.get_book(b).title == "Detail Title", 20)
+            out["shown"] = wait_until(lambda: panel._title_label.text() == "Detail Title", 5)
+            # A field being edited is left alone.
+            panel._enter_edit_mode()
+            settle(0.3)
+            panel._title_label.setText("Typed")
+            retag(b, "Second Title")
+            settle(1.0)
+            mw.change_check._last_single.clear()
+            mw.change_check.check_book(b)
+            out["db_title2"] = wait_until(lambda: db.get_book(b).title == "Second Title", 20)
+            settle(1.0)
+            out["while_editing"] = [panel._editing, panel._title_label.text()]
+            mw.close()
         elif kind == "scale":
             # Plan_261223 step 7: the launch pass on 5000 books, 600 of them changed, while a
             # book plays and the Library slides open and shut. The main thread's worst gap

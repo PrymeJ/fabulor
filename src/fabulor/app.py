@@ -3708,6 +3708,10 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         self._on_stale_reread_result(result)
         if self.current_file and self.current_file in result.get("reread", ()):
             self._on_loaded_book_reread(self.current_file)
+        detail = self.book_detail_panel._book_path
+        if (detail and detail != self.current_file and detail in result.get("reread", ())
+                and self.book_detail_panel.isVisible()):
+            self._on_detail_book_reread(detail)
         keys = ("relinked", "inserted", "reread", "flagged", "unflagged")
         if not any(result.get(k) for k in keys):
             return
@@ -3747,6 +3751,17 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         if self._cover_identity(path) != getattr(self, "_shown_cover_identity", None):
             logger.warning(f"[CHECK] loaded book's cover changed: reloading it")
             self._load_cover_art(path)
+
+    def _on_detail_book_reread(self, path):
+        """A book open in Book Detail, not the loaded one, was re-read: its header shows the
+        new values (the loaded book goes through _on_loaded_book_reread). Waits while an
+        animation runs; the panel itself leaves a field being edited alone."""
+        if not self.book_detail_panel.isVisible() or self.book_detail_panel._book_path != path:
+            return
+        if self.library_panel._ui_busy():
+            QTimer.singleShot(200, lambda: self._on_detail_book_reread(path))
+            return
+        self.book_detail_panel.on_book_reread(path)
 
     def _refresh_when_settled(self):
         if self._restore_flow_pending():
