@@ -290,6 +290,14 @@ class Config:
     def set_sleep_fade_duration(self, seconds):
         self.settings.setValue("sleep_fade_duration", seconds)
 
+    def get_sleep_fade_default_hint_done(self) -> bool:
+        """True once a fade default was set by right-click: the fade buttons' "Right-click
+        to set as default" tooltip has been learned and stops appearing (Pryme, 2026-12-23)."""
+        return self.settings.value("sleep_fade_default_hint_done", "false") == "true"
+
+    def set_sleep_fade_default_hint_done(self, done: bool):
+        self.settings.setValue("sleep_fade_default_hint_done", str(done).lower())
+
     def get_sprint_grace_mode(self):
         """Returns the last set sprint grace mode ('percentage', 'fixed', 'custom', 'none')."""
         return self.settings.value("sprint_grace_mode", "percentage")
