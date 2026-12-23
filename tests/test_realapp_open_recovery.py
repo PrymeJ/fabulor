@@ -459,3 +459,21 @@ def test_a_book_with_macos_partners_goes_in_at_once_and_opens(kind, tmp_path_fac
     assert r["duration"] == pytest.approx(80.0 if kind == "multi" else 40.0, abs=1.5)
     assert r["opened"] and r["played"] and r["load_failures"] == []
     assert r["player_duration"] == pytest.approx(r["duration"], abs=1.5)
+
+
+@pytest.mark.parametrize("case", ["recent_launch", "old_launch", "recent_pick", "old_pick",
+                                  "recent_late"])
+def test_a_book_without_rows_for_its_files_is_re_read_and_opens(case, tmp_path_factory):
+    # A single-file book that gained a second file while Fabulor was closed (Pryme,
+    # 2026-12-23): added today the launch re-read fixed the rows but left it unloaded; added
+    # 10 days ago it failed at every open until a Rescan. Now its failed open asks for a
+    # re-read of that book and reloads it at the saved position, which the scan converted.
+    r = _run(f"stale_rows_{case}", tmp_path_factory)
+    assert r["load_failures"] == ["no audio files in folder"]
+    # recent_late: the launch comparison fixed the rows before the check ran (result OK,
+    # nothing loaded); the others: the check finds the rows don't match (stale).
+    assert r["checks"] == (["ok"] if case == "recent_late" else ["stale"])
+    assert r["opened"] and r["played"]
+    assert r["db_files"] == 2 and r["duration"] == pytest.approx(89.8, abs=1.5)
+    assert r["time_pos"] == pytest.approx(30.0, abs=1.5)
+    assert not r["missing"] and r["stored"]["config"] == pytest.approx(30.0, abs=1.5)

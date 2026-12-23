@@ -645,6 +645,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         self._open_retry = OpenRetry(self.scanner, self)
         self._open_retry.resolved.connect(self._on_open_retry_resolved)
         self.scanner.small_scan_result.connect(self._on_small_scan_result)
+        self.scanner.finished.connect(self._on_stale_reread_full_scan)
         # The folder watcher (review/Spec_261222_folder_watch.md 5.3). Started by the launch
         # scan (_start_folder_watch), held until that scan ends; stopped in closeEvent.
         from .library.folder_watch import FolderWatcher
@@ -2387,6 +2388,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
                     self._begin_select_retry(path)
                 return False
             self._cancel_open_wait()
+            self._stale_reread_tried = None          # a new open: one re-read allowed
 
         self._dismiss_eof_prompt()
         if self._post_revert_banner_pending and not reload:
@@ -3111,6 +3113,10 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         self._pending_failed_check = None
         self._player_book = None
         self._relinked_since_load = set()
+        # The book whose failed open has already asked for a re-read (open_check.STALE):
+        # once per open. Cleared by a pick, a launch load and a Restart, not by the reload.
+        self._stale_reread_tried = None
+        self._stale_reread_token = 0
         # (book_id, file names) the loaded book was last reloaded for after its files
         # changed: at most one reload per change (_adopt_new_files).
         self._files_reloaded_for = None
@@ -3481,6 +3487,13 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             self._drive_unavailable(book_id, self.current_file)
         elif result == open_check.MISSING:
             self._begin_current_retry("reload", playing, seek_target)
+        elif (self._stale_reread_tried != book_id
+              and (result == open_check.STALE
+                   or (result == open_check.OK and self._player_layout() is None))):
+            # STALE: the rows don't match the folder. OK with nothing loaded: they did when
+            # the player resolved the folder, and a scan (the launch comparison) has fixed
+            # them since. Either way a re-read of this one book, then a reload.
+            self._begin_stale_reread(book_id, playing, seek_target, reason)
         elif book_id in self._relinked_since_load:
             # The check passes because a relink landed first: reload once, don't flag.
             self._relinked_since_load.discard(book_id)
@@ -3491,9 +3504,91 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             self._update_status_banner_ui(text=f"Failed to load: {reason.rstrip('.')}.",
                                           show_banner=True, auto_hide=True)
 
+    # --- A failed open whose rows don't match the folder (open_check.STALE) ---------------
+    #
+    # A folder with several audio files but no book_files rows (a single-file book that
+    # gained a file while Fabulor was closed), or rows for only some of them: the player
+    # can't open it. Ask the scanner to re-read that one book, then reload it, once per open
+    # (Pryme, 2026-12-23). The wait is an _open_intent of kind "reread", so it counts as
+    # waiting (Play/Pause flips "playing", a pick cancels it) and files_changed converts the
+    # guarded position when something was loaded (_adopt_new_files' waiting branch).
+
+    _STALE_REREAD_TIMEOUT_MS = 60_000
+
+    def _begin_stale_reread(self, book_id, playing, seek_target, reason):
+        from .library.scanner import REREAD_NOW
+        self._stale_reread_tried = book_id
+        self._stale_reread_token += 1
+        token = self._stale_reread_token
+        self._open_intent = {"token": None, "reread_token": token, "kind": "reread",
+                             "book_id": book_id, "path": self.current_file,
+                             "playing": playing, "seek_target": seek_target,
+                             "loaded": self._player_layout() is not None, "reason": reason}
+        logger.warning(f"[OPEN-REREAD] book_id={book_id} path={self.current_file!r}: its "
+                       f"files don't match the stored rows; re-reading "
+                       f"(loaded={self._open_intent['loaded']})")
+        self._update_status_banner_ui(text="Reading the book's files…", show_banner=True,
+                                      auto_hide=False)
+        self.scanner.start_small(wait=False, flag_gone=False,
+                                 reread={self.current_file: REREAD_NOW})
+        QTimer.singleShot(self._STALE_REREAD_TIMEOUT_MS,
+                          lambda: self._stale_reread_done(token, None))
+
+    def _stale_reread_intent(self, token=None):
+        intent = self._open_intent
+        if intent is None or intent["kind"] != "reread":
+            return None
+        if token is not None and intent["reread_token"] != token:
+            return None
+        return intent
+
+    def _on_stale_reread_result(self, result):
+        intent = self._stale_reread_intent()
+        if intent is None:
+            return
+        if intent["path"] in result.get("reread", []):
+            self._stale_reread_done(intent["reread_token"], True)
+        elif intent["path"] in result.get("reread_skipped", []):
+            self._stale_reread_done(intent["reread_token"], False)
+
+    def _on_stale_reread_full_scan(self, _processed=0, cancelled=False):
+        """A Rescan re-reads every book: if one finished meanwhile, the rows are fresh."""
+        intent = self._stale_reread_intent()
+        if intent is not None and not cancelled:
+            self._stale_reread_done(intent["reread_token"], True)
+
+    def _stale_reread_done(self, token, ok):
+        """``ok``: True re-read, False skipped (still copying), None timed out."""
+        intent = self._stale_reread_intent(token)
+        if intent is None:
+            return                                   # resolved, cancelled or moved on
+        self._open_intent = None
+        self._dismiss_status_banner()
+        book_id = intent["book_id"]
+        if book_id != self._current_book_id():
+            self._release_open_guard(write=True)
+            return
+        if not ok:
+            logger.warning(f"[OPEN-REREAD] book_id={book_id} not re-read (ok={ok})")
+            self._end_failed_open()
+            self._update_status_banner_ui(
+                text=f"Failed to load: {intent['reason'].rstrip('.')}.", show_banner=True,
+                auto_hide=True)
+            return
+        if intent["loaded"] and self._open_guard is not None:
+            pos = self._open_guard["pos"]            # converted by _adopt_new_files
+        else:
+            # Nothing was loaded, so there was nothing to convert from: the saved position,
+            # which the scan converted into the new files when it wrote them.
+            pos = self._stored_position(book_id)
+        logger.warning(f"[OPEN-REREAD] book_id={book_id} re-read; reloading at {pos:.1f}")
+        self._reload_current(self.current_file, intent["playing"], pos,
+                             seek_target=intent.get("seek_target"))
+
     def _on_small_scan_result(self, result):
         """A small scan changed something: refresh the lists once animations and panels
         have settled (spec section 5). The path swap itself already happened."""
+        self._on_stale_reread_result(result)
         if not any(result.get(k) for k in
                    ("relinked", "inserted", "reread", "flagged", "unflagged")):
             return
@@ -3530,6 +3625,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         relinks before the window is shown."""
         self.current_file = path
         self._note_player_load(path)
+        self._stale_reread_tried = None              # a new open: one re-read allowed
         # Seed the saved position the way _restore_position reads it (config, then the
         # DB): if this load fails, the failed-open guard must hold it, not 0.0.
         self._last_saved_pos = self._stored_position(self._current_book_id())
@@ -5297,6 +5393,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         # fresh restart-from-0 of this book — see the same guard in
         # _on_book_selected_from_library.
         self._last_pause_timestamp = None
+        self._stale_reread_tried = None              # a new open: one re-read allowed
         # EOF-restart reloads the same book with no library animation and no
         # switch begin(); phase is IDLE (in_deadzone False) so no deadzone to clear.
         self._note_player_load(self.current_file)

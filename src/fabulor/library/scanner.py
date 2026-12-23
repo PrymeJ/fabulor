@@ -88,6 +88,12 @@ _RSYNC_TEMP = re.compile(r'^\..+\.[A-Za-z0-9]{6}$')    # rsync's hidden ".name.X
 ABANDONED_TEMP_S = 600.0
 
 
+# A re-read request's snapshot meaning "read it now, whatever its snapshot", as long as it has
+# audio and no copy is in progress: the app's re-read of a book that failed to open because
+# its stored rows don't match its folder (open_check.STALE).
+REREAD_NOW = "*"
+
+
 def is_temporary_name(name):
     """A name a copy writes under before renaming the file into place. Used only to tell
     that a copy is still in progress (folder_snapshot); whether a file belongs to the book
@@ -193,7 +199,11 @@ def merge_small_requests(queued, new):
     return {"locations": locations, "ready": {**queued["ready"], **new["ready"]},
             "wait": queued["wait"] or new["wait"],
             "flag_gone": max(queued["flag_gone"], new["flag_gone"], key=_FLAG_RANK.get),
-            "reread": {**queued.get("reread", {}), **new.get("reread", {})},
+            # An app re-read (REREAD_NOW) isn't replaced by a watcher's snapshot.
+            "reread": {p: (REREAD_NOW if REREAD_NOW in (queued.get("reread", {}).get(p),
+                                                        new.get("reread", {}).get(p)) else snap)
+                       for p, snap in {**queued.get("reread", {}),
+                                       **new.get("reread", {})}.items()},
             "compare_recent": queued.get("compare_recent", False)
             or new.get("compare_recent", False)}
 
@@ -424,8 +434,8 @@ class ScannerWorker(QObject):
             if path not in known_paths or path in flagged:
                 continue                  # gone from the DB, or handled as a flagged book
             state = self._folder_state(Path(path))
-            if (state is not None and state[0] and not state[3] and snap is not None
-                    and state[2] == snap):
+            if (state is not None and state[0] and not state[3]
+                    and (snap == REREAD_NOW or (snap is not None and state[2] == snap))):
                 asked.append(Path(path))
             else:
                 result["reread_skipped"].append(path)

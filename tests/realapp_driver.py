@@ -1011,6 +1011,67 @@ def main():
                                for f in (mw.player._virtual_timeline or [])]
         out["load_failures"] = failures
 
+    elif scenario.startswith("stale_rows_"):
+        # A single-file book that gained a second file while Fabulor was closed has no
+        # book_files rows, so the player can't open its folder (Pryme, 2026-12-23).
+        # stale_rows_<age>_<how>: age recent (added today: the launch comparison re-reads it)
+        # or old (added 10 days ago: nothing re-reads it); how launch (the last book) or pick
+        # (picked from the Library after another book loaded at launch).
+        # stale_rows_recent_late: launch, with the failed open's check held until the launch
+        # comparison has re-read the book, so the check finds the rows fixed (result OK) with
+        # nothing loaded.
+        age, how = scenario[len("stale_rows_"):].split("_")
+        if how == "late":
+            import fabulor.app as app_mod
+            real_check = app_mod.run_check_async
+
+            def late_check(db_, path, token, callback, files=True):
+                def go(tries=0):
+                    if len(db.get_book_files(path)) == 2 or tries > 300:
+                        real_check(db_, path, token, callback, files)
+                    else:
+                        QTimer.singleShot(50, lambda: go(tries + 1))
+                go()
+
+            app_mod.run_check_async = late_check
+        a = make_book("A - Grown", 1, 60)
+        ScannerWorker(str(db.db_path)).run_scan()
+        if age == "old":
+            with db._get_conn() as conn:
+                conn.execute("UPDATE books SET date_added = datetime('now', '-10 days') "
+                             "WHERE path = ?", (a,))
+        book_id = save_position(a, 30.0)
+        if how == "pick":
+            save_position(other, 20.0)             # B loads at launch
+        write_mp3(os.path.join(a, "02.mp3"), 30)    # gained while closed
+        mw = start(wait_launch_scan=False)
+        failures = []
+        mw.player.load_failed.connect(failures.append)
+        checks = []
+        real_checked = mw._on_failed_open_checked
+        mw._on_failed_open_checked = lambda t, r, *a: (checks.append(r), real_checked(t, r, *a))
+        if how == "pick":
+            wait_until(lambda: mw.current_file == other
+                       and mw.player.time_pos is not None, 15)
+            settle(1)
+            mw._on_book_play_requested(a)
+        out["opened"] = wait_until(
+            lambda: mw.current_file == a and len(mw.player._virtual_timeline or []) == 2
+            and mw._open_guard is None and mw._reload_pending is None
+            and mw._open_intent is None and mw.player.time_pos is not None
+            and not mw.player.is_seeking, 40)
+        settle(1.5)
+        out["load_failures"] = failures
+        out["checks"] = checks
+        out["time_pos"] = mw.player.time_pos
+        out["duration"] = mw.player.duration
+        out["db_files"] = len(db.get_book_files(a))
+        out["missing"] = db.is_book_missing(a)
+        out["stored"] = stored(book_id)
+        if mw.player.pause:
+            mw.toggle_play_pause()
+        out["played"] = wait_playing(mw)
+
     elif scenario == "watch_new_book_library_open":
         # Item 7: a book copied in shows up; the list refresh waits while the Library is open.
         mw = start()

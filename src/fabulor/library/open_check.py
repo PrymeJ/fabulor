@@ -9,6 +9,12 @@ that exists proves nothing.
   OK          — the folder can be listed and holds audio (and, with ``files=True`` and more
                 than one audio file in it, every stored ``book_files`` path exists);
   MISSING     — it can't be listed, holds no audio, or a stored file is gone;
+  STALE       — with ``files=True``: the folder holds more than one audio file and the stored
+                ``book_files`` rows are none of them, or only some (files were added, or the
+                book was read as a single file). A re-read fixes it (Pryme, 2026-12-23); the
+                player can't open a multi-file folder without rows. A stored file that is gone
+                stays MISSING: a folder being moved away loses its files one by one, and a
+                re-read then would shrink its rows so the copy could no longer relink.
   UNREACHABLE — the book's location can't be reached (root gone, unlistable, or empty on a
                 different filesystem than recorded — the scanner's empty-location rule). Its
                 books must never be flagged missing.
@@ -22,6 +28,7 @@ from .relink import is_under
 
 OK = "ok"
 MISSING = "missing"
+STALE = "stale"
 UNREACHABLE = "unreachable"
 
 AUDIO_EXTS = {'.m4b', '.mp3', '.flac', '.m4a'}   # same set as ScannerWorker.AUDIO_EXTS
@@ -81,6 +88,10 @@ def check_inputs(inputs, path, files=True):
         for file_path in inputs["files"]:
             if not os.path.exists(file_path):
                 return MISSING
+        on_disk = {os.path.normpath(str(f)) for f in audio}
+        stored = {os.path.normpath(p) for p in inputs["files"]}
+        if not stored or stored < on_disk:
+            return STALE
     return OK
 
 
