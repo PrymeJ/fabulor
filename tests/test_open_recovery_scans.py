@@ -111,6 +111,8 @@ def test_a_small_scan_refresh_waits_for_animations_and_panels(monkeypatch):
     mw._settled_refresh_pending = False
     mw._restored_path = None                 # no launch restore waiting (spec 5.2)
     mw._launch_restore_path = None
+    mw.change_check.is_active = lambda: False   # no launch change check running
+    mw._settled_since = 0.0
     busy = [True]
     library_open = [False]
     mw.library_panel._preload_paused = lambda: busy[0]
