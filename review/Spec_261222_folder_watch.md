@@ -520,6 +520,215 @@ until a Rescan or the step 5 watcher (4.3, existence check while absent).
 - also: a book picked during the scan isn't replaced by the restore; Rescan during it drops the
   restore; quitting during it exits cleanly; the startup flow animation isn't interrupted.
 
+### 5.3 Step 5 plan: the watcher (proposed 2026-12-23, awaiting Pryme's OK)
+
+**Main purpose (Pryme):** a book copied into a location appears in the Library without a Rescan.
+Pryme copies with Dolphin; other people may use anything (a file manager, `cp`, rsync, a browser
+download, a torrent client). Renames, moves and deletes ride on the same machinery, through
+the small scan.
+
+**Split of work.** A `FolderWatcher` object on the main thread owns the watches, the timers and
+the per-folder state. Everything that touches the disk outside the watch calls (folder snapshots,
+existence checks) runs as a `QThreadPool` task and reports back to the main thread; nothing
+there opens the database. Database work stays in the scanner (small scans on the scanner thread,
+as built). So a long copy never occupies the scanner: the watcher waits, the scanner only runs
+once a folder is ready.
+
+#### What is watched, and when watches change
+
+Every `addPath` is preceded by `removePath` for the same path: a renamed and recreated folder
+leaves Qt holding a dead watch whose `addPath` returns False (4.3).
+
+- **Location roots.** Added for every reachable location when the launch scan finishes (so the
+  launch scan and the watcher's first scan don't both run at startup); for a location added in
+  Settings, right after `add_scan_location`; for an absent location when it returns. Removed when
+  the location is removed in Settings; when the root's own event shows it gone (the root no
+  longer lists), which starts the existence check below; and at quit.
+- **Unknown folders still empty or being written** (not in `books`, found under a root).
+  Added when a scan reports such a folder as not ready. Removed when it is inserted or relinked,
+  when it vanishes, when it is judged not to be a book (unchanged, no audio, not empty), when an
+  empty one has stayed empty for 30 minutes (Dolphin's "New Folder" may wait a while for a
+  drag), when its location is removed, and for a book kept pending (below) after an hour. A
+  folder's watch only gives early notice of a new file inside it; the snapshots decide.
+- **Never the known book folders**, including books the watcher added a moment ago (the
+  re-check below polls those instead).
+
+Count: one watch per location plus one per folder in flight. 50 folders copied at once is 52
+watches, far below the inotify limit (`max_user_watches`, 8192 or more).
+
+#### Events to scans
+
+- `directoryChanged` on a root restarts one 1 s debounce shared by all roots (a move between
+  locations becomes one scan), then requests a small scan of the roots that fired.
+- `directoryChanged` on a tracked folder only moves its next snapshot up (see the timing below).
+- **The watcher's small scans don't wait.** `start_small(locations, ready=..., wait=False)`:
+  the scan lists the roots, relinks fingerprint matches at once (the rename case: the playing
+  book's paths swap within about 2 s of the rename), re-reads flagged books found again, inserts
+  only the folders the watcher has passed as ready (re-checking each one's snapshot against the
+  watcher's, inserting only on a match), and reports every other unknown folder back as
+  `unsettled` without waiting. The watcher tracks those. The scan's own settle wait stays for
+  the callers without a watcher (the failed-open retry, the launch scan).
+- **Flagging gone rows** keeps the 30 s rule (section 3, step 4): a watcher scan flags gone rows
+  only when the watcher tracks no unknown folder, or a row has been gone for 30 s. Otherwise it
+  reports them, and the watcher requests a flagging scan at the 30 s mark if still needed.
+- Scans coalesce in the scanner's queue (built); a Rescan still stops a small scan.
+
+#### When a new folder is finished (Pryme's rule)
+
+**Two snapshots about 5 s apart are the same.** The snapshot is every entry in the folder:
+`(name, is_dir, size, mtime_ns)` for all files, any extension, plus subfolder names. That's not
+`content_sig`, which keeps only audio and images: with it, a multi-file book copying its next
+file under a temporary name would look finished. `content_sig` stays what it is, for matching.
+
+- **Temporary files mean unfinished**: names ending in `.part`, `.crdownload`, `.tmp`, `.partial`,
+  `.download`, `.filepart`, `.!qB`, `.opdownload`, and rsync's hidden `.<name>.<6 chars>`.
+  `.fuse_hidden…` files are **not** temporary: they are deleted files the FUSE drive couldn't
+  remove (5.1), so they are ignored altogether.
+- **Abandoned temporary files:** one whose mtime is more than **10 minutes** old no longer blocks
+  the folder, which is then judged by its other files. 10 minutes is well past any pause a
+  running copy makes between writes (a spun-down USB drive wakes in seconds), and short enough
+  that a copy cancelled halfway (Dolphin leaves its `.part` behind) doesn't hide the files that
+  did arrive for long. A copy resumed later is caught by the re-check, or by a Rescan.
+- **A fingerprint match still skips the wait** (4.1, unchanged).
+- **The existing small scan gets the same rule:** full snapshot, temporary files, the 10-minute
+  limit, and `SETTLE_INTERVAL_S` 2 s → 5 s. That matters to the failed-open retry and the launch
+  scan only when a copy is running at the time; their own book relinks in the first pass, before
+  any waiting.
+
+#### Still wrong after that
+
+- **Audio that can't be read, or has no length:** not inserted. The folder stays tracked (with
+  its watch) as *pending*, and is tried again when it changes, for up to an hour. The full
+  Rescan is unchanged and still inserts such a folder as today (question 3).
+- **The re-check:** for **10 minutes** after the watcher inserts a book, its folder is
+  snapshotted every 30 s (polled, not watched: it's a known folder now). If it changed and then
+  holds still (the same two-snapshot rule), the book is re-read: tags, duration and `book_files`
+  rebuilt, same id (the re-read path flagged books already use). Why: a copy can pause longer
+  than the snapshot gap while it waits on something other than the disk. Dolphin's "file already
+  exists" question waits for an answer, and a second batch of files may follow from another
+  source. The book then went in with only its first files. 10 minutes covers those. After that,
+  a change inside a known folder waits for a Rescan, as today.
+
+#### Timing: how soon a book appears
+
+Each folder being copied is snapshotted every 5 s for its first minute, then every 10 s while it
+keeps changing (a long copy of a big book shouldn't stat hundreds of files every 5 s for twenty
+minutes). A directory event inside it, or the first unchanged snapshot, brings the confirming
+snapshot to 5 s later, whatever the back-off. From the last byte written:
+- the next snapshot sees the change: up to 5 s (10 s after the first minute);
+- the confirming snapshot: 5 s later;
+- the scan: listing and tags, 0.3-0.6 s on Pryme's drive (5.2 measurements);
+- the Library update: as soon as no animation runs.
+
+**About 6-11 s typically, up to about 16 s after a copy longer than a minute.** One snapshot task
+covers every tracked folder in turn, so 50 folders don't put 50 tasks in the pool. Snapshots
+stat files only; they don't read or decode them.
+
+#### The open Library
+
+Not `LibraryPanel.refresh()`: that goes through `BookModel.set_books`, a model reset, which
+clears the selection and the current row. I haven't checked whether it keeps the scroll position
+(its comment claims a `layoutChanged`, the code resets). The watcher's changes go in row by row:
+
+- **Inserted** books: `beginInsertRows` at the book's place in the current sort, only if it
+  matches the current search. **Removed** (flagged missing) books: `beginRemoveRows`.
+  **Relinked** books are already updated in place (`on_book_relinked`, built).
+- **Kept:** search text, sort, the current (keyboard) row and the selection, which follow their
+  books through inserts and removes. Scroll: the first visible book and its offset are recorded
+  before the change and put back after, so a book sorting in above the view doesn't push the
+  list down. A removed current book hands the current row to the next one.
+- **Nothing during an animation:** changes wait while `_ui_busy()` holds (theme fade, flow
+  animation, panel slide) or the Library's own scroll/slide runs, then go in together.
+- **What Pryme sees:** a new book appears in its sorted place without animation, its cover
+  loading like any row's. A book whose folder was deleted disappears from the list (it's flagged
+  missing). The sort box gains "Progress"/"Finished" only through the usual rebuild. With the
+  Library closed nothing is done: it refreshes on open, as it does today.
+- Tags and Stats don't change: a new book has no history.
+
+#### The playing book
+
+- **Renamed or moved on the same filesystem:** a root event → 1 s debounce → a small scan
+  whose first pass relinks it → paths swapped in place, playback untouched (built).
+  About 1.5-2.5 s in all. The failed-open retry still covers a file open in that gap: its own
+  small scan coalesces with the watcher's in the scanner's queue, and its check passes once the
+  relink lands (5.0, built).
+- **Deleted:** gone from the listing → flagged after the 30 s rule → it keeps playing (5.1);
+  its next failed file open runs the retry, which finds no relink, shows the banner and unloads.
+  On the FUSE drive, a folder left behind holding only `.fuse_hidden…` files still lists, so it
+  isn't flagged until that open fails (as built).
+
+#### Bursts
+
+- **50 folders added at once:** one debounce, one scan; 50 tracked folders, one snapshot task per
+  tick for all of them; folders ready in the same tick go in one scan, one transaction and one
+  Library update. Folders finishing at different times go in a few scans; the Library update
+  waits for any running animation in between.
+- **A whole location moved or renamed:** its root's watch reports it and the root no longer
+  lists, so the location is absent: its books are left alone (never flagged) and the existence
+  check starts. Pointing Fabulor at the new place stays a Settings action.
+- **All books moved from one location to another on the same filesystem:** every folder is a
+  fingerprint match, so the first pass relinks them all in one transaction; the Library updates
+  them in place, with no inserts or removes.
+
+#### A location that goes away and returns
+
+When a root stops listing (unmounted drive, renamed or deleted location), its watch is removed
+and an existence check runs every 10 s on a pool thread (a stat on a dead FUSE mount can hang, so
+never on the main thread). It runs only while some location is absent. When the root lists again:
+`removePath` + `addPath`, then a small scan of that location.
+
+#### A real check on Pryme's NTFS drive, before building the rest
+
+A probe script, `tools/watch_probe.py`: it watches a given folder and every folder created inside
+it, logs each Qt event with a millisecond timestamp, and lists new folders every 100 ms (names
+and sizes). Run on the FUSE NTFS mount for:
+1. a new folder; a file added to it; a rename; a delete; a move between the two locations;
+2. **a multi-file book copied in with Dolphin**, recording every file name that appears on the
+   way (temporary names, the order files arrive in, the gaps between them).
+
+I can run the scripted part (1) in a scratch folder on the drive if Pryme agrees; the Dolphin
+copy (2) needs Pryme. Its results set the temporary-name list, the 5 s gap and the debounce.
+
+#### Tests
+
+Unit tests (fake clock and fake snapshots): the finished rule, temporary and abandoned files,
+`.fuse_hidden` ignored, back-off, pending and its hour, the re-check window, watch add/remove
+always preceded by a remove, the 30 s flag rule in watcher scans.
+
+Real-app tests (the subprocess driver, real watcher, temp locations):
+- a slow copy (one file written over 15 s): appears once, with its full duration;
+- a pause longer than the snapshot gap (10 s between two files): inserted after the first,
+  re-read with both;
+- the next file under a temporary name (`02.mp3.part` growing, then renamed): not inserted
+  until the rename;
+- a folder that starts empty and gets files 8 s later: appears;
+- a rename while playing (a multi-file book): keeps playing, crosses its next file, no banner;
+- an open Library keeps its scroll position, current row, selection and search when a book sorts
+  in above the view, and when one below is removed;
+- also: 50 folders at once; a root renamed and recreated (the dead watch); a location absent
+  and back; unreadable audio kept pending; an abandoned `.part` past a shortened limit; a
+  deleted book flagged after the 30 s rule.
+
+#### Order of work, once approved
+
+1. The probe on the real drive (above), and its results recorded here.
+2. The snapshot rule in the small scan (full snapshot, temporary files, 5 s), with its tests.
+3. `start_small(..., ready, wait=False)` and the watcher's flagging rule in the scanner.
+4. `FolderWatcher`: roots, debounce, tracked folders, snapshots, pending, the re-check, the
+   existence check; wired to Settings' add/remove.
+5. The Library's row-by-row update.
+6. Real-app tests, measurements (main-thread share while 50 folders copy in; worst frame gap
+   during a burst, with and without an open Library), live checks for Pryme.
+
+#### Questions for Pryme
+
+1. Is 10 minutes right for both the abandoned-temporary-file limit and the re-check window?
+2. Should a new book show any sign it just arrived in the Library (a brief highlight), or just
+   appear? The plan says just appear.
+3. Should the full Rescan also hold back a folder whose audio can't be read? The plan leaves the
+   Rescan as it is.
+4. May I run the probe's scripted part in a scratch folder on the NTFS drive?
+
 ## 6. Cover-theme stutter and storing extracted values
 
 Measured from Pryme's own `[STUTTER-TRACE]` logs (2026-12-21, live): `build_cover_theme` took 10ms
