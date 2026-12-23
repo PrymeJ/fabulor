@@ -865,7 +865,6 @@ def main():
 
     elif scenario.startswith("check_"):
         # The change check (review/Plan_261223_change_aware_rescan.md sections 1 and 7).
-        import shutil
         import threading
         from fabulor.library import freshness
         freshness.COPYING_RECENT_S = 0.5      # files written by the scenario aren't "copying"
@@ -1138,7 +1137,6 @@ def main():
 
     elif scenario.startswith("rescan_"):
         # The change-aware Rescan and its banner (Plan_261223 section 2).
-        import shutil
         from PySide6.QtCore import QEvent, Qt
         from PySide6.QtGui import QFont, QFontDatabase, QFontMetrics
         from fabulor.library import freshness
