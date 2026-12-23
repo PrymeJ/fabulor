@@ -248,7 +248,13 @@ class WatchCore:
             mentioned.add(path)
             if path in self._tracks:
                 self._drop(path, "inserted")
-        self.start_rechecks(result.get("inserted", []))
+        for path in result.get("reread", []) + result.get("unflagged", []):
+            mentioned.add(path)
+            if path in self._tracks:
+                self._drop(path, "re-read" if path in result.get("reread", []) else "unflagged")
+        # Re-read books get the re-check too (Pryme, 2026-12-23): a flagged book coming back
+        # as a copy can be read before its last files arrive, like a new one.
+        self.start_rechecks(result.get("inserted", []) + result.get("reread", []))
         for path in result.get("held", []):
             mentioned.add(path)
             if path in self._tracks:

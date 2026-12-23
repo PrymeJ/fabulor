@@ -480,3 +480,15 @@ def test_the_qt_shell_turns_a_new_folder_into_one_scan(tmp_path):
     assert scanner.calls == [{"locations": [str(loc)], "ready": {}, "wait": False,
                               "flag_gone": None}]
     assert app is not None
+
+
+def test_re_read_books_are_dropped_and_re_checked():
+    """Pryme, 2026-12-23: a flagged book coming back as a copy is re-read once settled; it
+    must get the re-check, like an inserted one."""
+    core = _core()
+    core.fs.states[BOOK] = _state()
+    _tracked(core)
+    core.on_scan_result({"reread": [BOOK]})
+    assert BOOK not in core._tracks and BOOK in core._rechecks
+    core.on_scan_result({"unflagged": [LOC + "/B"]})
+    assert LOC + "/B" not in core._rechecks, "unchanged: nothing to re-check"

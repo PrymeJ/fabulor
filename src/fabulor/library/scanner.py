@@ -314,7 +314,7 @@ class ScannerWorker(QObject):
         flagged = db.get_missing_book_paths()
         result = {"relinked": [], "inserted": [], "reread": [], "flagged": [],
                   "held": [], "unsettled": [], "pending": [], "gone_unflagged": [],
-                  "snapshots": {}}
+                  "snapshots": {}, "unflagged": []}
 
         listed, skipped, new_dirs, reread_dirs, walked = self._list_locations(
             db, locations, known_paths, flagged)
@@ -340,9 +340,29 @@ class ScannerWorker(QObject):
                 rest.append(folder)
                 previous[str(folder)] = (snap, unfinished)
 
+        # A flagged book found again (spec 3.1): unflagged at once if its fingerprint is the
+        # stored one (the same files came back: a remount, a move back). Otherwise it may be
+        # a copy still being written (Pryme, 2026-12-23: a re-read of the first of two files
+        # kept the book at 30 s), so it settles like a new folder and is re-read after.
+        stored_sigs = db.get_content_sig_map([str(d) for d in reread_dirs])
+        reread_later = []
+        for folder in reread_dirs:
+            state = self._folder_state(folder)
+            if state is None:
+                continue
+            _has_audio, sig, snap, unfinished = state
+            if sig and not unfinished and stored_sigs.get(str(folder)) == sig:
+                db.set_book_missing(str(folder), False)
+                result["unflagged"].append(str(folder))
+                logger.warning(f"[SMALL-SCAN] {str(folder)!r} is back, unchanged; unflagged")
+            else:
+                reread_later.append(folder)
+                rest.append(folder)
+                previous[str(folder)] = (snap, unfinished)
+
         processed = 0
-        reread = {str(d) for d in reread_dirs}
-        done, n = self._small_batch(db, first + reread_dirs, known_paths, reread, result)
+        reread = {str(d) for d in reread_later}
+        done, n = self._small_batch(db, first, known_paths, set(), result)
         processed += n
         if not done:
             return self._small_end(result, processed, True)
@@ -355,7 +375,8 @@ class ScannerWorker(QObject):
         result["snapshots"] = {p: previous[p][0] for p in unsettled if p in previous}
         if stopped:
             return self._small_end(result, processed, True)
-        done, n = self._small_batch(db, settled, known_paths, set(), result)
+        done, n = self._small_batch(db, settled, known_paths,
+                                    {str(d) for d in settled} & reread, result)
         processed += n
         if not done:
             return self._small_end(result, processed, True)

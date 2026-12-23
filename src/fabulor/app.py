@@ -3436,7 +3436,8 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
     def _on_small_scan_result(self, result):
         """A small scan changed something: refresh the lists once animations and panels
         have settled (spec section 5). The path swap itself already happened."""
-        if not any(result.get(k) for k in ("relinked", "inserted", "reread", "flagged")):
+        if not any(result.get(k) for k in
+                   ("relinked", "inserted", "reread", "flagged", "unflagged")):
             return
         if self._settled_refresh_pending:
             return

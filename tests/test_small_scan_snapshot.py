@@ -380,3 +380,65 @@ def test_requests_queued_behind_a_running_scan_run_once_with_what_they_asked(tmp
     assert _wait_for(lambda: results and not scanner.is_running())
     _wait_for(lambda: False, ms=300)
     assert runs == [{"locations": [str(loc)], "ready": {str(d): snap}, "wait": False}]
+
+
+# --- a flagged book that comes back (Pryme, 2026-12-23) ---------------------------------
+
+def _flagged_then_back(tmp_path, same_files):
+    """Book A (two 40 s files) flagged missing, its folder gone, then back: the same files
+    (moved back, mtimes kept), or a fresh copy holding only its first file so far."""
+    import shutil
+    db, loc, (a, _b) = _library(tmp_path)
+    away = tmp_path / "away"
+    shutil.move(str(a), str(away))
+    db.mark_books_missing([str(a)])
+    if same_files:
+        shutil.move(str(away), str(a))
+    else:
+        a.mkdir()
+        _write_mp3(a / "01.mp3", 40)
+    return db, a
+
+
+def test_a_flagged_book_back_unchanged_is_unflagged_at_once(tmp_path):
+    db, a = _flagged_then_back(tmp_path, same_files=True)
+    files = db.get_book_files(str(a))
+    worker = _small(db, wait=False)
+    got = _results(worker)
+    worker.run_small_scan()
+    assert got[0]["unflagged"] == [str(a)] and got[0]["reread"] == []
+    assert not db.is_book_missing(str(a))
+    assert db.get_book_files(str(a)) == files
+
+
+def test_a_flagged_book_coming_back_as_a_copy_is_not_read_half_copied(tmp_path):
+    """Pryme's run: the book flagged, its folder recreated with one 30 s file, a second file
+    4 s later: the library stayed at 30 s. A no-wait scan now reports it unsettled."""
+    db, a = _flagged_then_back(tmp_path, same_files=False)
+    worker = _small(db, wait=False)
+    got = _results(worker)
+    worker.run_small_scan()
+    assert got[0]["unsettled"] == [str(a)]
+    assert got[0]["reread"] == [] and got[0]["unflagged"] == []
+    assert db.is_book_missing(str(a))
+    _write_mp3(a / "02.mp3", 40)                        # the copy finishes
+    snap = folder_snapshot(a, AUDIO)[1]
+    worker = _small(db, ready={str(a): snap}, wait=False)
+    got = _results(worker)
+    worker.run_small_scan()
+    assert got[0]["reread"] == [str(a)]
+    assert not db.is_book_missing(str(a))
+    assert len(db.get_book_files(str(a))) == 2
+
+
+def test_a_waiting_scan_settles_a_returning_copy_before_reading_it(tmp_path):
+    """The failed-open retry and the launch scan wait: a copy still growing is read only
+    once its snapshot holds still."""
+    import threading
+    db, a = _flagged_then_back(tmp_path, same_files=False)
+    worker = _small(db, interval=0.3, limit=5.0)
+    got = _results(worker)
+    threading.Timer(0.15, lambda: _write_mp3(a / "02.mp3", 40)).start()
+    worker.run_small_scan()
+    assert got[0]["reread"] == [str(a)]
+    assert len(db.get_book_files(str(a))) == 2
