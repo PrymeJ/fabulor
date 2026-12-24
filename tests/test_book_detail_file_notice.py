@@ -193,9 +193,10 @@ def test_newer_file_values_replace_the_shown_ones(qapp, tmp_path):
     mw.close()
 
 
-def test_use_takes_every_differing_field_and_only_their_locks(qapp, tmp_path):
+def test_use_takes_every_differing_field_and_the_book_stays_locked(qapp, tmp_path):
     mw, bdp, values = _panel(qapp, tmp_path)
-    bdp._locks = {'title': True, 'author': True, 'narrator': False, 'year': True}
+    bdp.db.set_metadata_locks('/x/book', True)
+    bdp._locks = {'title': True, 'author': True, 'narrator': True, 'year': True}
     values.update({'title': LONG_FILE, 'year': '1978'})
     bdp.notify_file_details('/x/book')
     _settle(qapp)
@@ -203,10 +204,10 @@ def test_use_takes_every_differing_field_and_only_their_locks(qapp, tmp_path):
     bdp.metadata_saved.connect(lambda *a: saved.append(a))
     bdp._file_notice.use_button.click()
     assert bdp._title_label.text() == LONG_FILE and bdp._year_label.text() == '1978'
-    assert bdp._locks == {'title': False, 'author': True, 'narrator': False, 'year': False}
+    assert all(bdp._locks.values())
     book = bdp.db.get_book_dict('/x/book')
     assert (book['title'], book['author'], book['year']) == (LONG_FILE, 'Douglas Adams', 1978)
-    assert bdp.db.get_metadata_locks('/x/book') == bdp._locks
+    assert all(bdp.db.get_metadata_locks('/x/book').values())
     assert saved and saved[0][1:] == (LONG_FILE, 'Douglas Adams', 'Simon Jones', 1978)
     _settle(qapp)
     assert not bdp._file_notice.isVisible()
@@ -330,9 +331,10 @@ def test_a_reread_while_open_updates_the_notice_from_the_database_with_the_fade(
     data = {'path': '/x/book', 'folder_name_raw': 'A - T', 'title': LONG,
             'author': 'Douglas Adams', 'narrator': 'Simon Jones', 'duration': 3600.0,
             'progress': None, 'cover_path': None, 'year': 1985, 'file_title': LONG,
-            'file_author': 'Douglas Adams', 'file_narrator': 'Simon Jones', 'file_year': 1985}
+            'file_author': 'Douglas Adams', 'file_narrator': 'Simon Jones', 'file_year': 1985,
+            'file_rules': 1}
     db.upsert_book(data)                                         # the tags as last read
-    db.set_metadata_locks('/x/book', title=True, author=False, narrator=False, year=False)
+    db.set_metadata_locks('/x/book', True)
     db.upsert_book({**data, 'title': LONG_FILE, 'file_title': LONG_FILE})   # a re-read
     bdp.on_book_reread('/x/book')
     assert bdp._notice_fade is not None and bdp._file_values == {'title': LONG_FILE}
@@ -358,9 +360,10 @@ def _waiting_on_title(qapp, tmp_path):
     data = {'path': '/x/book', 'folder_name_raw': 'A - T', 'title': LONG,
             'author': 'Douglas Adams', 'narrator': 'Simon Jones', 'duration': 3600.0,
             'progress': None, 'cover_path': None, 'year': 1985, 'file_title': LONG,
-            'file_author': 'Douglas Adams', 'file_narrator': 'Simon Jones', 'file_year': 1985}
+            'file_author': 'Douglas Adams', 'file_narrator': 'Simon Jones', 'file_year': 1985,
+            'file_rules': 1}
     db.upsert_book(data)
-    db.set_metadata_locks('/x/book', title=True, author=False, narrator=False, year=False)
+    db.set_metadata_locks('/x/book', True)
     db.upsert_book({**data, 'title': LONG_FILE, 'file_title': LONG_FILE})
     bdp.load_book(db.get_book_dict('/x/book'))
     _settle(qapp)
@@ -397,8 +400,7 @@ def test_a_double_click_on_save_does_not_unlock(qapp, tmp_path):
     bdp._meta_action_btn.click()          # save
     bdp._meta_action_btn.click()          # the second click of the double-click
     _settle(qapp)
-    assert db.get_metadata_locks('/x/book') == {'title': True, 'author': True,
-                                                'narrator': False, 'year': False}
+    assert all(db.get_metadata_locks('/x/book').values())
     assert db.get_file_notice('/x/book') == {'title': LONG_FILE}
     mw.close()
 

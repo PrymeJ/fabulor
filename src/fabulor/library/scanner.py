@@ -9,7 +9,7 @@ from pathlib import Path
 from PIL import Image
 from PySide6.QtCore import QObject, Signal, QThread
 from PySide6.QtGui import QImage
-from ..db import LibraryDB
+from ..db import FILE_RULES, LibraryDB
 from . import relink
 
 logger = logging.getLogger(__name__)
@@ -1523,6 +1523,7 @@ class ScannerWorker(QObject):
             # tags alone, never the folder-name fallback above.
             "file_title": tag_title, "file_author": tag_author,
             "file_narrator": narrator or None, "file_year": tag_year,
+            "file_rules": FILE_RULES,
             # Marked when a file couldn't be read (stored_sig): the book doesn't look
             # readable, yet isn't re-read at every check while its files stay the same.
             # "" (not None) if there is no fingerprint, so the stored value is cleared.

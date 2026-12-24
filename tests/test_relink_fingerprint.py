@@ -57,7 +57,7 @@ def test_an_untagged_book_renamed_completely_keeps_everything(tmp_path):
                          book_id=book.id)
     lib.db.add_book_tag(str(old), "scifi", book_id=book.id)
     lib.db.update_book_metadata(str(old), "My Title", "Some Author", "", "")
-    lib.db.set_metadata_locks(str(old), title=True, author=False, narrator=False, year=False)
+    lib.db.set_metadata_locks(str(old), True)
     custom = tmp_path / "custom.jpg"
     custom.write_bytes(b"jpg")
     lib.db.upsert_cover(str(old), str(custom), False, True, "fit", 1)

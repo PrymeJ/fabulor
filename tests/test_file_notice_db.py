@@ -14,7 +14,8 @@ from fabulor.library.scanner import ScannerWorker
 
 FRAME = bytes([0xFF, 0xFB, 0x90, 0x00]) + bytes(413)      # 128 kbps 44.1 kHz, ~26.1 ms
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-NEW_COLUMNS = ("file_title", "file_author", "file_narrator", "file_year", "tag_notice")
+NEW_COLUMNS = ("file_title", "file_author", "file_narrator", "file_year", "tag_notice",
+               "file_rules")
 
 
 def write_tags(folder, tags):
@@ -63,16 +64,15 @@ class Lib:
         ScannerWorker(self.db_path, force_refresh=force).run_scan()
 
     def mine(self, path, **values):
-        """Pryme's edit in Book Detail: the values saved and those fields locked."""
+        """Pryme's edit in Book Detail: the values saved and the book locked (all four
+        fields, round G)."""
         b = self.db.get_book_dict(path)
         merged = {"title": b["title"], "author": b["author"], "narrator": b["narrator"] or "",
                   "year": str(b["year"]) if b["year"] is not None else ""}
         merged.update({k: str(v) for k, v in values.items()})
         self.db.update_book_metadata(path, merged["title"], merged["author"],
                                      merged["narrator"], merged["year"])
-        locks = self.db.get_metadata_locks(path)
-        locks.update({k: True for k in values})
-        self.db.set_metadata_locks(path, **locks)
+        self.db.set_metadata_locks(path, True)
         self.db.settle_tag_notice(path)
 
     def notice(self, path):
@@ -119,7 +119,7 @@ def test_an_existing_library_gets_the_columns_and_no_notice_after_a_full_scan(li
     assert lib.notice(b) == {}
 
 
-def test_a_changed_tag_on_a_locked_field_raises_only_that_field(lib):
+def test_a_changed_tag_on_a_locked_book_raises_the_changed_fields(lib):
     a = lib.book("Frank Herbert - Dune Messiah")
     lib.scan()
     lib.mine(a, title="Dune: Messiah", year=1970)
@@ -127,11 +127,11 @@ def test_a_changed_tag_on_a_locked_field_raises_only_that_field(lib):
     assert lib.notice(a) == {}
     write_tags(a, {**TAGS, "title": "Dune Messiah (Unabridged)", "author": "F. Herbert"})
     lib.scan(force=True)
-    # author changed too, but isn't locked: it simply takes the tag, no notice.
-    assert lib.notice(a) == {"title": "Dune Messiah (Unabridged)"}
-    assert lib.db.get_book_dict(a)["author"] == "F. Herbert"
+    # The edit locked the whole book (round G), so the author's change waits too.
+    assert lib.notice(a) == {"title": "Dune Messiah (Unabridged)", "author": "F. Herbert"}
+    assert lib.db.get_book_dict(a)["author"] == "Frank Herbert"   # Pryme's value kept
     lib.scan(force=True)                                           # same tags: still waiting
-    assert lib.notice(a) == {"title": "Dune Messiah (Unabridged)"}
+    assert lib.notice(a) == {"title": "Dune Messiah (Unabridged)", "author": "F. Herbert"}
 
 
 def test_keep_mine_clears_the_notice_until_a_tag_changes_again(lib):
@@ -173,7 +173,7 @@ def test_unlocking_drops_the_field(lib):
     write_tags(a, {**TAGS, "year": 1971})
     lib.scan(force=True)
     assert lib.notice(a) == {"year": "1971"}
-    lib.db.set_metadata_locks(a, title=False, author=False, narrator=False, year=False)
+    lib.db.set_metadata_locks(a, False)
     lib.db.settle_tag_notice(a)
     assert lib.notice(a) == {}
 
@@ -200,14 +200,14 @@ def test_a_folder_rename_never_raises_a_notice(lib):
 def test_both_upserts_give_the_same_rows(tmp_path):
     steps = [
         {"title": "T", "author": "A", "narrator": "N", "year": 2000,
-         "file_title": "T", "file_author": "A", "file_narrator": "N", "file_year": 2000},
+         "file_title": "T", "file_author": "A", "file_narrator": "N", "file_year": 2000, "file_rules": 1},
         "lock",
         {"title": "T2", "author": "A", "narrator": "", "year": 2001,
-         "file_title": "T2", "file_author": "A", "file_narrator": "", "file_year": 2001},
+         "file_title": "T2", "file_author": "A", "file_narrator": "", "file_year": 2001, "file_rules": 1},
         {"title": "Mine", "author": "A2", "narrator": "N", "year": None,
-         "file_title": "Mine", "file_author": "A2", "file_narrator": None, "file_year": None},
+         "file_title": "Mine", "file_author": "A2", "file_narrator": None, "file_year": None, "file_rules": 1},
         {"title": "T3", "author": "A2", "narrator": "N3", "year": 2003,
-         "file_title": " T3 ", "file_author": "A2", "file_narrator": "N3", "file_year": 2003},
+         "file_title": " T3 ", "file_author": "A2", "file_narrator": "N3", "file_year": 2003, "file_rules": 1},
     ]
     rows = []
     for single in (True, False):
@@ -215,7 +215,7 @@ def test_both_upserts_give_the_same_rows(tmp_path):
         for step in steps:
             if step == "lock":
                 db.update_book_metadata("/b", "Mine", "A", "Mine N", "1999")
-                db.set_metadata_locks("/b", title=True, author=False, narrator=True, year=True)
+                db.set_metadata_locks("/b", True)
                 continue
             data = {"path": "/b", "folder_name_raw": "A - T", "duration": 10.0,
                     "progress": None, "cover_path": None, **step}
@@ -226,8 +226,8 @@ def test_both_upserts_give_the_same_rows(tmp_path):
                 "SELECT title, author, narrator, year, file_title, file_author, "
                 "file_narrator, file_year, tag_notice FROM books").fetchall())
     assert rows[0] == rows[1]
-    assert rows[0][0][8] == FILE_NOTICE_BITS["title"] | FILE_NOTICE_BITS["narrator"] \
-        | FILE_NOTICE_BITS["year"]
+    assert rows[0][0][8] == FILE_NOTICE_BITS["title"] | FILE_NOTICE_BITS["author"] \
+        | FILE_NOTICE_BITS["narrator"] | FILE_NOTICE_BITS["year"]
 
 
 def _main_source(tmp_path):

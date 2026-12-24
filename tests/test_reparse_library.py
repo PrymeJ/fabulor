@@ -10,8 +10,10 @@ correct, partial, or broken. Findings (asserted below):
   * A folder name with no " - " separator sets title=raw, author="". Works.
   * It RESPECTS the *_locked flags (fixed 2026-06-27): a locked title/author
     survives a re-parse, matching upsert_book/upsert_books_batch's CASE WHEN
-    guards. Mixed locks update only the unlocked field. (Before the fix it
-    overwrote locked rows unconditionally — a latent data-loss bug.)
+    guards. The four fields are locked together (round G, 2026-12-24): a row with
+    any lock column set (an older build's mixed state) keeps both title and
+    author. (Before the 2026-06-27 fix it overwrote locked rows unconditionally — a
+    latent data-loss bug.)
 """
 from fabulor.db import LibraryDB
 
@@ -93,8 +95,9 @@ def test_reparse_respects_both_locks(tmp_path):
     assert book.author == "My Edited Author"
 
 
-def test_reparse_respects_title_lock_only(tmp_path):
-    """Only title locked: title preserved, author re-parsed from the folder name."""
+def test_reparse_with_only_the_title_column_locked_keeps_both(tmp_path):
+    """Only title_locked set (an older build's mixed state): the book is locked, so both
+    title and author are kept."""
     db = LibraryDB(tmp_path / "library.db")
     p = "/books/Folder Author - Folder Title"
     _seed(db, p, "Folder Author - Folder Title", title="My Edited Title", author="old author")
@@ -104,12 +107,12 @@ def test_reparse_respects_title_lock_only(tmp_path):
     db.reparse_library("Author - Title")
 
     book = db.get_book(p)
-    assert book.title == "My Edited Title"      # locked → kept
-    assert book.author == "Folder Author"       # unlocked → re-parsed
+    assert book.title == "My Edited Title"
+    assert book.author == "old author"
 
 
-def test_reparse_respects_author_lock_only(tmp_path):
-    """Only author locked: author preserved, title re-parsed (the vice-versa case)."""
+def test_reparse_with_only_the_author_column_locked_keeps_both(tmp_path):
+    """The vice-versa case: only author_locked set, both kept."""
     db = LibraryDB(tmp_path / "library.db")
     p = "/books/Folder Author - Folder Title"
     _seed(db, p, "Folder Author - Folder Title", title="old title", author="My Edited Author")
@@ -119,5 +122,5 @@ def test_reparse_respects_author_lock_only(tmp_path):
     db.reparse_library("Author - Title")
 
     book = db.get_book(p)
-    assert book.author == "My Edited Author"    # locked → kept
-    assert book.title == "Folder Title"         # unlocked → re-parsed
+    assert book.author == "My Edited Author"
+    assert book.title == "old title"

@@ -37,12 +37,18 @@ def parse_year(value) -> "int | None":
 # The file-details notice's fields and their bits in books.tag_notice (Plan_261224 section 5).
 FILE_NOTICE_BITS = {"title": 1, "author": 2, "narrator": 4, "year": 8}
 
+# Which reading rules produced a book's file_* values (books.file_rules). 0: not read since
+# those columns were added. A read under newer rules stores its values silently the first
+# time, so a value that differs only because the rules changed raises no notice (round G).
+FILE_RULES = 1
+
 
 def _tag_notice_case(field, bit, text):
     """One field's bit after a read, from the old row (books.*) and the new tag
-    (excluded.file_*): none unless the field is locked; kept as it was when the tag is
-    absent; cleared when the tag now equals the locked value; set when the tag differs
-    from the tag at the last read (which must be known); else kept as it was."""
+    (excluded.file_*): none unless the book is locked; kept as it was when the tag is
+    absent; cleared when the tag now equals the locked value; set when the last read was
+    under the same rules and its tag was absent or different (a tag appearing for the first
+    time counts); else kept as it was (never read, or read under older rules: silent)."""
     if text:
         new = f"NULLIF(excluded.file_{field}, '')"
         mine = f"TRIM(COALESCE(books.{field}, ''))"
@@ -52,16 +58,19 @@ def _tag_notice_case(field, bit, text):
     return (f"(CASE WHEN NOT books.{field}_locked THEN 0 "
             f"WHEN {new} IS NULL THEN (books.tag_notice & {bit}) "
             f"WHEN {new} = {mine} THEN 0 "
-            f"WHEN books.file_{field} IS NOT NULL AND {new} <> books.file_{field} THEN {bit} "
+            f"WHEN books.file_rules = excluded.file_rules "
+            f"AND (books.file_{field} IS NULL OR {new} <> books.file_{field}) THEN {bit} "
             f"ELSE (books.tag_notice & {bit}) END)")
 
 
 # Shared by upsert_book and upsert_books_batch, which must stay identical (CLAUDE.md).
+# SET expressions read the old row, so tag_notice compares with the previous file_* values.
 _UPSERT_FILE_NOTICE_SET = (
     "file_title=COALESCE(NULLIF(excluded.file_title, ''), books.file_title),\n"
     "                file_author=COALESCE(NULLIF(excluded.file_author, ''), books.file_author),\n"
     "                file_narrator=COALESCE(NULLIF(excluded.file_narrator, ''), books.file_narrator),\n"
     "                file_year=COALESCE(excluded.file_year, books.file_year),\n"
+    "                file_rules=COALESCE(excluded.file_rules, books.file_rules),\n"
     "                tag_notice=" + " | ".join(
         _tag_notice_case(f, b, f != "year") for f, b in FILE_NOTICE_BITS.items()) + ",")
 
@@ -325,6 +334,22 @@ class LibraryDB:
                     conn.execute(f"ALTER TABLE books ADD COLUMN {col} {kind}")
             if "tag_notice" not in col_names:
                 conn.execute("ALTER TABLE books ADD COLUMN tag_notice INTEGER NOT NULL DEFAULT 0")
+            # file_rules (round G): the reading rules behind file_*. Books read before the
+            # column existed were read under rules 1 if any tag value was stored; the rest
+            # count as never read, so their first read is silent.
+            if "file_rules" not in col_names:
+                conn.execute("ALTER TABLE books ADD COLUMN file_rules INTEGER NOT NULL DEFAULT 0")
+                conn.execute("UPDATE books SET file_rules = 1 WHERE file_title IS NOT NULL "
+                             "OR file_author IS NOT NULL OR file_narrator IS NOT NULL "
+                             "OR file_year IS NOT NULL")
+            # The four locks go together (Pryme, round G): a book with any field locked has
+            # all four locked. Values and notices stay as they are. Runs at every start, so
+            # a mixed state written by an older build is evened out too.
+            conn.execute("UPDATE books SET title_locked = 1, author_locked = 1, "
+                         "narrator_locked = 1, year_locked = 1 "
+                         "WHERE (title_locked OR author_locked OR narrator_locked OR year_locked) "
+                         "AND NOT (title_locked AND author_locked AND narrator_locked "
+                         "AND year_locked)")
 
             # st_dev / fs_id: which filesystem a location was on at its last walk
             # that found folders. An EMPTY location counts as reachable only if
@@ -454,6 +479,8 @@ class LibraryDB:
             "file_author": book_data.get("file_author"),
             "file_narrator": book_data.get("file_narrator"),
             "file_year": book_data.get("file_year"),
+            # None: this write read no tags, so the stored file_* and their rules stay.
+            "file_rules": book_data.get("file_rules"),
         }
 
         cleaned = {
@@ -463,8 +490,8 @@ class LibraryDB:
         # COALESCE(:progress, 0) ensures new records start at 0 if no progress is supplied.
         # COALESCE(excluded.progress, books.progress) ensures updates don't overwrite saved progress with NULL.
         query = """
-            INSERT INTO books (path, folder_name_raw, title, author, narrator, duration, progress, cover_path, year, content_sig, content_shape, file_title, file_author, file_narrator, file_year)
-            VALUES (:path, :folder_name_raw, :title, :author, :narrator, :duration, COALESCE(:progress, 0), :cover_path, :year, :content_sig, :content_shape, NULLIF(:file_title, ''), NULLIF(:file_author, ''), NULLIF(:file_narrator, ''), :file_year)
+            INSERT INTO books (path, folder_name_raw, title, author, narrator, duration, progress, cover_path, year, content_sig, content_shape, file_title, file_author, file_narrator, file_year, file_rules)
+            VALUES (:path, :folder_name_raw, :title, :author, :narrator, :duration, COALESCE(:progress, 0), :cover_path, :year, :content_sig, :content_shape, NULLIF(:file_title, ''), NULLIF(:file_author, ''), NULLIF(:file_narrator, ''), :file_year, COALESCE(:file_rules, 0))
             ON CONFLICT(path) DO UPDATE SET
                 folder_name_raw=COALESCE(excluded.folder_name_raw, books.folder_name_raw),
                 title=CASE WHEN books.title_locked THEN books.title ELSE excluded.title END,
@@ -490,8 +517,8 @@ class LibraryDB:
         if not book_data_list:
             return
         query = """
-            INSERT INTO books (path, folder_name_raw, title, author, narrator, duration, progress, cover_path, year, content_sig, content_shape, file_title, file_author, file_narrator, file_year)
-            VALUES (:path, :folder_name_raw, :title, :author, :narrator, :duration, COALESCE(:progress, 0), :cover_path, :year, :content_sig, :content_shape, NULLIF(:file_title, ''), NULLIF(:file_author, ''), NULLIF(:file_narrator, ''), :file_year)
+            INSERT INTO books (path, folder_name_raw, title, author, narrator, duration, progress, cover_path, year, content_sig, content_shape, file_title, file_author, file_narrator, file_year, file_rules)
+            VALUES (:path, :folder_name_raw, :title, :author, :narrator, :duration, COALESCE(:progress, 0), :cover_path, :year, :content_sig, :content_shape, NULLIF(:file_title, ''), NULLIF(:file_author, ''), NULLIF(:file_narrator, ''), :file_year, COALESCE(:file_rules, 0))
             ON CONFLICT(path) DO UPDATE SET
                 folder_name_raw=COALESCE(excluded.folder_name_raw, books.folder_name_raw),
                 title=CASE WHEN books.title_locked THEN books.title ELSE excluded.title END,
@@ -518,6 +545,7 @@ class LibraryDB:
                 "content_shape": d.get("content_shape"),
                 "file_title": d.get("file_title"), "file_author": d.get("file_author"),
                 "file_narrator": d.get("file_narrator"), "file_year": d.get("file_year"),
+                "file_rules": d.get("file_rules"),
             }.items()}
             for d in book_data_list
         ]
@@ -898,15 +926,15 @@ class LibraryDB:
             ).fetchall()
             return [row[0] for row in rows]
 
-    def set_metadata_locks(self, book_path: str, title: bool, author: bool, narrator: bool, year: bool) -> None:
-        """Updates all four metadata lock columns for the given book path."""
+    def set_metadata_locks(self, book_path: str, locked: bool) -> None:
+        """Locks or unlocks the book's title, author, narrator and year together (Pryme,
+        round G: all four or none). The four columns stay, so an older build can still
+        open the database; this is the only writer, so they never disagree."""
+        v = int(bool(locked))
         with self._get_conn() as conn:
             conn.execute(
-                """UPDATE books 
-                SET title_locked=?, author_locked=?, narrator_locked=?, year_locked=? 
-                WHERE path=?""",
-                (int(title), int(author), int(narrator), int(year), book_path)
-            )
+                "UPDATE books SET title_locked=?, author_locked=?, narrator_locked=?, "
+                "year_locked=? WHERE path=?", (v, v, v, v, book_path))
 
     def get_file_notice(self, book_path: str) -> dict:
         """{field: the file's value} for the fields whose notice bit is set (Plan_261224
@@ -1009,16 +1037,17 @@ class LibraryDB:
                     else:
                         title, author = raw.strip(), ""
 
-                    # Respect lock flags — a user-edited (locked) title/author must
-                    # survive a naming-pattern re-parse, mirroring the CASE WHEN
-                    # guards in upsert_book/upsert_books_batch. folder_name_raw is
-                    # the raw source string (not user-editable metadata) so it
-                    # always re-stores. A book with only title_locked keeps its
-                    # title but gets a fresh author, and vice versa.
+                    # Respect the lock — a locked book keeps both its title and its
+                    # author through a naming-pattern re-parse (the four fields are
+                    # locked together, round G), mirroring the upserts' CASE WHEN
+                    # guards. folder_name_raw is the raw source string (not
+                    # user-editable metadata) so it always re-stores.
+                    locked = ("(title_locked OR author_locked OR narrator_locked "
+                              "OR year_locked)")
                     conn.execute(
                         "UPDATE books SET "
-                        "title  = CASE WHEN title_locked  THEN title  ELSE ? END, "
-                        "author = CASE WHEN author_locked THEN author ELSE ? END, "
+                        f"title  = CASE WHEN {locked} THEN title  ELSE ? END, "
+                        f"author = CASE WHEN {locked} THEN author ELSE ? END, "
                         "folder_name_raw = ? "
                         "WHERE id = ?",
                         (title, author, raw, row["id"])

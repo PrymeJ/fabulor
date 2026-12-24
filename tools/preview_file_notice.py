@@ -126,8 +126,7 @@ def main():
     arrives = None
     for folder, tags, mine, book_tags, when in BOOKS:
         path = os.path.join(lib, folder)
-        db.set_metadata_locks(path, **{f: f in mine for f in ("title", "author", "narrator",
-                                                               "year")})
+        db.set_metadata_locks(path, bool(mine))
         for t in book_tags:
             db.add_book_tag(path, t)
         if when == "arrives":

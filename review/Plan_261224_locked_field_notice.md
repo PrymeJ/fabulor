@@ -36,7 +36,14 @@ Nothing above or below it moves, in any state.
   versions start just before it while comparing, at the same place, with "…" in front; the full
   text is in the field's tooltip. Before the first comparison, Pryme's values show from the
   start, as today.
-- **Use file's** takes every differing field and removes only those fields' locks. **Keep
+- **The lock covers the whole book** (Pryme, round G, 2026-12-24): any saved change locks
+  title, author, narrator and year together, and the lock icon unlocks all four. Found on The
+  Golden Notebook: a title edit locked only the title, and a later author change in the file
+  replaced the author with no notice. `db.set_metadata_locks(path, locked)` writes all four
+  columns (kept, so `main` can open the database), and a startup migration locks all four on
+  any book with one locked.
+- **Use file's** takes every differing field and leaves the book locked (round G; it used to
+  remove those fields' locks), so a later tag change raises a notice again. **Keep
   mine** keeps the locked values and clears the notice until a tag changes again. Both act on
   all fields at once. No "1 of 2", no wheel, no right-click.
 - After either, the notice fades out and the tags fade in, in the same place, over about
@@ -82,7 +89,13 @@ Both upserts (`upsert_book` and `upsert_books_batch`, kept identical as CLAUDE.m
 work out the notice inside their `ON CONFLICT` clause, from the old row and the new values, in
 the same statement: for a locked field, the bit is set when the new tag value is not NULL, the
 stored file value is not NULL, and the new value differs from both the stored file value and
-the field's locked value; a field that isn't locked loses its bit. Text is compared after
+the field's locked value; a field that isn't locked loses its bit. **A tag that appears where
+the last read found none also raises the bit** (round G), told apart from a book never read
+since these columns were added by `books.file_rules`: the version of the reading rules
+behind the stored `file_*` values (`db.FILE_RULES`; 0 = not read since the columns were
+added). A bit is raised only when the last read was under the current rules; a read under
+newer rules stores its values silently the first time, so a value that differs only because
+the rules changed (the multi-file title rule, the wider year range) raises no notice. Text is compared after
 trimming; an empty narrator counts as no tag. The `file_*` columns keep their value when the
 new tag is NULL. A new book is inserted with its tag values and no notice. The lock guards
 stay as they are.
@@ -98,7 +111,7 @@ the field's locked value clears the bit; a tag that disappears (NULL) leaves the
 stored file value as they were; otherwise a bit already set stays set, so a re-read with the
 same tags keeps a waiting notice. After Pryme saves a field or changes its lock in Book
 Detail, the bits of fields that are no longer locked, or whose value now equals the file's,
-are cleared. "Use file's" saves the differing fields, removes only their locks and clears the
+are cleared. "Use file's" saves the differing fields, keeps the book locked and clears the
 notice; "Keep mine" clears the notice and nothing else. The `file_*` values stay, so the next
 read with the same tags raises nothing, and a further change raises it again.
 

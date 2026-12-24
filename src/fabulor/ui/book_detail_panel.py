@@ -1851,22 +1851,21 @@ class BookDetailPanel(QWidget):
         self._apply_file_view()
 
     def _on_file_notice_use(self) -> None:
-        """Every differing field takes the file's value and is saved; only those fields'
-        locks go; the notice is cleared."""
+        """Every differing field takes the file's value and is saved; the notice is
+        cleared and the book stays locked (round G: a later tag change raises a notice
+        again)."""
         if self._editing:
             self._exit_edit_mode(save=False)
         diff = self._differing_file_values()
         path = self._book_path
         for f, v in diff.items():
             self._book_data[f] = parse_year(v) if f == 'year' else v
-            self._locks[f] = False
         d = self._book_data
         year = d.get('year')
         title, author = d.get('title') or '', d.get('author') or ''
         narrator = d.get('narrator') or ''
         if self.db.update_book_metadata(path, title, author, narrator,
                                         str(year) if year is not None else ''):
-            self.db.set_metadata_locks(path, **self._locks)
             self.db.clear_tag_notice(path)
             self._log_meta(f"Use file's: {', '.join(diff) or 'nothing'}")
             self.metadata_saved.emit(d.get('id'), title, author, narrator, parse_year(year))
@@ -2223,7 +2222,7 @@ class BookDetailPanel(QWidget):
                 return
             for key in self._locks:
                 self._locks[key] = False
-            self.db.set_metadata_locks(self._book_path, **self._locks)
+            self.db.set_metadata_locks(self._book_path, False)
             self.db.settle_tag_notice(self._book_path)
             self._log_meta("unlocked by the lock icon")
             self._refresh_file_notice(trigger="unlock")
@@ -2946,13 +2945,16 @@ class BookDetailPanel(QWidget):
                                          ('author', author, self._orig_author),
                                          ('narrator', narrator, self._orig_narrator),
                                          ('year', year_str, self._orig_year)) if new != old]
-        for f in changed:
-            self._locks[f] = True
+        if changed:
+            # Any saved change locks the whole book (Pryme, round G): title, author,
+            # narrator and year together, so no field keeps following the file.
+            for f in self._locks:
+                self._locks[f] = True
 
         year_int = parse_year(year_str)
         self._last_save_at = time.monotonic()
         if self.db.update_book_metadata(self._book_path, title, author, narrator, year_str):
-            self.db.set_metadata_locks(self._book_path, **self._locks)
+            self.db.set_metadata_locks(self._book_path, any(self._locks.values()))
             # Editing a field the notice is about answers it for that field: Pryme's text
             # stays, locked, and the field leaves the notice. Other fields keep waiting.
             self.db.clear_tag_notice_fields(self._book_path, changed)
