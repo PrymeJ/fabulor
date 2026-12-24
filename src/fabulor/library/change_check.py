@@ -11,8 +11,9 @@ most about 2% of the time). Nothing is checked while the window is minimised. A 
 book touched in the last minute gets a Rescan's short settle (RESCAN_SETTLE_S) first; one
 still changing is tried again by the next pass. A pass that finds nothing does nothing on
 the main thread but drain its results: no signal, no refresh. NOT CONNECTED YET: the app
-doesn't pass ``visible`` or call start_passes(), because the live frame measurement found the
-passes slow multi-file book switches (review/Report_261224_change_check_frame_gaps.md).
+doesn't pass ``visible`` or call start_passes(), because the second live frame measurement
+found panel slides worse with them (review/Report_261224_change_check_frame_gaps.md,
+"Second run"; the connection is on local branch book-identity-passes-connection-2).
 
 The app supplies four callables: ``busy()`` (pause while true: an animation, a book
 loading, a full scan), ``playing_path()`` (the loaded book, used for the slow-drive

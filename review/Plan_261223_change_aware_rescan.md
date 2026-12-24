@@ -19,8 +19,10 @@ book" (2026-10-20, with its 2026-11-18 and 2026-12-22 sub-items).
    starts 10 s after the last one ended, or 50 times that pass's length if longer. Nothing is
    checked while the window is minimised. A book also gets one check, at the front, when it
    loads or its Book Detail opens. **Built (`ChangeCheck.start_passes`/`view_changed`) but not
-   connected:** the live frame measurement found it slows multi-file book switches
-   (`review/Report_261224_change_check_frame_gaps.md`); until that is fixed, only the launch
+   connected:** the second live frame measurement found panel slides worse with it (median
+   worst gap +10-15 ms; book switches unaffected; the first run's switch slowdown was a probe
+   artefact), `review/Report_261224_change_check_frame_gaps.md`. The connection waits on local
+   branch `book-identity-passes-connection-2`. Until it is connected, only the launch
    pass, the check on load and on Book Detail opening, the watcher and Rescan run.
 3. **Rescan** runs the same check on demand, plus new and missing books. **Right-click on
    Rescan** runs today's full re-read ("Full scan"). No hint, popup, tooltip or saved setting

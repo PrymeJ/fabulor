@@ -1,3 +1,28 @@
+## Session Summary — 2026-12-24 Session 4 — round G: whole-book lock, multi-file titles, tag years, the frame-gap re-run
+
+Branch `feature/book-identity`.
+
+- **The lock covers the whole book** (`eb86dd7`): a title-only lock on The Golden Notebook let
+  a later author tag change replace the author with no notice. Title, author, narrator and year
+  now lock together (`set_metadata_locks(path, locked)`), a startup migration evens out mixed
+  rows, "Use file's" leaves the book locked, and `reparse_library` keeps both title and author
+  of a locked book. New `books.file_rules` (the reading-rules version behind `file_*`): 0 =
+  never read since the columns came (silent), current = a tag appearing or changing raises the
+  notice, older = stored silently once, so a rule change never raises one.
+- **Multi-file titles** (`6f64701`): several files with one title tag → that title; differing or
+  partly missing → the album tag if all files that have one agree; else the folder name. Dry
+  run on a read-only open of Pryme's library (`tools/multi_file_title_dryrun.py`): 13 of 16
+  multi-file books would change title, 11 of them locked (they keep theirs).
+- **Tag years 1000-2100** (`4607d40`), so 1726 and 1605 are read.
+- **Change check pauses at once** (`0f95238`): any panel slide, blur, theme fade, book switch
+  or reload pauses the checker thread the moment it starts, not at the next 100 ms tick.
+- **Frame-gap report corrected and re-run** (`98c3a4a`): the first run's 392 ms was the probe
+  shuffling the cover theme (Pryme's split). The second run (theme in blocks, passes started as
+  the app would) finds switches unaffected and slides worse (median worst gap +10-15 ms), so
+  the passes stay unconnected; the connection is local branch
+  `book-identity-passes-connection-2`. Half-measured lead in TODO.md. During the run The
+  Golden Notebook's files changed on disk at 23:22 with Fabricator open.
+
 ## Session Summary — 2026-12-24 Session 3 — round F: notice locks, passes (not connected), fingerprint relink
 
 Branch `feature/book-identity`.
