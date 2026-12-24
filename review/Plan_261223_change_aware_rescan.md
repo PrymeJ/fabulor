@@ -192,6 +192,9 @@ when the loaded book is among the re-read:
 
 ## 6. Locked fields still win, and the notice in Book Detail (its own round)
 
+**Planned in detail in `review/Plan_261224_locked_field_notice.md` (2026-12-24)**, which
+replaces the notes below where they differ (a tag that disappears keeps its stored value).
+
 A re-read never overwrites a locked field: the upsert guards stay. The notice:
 - **New columns** `file_title`, `file_author`, `file_narrator`, `file_year`: what the file's
   **tags** said at the last read (**Pryme**: real tag changes only, never the folder-name
