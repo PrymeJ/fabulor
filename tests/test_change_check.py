@@ -72,11 +72,21 @@ class DB:
                 and (locations is None
                      or any(r["path"].startswith(loc + "/") for loc in locations))]
 
+    def get_fingerprint_page(self, after, limit):
+        rows = sorted((dict(r) for r in self.rows), key=lambda r: r["path"])
+        return [r for r in rows if r["path"] > after][:limit]
+
     def get_location_identity(self, loc):
         return ("dev", loc)
 
     def set_fingerprints(self, rows):
         self.written.extend(rows)
+
+
+def _built(cc):
+    """Run the queued slices of the pass being built (the timer's job in the app)."""
+    while cc._build is not None:
+        cc._build_step()
 
 
 def _row(name, played=None, sig="s", shape="h", loc=LOC):
@@ -307,10 +317,12 @@ def test_an_open_panel_checks_every_book_book_detail_first(app):
     state = [("all", f"{LOC}/C")]
     cc, db, sc, w, ch, t = _cc([_row("A"), _row("B"), _row("C")], visible=_visible(state))
     cc.start_passes()
-    cc.view_changed()                                  # the panel slid in: at once
-    paths = ch.submitted[0][0]
-    assert paths == [f"{LOC}/C", f"{LOC}/A", f"{LOC}/B"]
-    assert ch.submitted[1][:2] == ([f"{LOC}/C"], True)  # and at the front of the queue
+    cc.view_changed()                                  # the panel slid in
+    assert ch.submitted == []                          # not on the frame it lands
+    cc._view_tick()                                    # the next event-loop turn
+    _built(cc)
+    assert ch.submitted[0][:2] == ([f"{LOC}/C"], True)  # Book Detail's book at the front
+    assert ch.submitted[1][0] == [f"{LOC}/A", f"{LOC}/B"]   # then the rest, once each
     cc.stop()
 
 
@@ -319,11 +331,13 @@ def test_the_next_pass_waits_10_s_or_50_times_the_last_one(app):
     cc, db, sc, w, ch, t = _cc([_row("A"), _row("B")], visible=_visible(state))
     cc.start_passes()
     cc._start_pass()
+    _built(cc)
     t[0] = 0.05                                        # a quick pass
     ch.results = [("unchanged", f"{LOC}/A", "h", None), ("unchanged", f"{LOC}/B", "h", None)]
     cc._tick()
     assert cc._pass_timer.interval() == PASS_GAP_S * 1000
     cc._start_pass()
+    _built(cc)
     t[0] = 1.05                                        # a 1 s pass: 50 s
     ch.results = [("unchanged", f"{LOC}/A", "h", None), ("unchanged", f"{LOC}/B", "h", None)]
     cc._tick()
@@ -341,6 +355,7 @@ def test_a_pass_that_finds_nothing_does_nothing_on_the_main_thread(app):
         sig.connect(lambda *a, _s=sig: fired.append(a))
     cc.start_passes()
     cc._start_pass()
+    _built(cc)
     ch.results = [("unchanged", f"{LOC}/A", "h", None), ("unchanged", f"{LOC}/B", "h", None)]
     cc._tick()
     assert fired == [] and sc.calls == [] and db.written == []
@@ -374,10 +389,12 @@ def test_a_panel_opening_during_a_one_book_pass_starts_an_all_pass_after_it(app)
     cc._start_pass()
     state[0] = ("all", None)
     cc.view_changed()
+    cc._view_tick()
     ch.results = [("unchanged", f"{LOC}/A", "h", None)]
     cc._tick()
     assert cc._pass_timer.interval() == 0               # straight away
     cc._start_pass()
+    _built(cc)
     assert ch.submitted[-1][0] == [f"{LOC}/A", f"{LOC}/B"]
     cc.stop()
 
@@ -425,3 +442,98 @@ def test_pause_if_busy_holds_the_thread_at_once_and_only_pauses(app):
     assert ch.paused is True, "only the drain tick resumes"
     cc._tick()
     assert ch.paused is False
+
+
+# --- Round H: a pass starts after the landing frame, and is built in slices ---------------
+
+def test_a_view_change_waits_for_the_landing_frame_and_for_animations(app):
+    state = [("all", None)]
+    busy = [True]                                      # the blur started in the handlers
+    cc, db, sc, w, ch, t = _cc([_row("A")], visible=_visible(state), busy=lambda: busy[0])
+    cc.start_passes()
+    cc.view_changed()
+    assert ch.submitted == [] and cc._view_timer.isActive()
+    cc._view_tick()
+    assert ch.submitted == [] and cc._view_timer.interval() == cc_mod.VIEW_RETRY_MS
+    busy[0] = False
+    cc._view_tick()
+    _built(cc)
+    assert ch.submitted[-1][0] == [f"{LOC}/A"]
+    cc.stop()
+
+
+def test_a_pass_is_built_in_slices_and_waits_while_busy(app, monkeypatch):
+    monkeypatch.setattr(cc_mod, "BUILD_PAGE", 1)
+    monkeypatch.setattr(cc_mod, "BUILD_STEP_MS", 0.0)  # one page per step
+    state = [("all", None)]
+    busy = [False]
+    cc, db, sc, w, ch, t = _cc([_row("A"), _row("B"), _row("C")], visible=_visible(state),
+                               busy=lambda: busy[0])
+    cc.start_passes()
+    cc._pass_timer.stop()                              # as when its timer has fired
+    cc._start_pass()
+    assert ch.submitted == [] and cc.pass_running()    # building starts on the next turn
+    cc._build_step()
+    assert [s[0] for s in ch.submitted] == [[f"{LOC}/A"]]
+    # A's answer arrives while B and C aren't built yet: the pass isn't over.
+    ch.results = [("unchanged", f"{LOC}/A", "h", None)]
+    cc._tick()
+    assert cc.pass_running() and not cc._pass_timer.isActive()
+    busy[0] = True                                     # an animation starts: building waits
+    cc._build_step()
+    assert len(ch.submitted) == 1 and cc._build_timer.interval() == cc_mod.BUILD_RETRY_MS
+    busy[0] = False
+    cc._build_step()
+    cc._build_step()
+    cc._build_step()                                   # the empty page ends the build
+    assert [s[0] for s in ch.submitted] == [[f"{LOC}/A"], [f"{LOC}/B"], [f"{LOC}/C"]]
+    assert cc._build is None
+    ch.results = [("unchanged", f"{LOC}/B", "h", None), ("unchanged", f"{LOC}/C", "h", None)]
+    cc._tick()
+    assert not cc.pass_running() and cc._pass_timer.isActive()
+    cc.stop()
+
+
+def test_a_pass_whose_books_all_answered_while_building_ends_when_built(app, monkeypatch):
+    monkeypatch.setattr(cc_mod, "BUILD_PAGE", 1)
+    monkeypatch.setattr(cc_mod, "BUILD_STEP_MS", 0.0)
+    state = [("all", None)]
+    cc, db, sc, w, ch, t = _cc([_row("A")], visible=_visible(state))
+    cc.start_passes()
+    cc._pass_timer.stop()                              # as when its timer has fired
+    cc._start_pass()
+    cc._build_step()
+    ch.results = [("unchanged", f"{LOC}/A", "h", None)]
+    cc._tick()
+    assert cc.pass_running()
+    cc._build_step()                                   # nothing more: done
+    assert not cc.pass_running() and cc._pass_timer.isActive()
+    cc.stop()
+
+
+def test_building_a_pass_of_5000_books_takes_short_steps(app, tmp_path):
+    """Every step of starting and building a pass over 5000 books stays short (round H
+    item 3: about 3 ms live; this bound is loose, since test machines vary)."""
+    import time as _time
+    from fabulor.db import LibraryDB
+    real = LibraryDB(db_path=str(tmp_path / "lib.db"))
+    locs = [f"/books/loc{i}" for i in range(4)]
+    with real._get_conn() as c:
+        c.executemany("INSERT INTO books (path, title) VALUES (?, ?)",
+                      [(f"{locs[i % 4]}/Book {i:05d}", f"B{i}") for i in range(5000)])
+    ch = Checker()
+    cc = ChangeCheck(real, Scanner(), (".mp3",), busy=lambda: False,
+                     playing_path=lambda: None, locations=lambda: list(locs), checker=ch,
+                     visible=lambda: ("all", f"{locs[0]}/Book 00000"))
+    cc.start_passes()
+    steps = []
+    t0 = _time.perf_counter()
+    cc._start_pass()
+    steps.append(_time.perf_counter() - t0)
+    while cc._build is not None:
+        t0 = _time.perf_counter()
+        cc._build_step()
+        steps.append(_time.perf_counter() - t0)
+    assert sum(len(s[0]) for s in ch.submitted) == 5000
+    assert max(steps) * 1000 < 10, [round(s * 1000, 2) for s in steps]
+    cc.stop()

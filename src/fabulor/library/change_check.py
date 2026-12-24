@@ -37,6 +37,10 @@ LAUNCH_TAG = "launch"
 PASS_GAP_S = 10.0              # at least this long between the end of a pass and the next
 PASS_FACTOR = 50               # ... or this many times the last pass's length, if longer
 BUSY_RETRY_MS = 500            # a pass due during an animation is tried again this often
+VIEW_RETRY_MS = 50             # a view change waits this often for animations to end
+BUILD_STEP_MS = 2.0            # a pass is built in steps of about this long (round H)
+BUILD_PAGE = 100               # rows read from the database at a time while building
+BUILD_RETRY_MS = 50            # building waits this often while anything is busy
 RETURN_CHECK_MS = 10000        # a location that couldn't be reached is tried again this often
 RETURN_TAG = "returned"        # the books of a location that came back
 
@@ -82,6 +86,17 @@ class ChangeCheck(QObject):
         self._pass_timer = QTimer(self)
         self._pass_timer.setSingleShot(True)
         self._pass_timer.timeout.connect(self._start_pass)
+        # A pass is built in slices across timer ticks (round H item 3): _build holds where
+        # it got to (None when not building). A view change is handled after the slide's
+        # finished handlers have returned and nothing is animating (round H item 2).
+        self._build = None
+        self._build_timer = QTimer(self)
+        self._build_timer.setSingleShot(True)
+        self._build_timer.timeout.connect(self._build_step)
+        self._view_pending = False
+        self._view_timer = QTimer(self)
+        self._view_timer.setSingleShot(True)
+        self._view_timer.timeout.connect(self._view_tick)
         # Changed folders being settled, and the settle threads' answers (path, held),
         # appended from those threads.
         self._settling = set()
@@ -99,12 +114,12 @@ class ChangeCheck(QObject):
 
     # --- what to check ----------------------------------------------------------------------
 
-    def _make_items(self, rows, tag):
-        locs = self._locations()
-        identity = {}
+    def _make_items(self, rows, tag, index=None, identity=None):
+        index = index or open_check.LocationIndex(self._locations())
+        identity = {} if identity is None else identity
         items = []
         for r in rows:
-            loc = open_check.location_of(r["path"], locs)
+            loc = index.location_of(r["path"])
             if loc is None:
                 continue                      # its location was removed: not ours to judge
             if loc not in identity:
@@ -160,16 +175,30 @@ class ChangeCheck(QObject):
         self._schedule(PASS_GAP_S)
 
     def view_changed(self):
-        """A panel has finished sliding in, or a book was loaded: check what now shows at
-        once. The first book (Book Detail's, or the loaded one) goes to the front; a pass
-        over every book starts now unless one is already running."""
+        """A panel has finished sliding in, or a book was loaded: check what now shows. Not
+        on the frame the panel lands: its finished handlers start the blur, so this waits
+        for them to return and then for nothing to be animating (round H item 2). Then the
+        first book (Book Detail's, or the loaded one) goes to the front, and a pass over
+        every book starts unless one is already running."""
         if self._stopped or not self._passes_on:
             return
+        self._view_pending = True
+        if not self._view_timer.isActive():
+            self._view_timer.start(0)
+
+    def _view_tick(self):
+        if self._stopped or not self._passes_on or not self._view_pending:
+            self._view_pending = False
+            return
+        if self._busy():
+            self._view_timer.start(VIEW_RETRY_MS)
+            return
+        self._view_pending = False
         v = self._visible()
         if v is None:
             return
         scope, first = v
-        if self._pass_paths:
+        if self.pass_running():
             if first:
                 self.check_book(first)
             if scope == "all" and self._pass_scope != "all":
@@ -177,12 +206,16 @@ class ChangeCheck(QObject):
             return
         self._start_pass()
 
+    def pass_running(self):
+        """A pass is being built or has books not yet answered."""
+        return self._build is not None or bool(self._pass_paths)
+
     def _schedule(self, seconds):
         if not self._stopped:
             self._pass_timer.start(int(seconds * 1000))
 
     def _start_pass(self):
-        if self._stopped or self._pass_paths:
+        if self._stopped or self.pass_running():
             return
         v = self._visible()
         if v is None:
@@ -192,27 +225,63 @@ class ChangeCheck(QObject):
             self._pass_timer.start(BUSY_RETRY_MS)
             return
         scope, first = v
-        if scope == "all":
-            rows = self._db.get_fingerprint_rows()
-            rows.sort(key=lambda r: (r["path"] != first, r["path"]))
-        else:
-            rows = self._db.get_fingerprint_rows(paths=[first]) if first else []
-        items = self._make_items(rows, None)
-        if not items:
-            self._schedule(PASS_GAP_S)
-            return
-        self._pass_paths = {it.path for it in items}
         self._pass_started = self._clock()
         self._pass_scope = scope
-        self._submit(items)
-        if first and first in self._pass_paths:
-            self.check_book(first)
+        index = open_check.LocationIndex(self._locations())
+        identity = {}
+        if first:
+            # The first book at the front, before the rest is built.
+            rows = self._db.get_fingerprint_rows(paths=[first])
+            items = self._make_items(rows, None, index, identity)
+            self._pass_paths.update(it.path for it in items)
+            self._submit(items, front=True)
+        if scope == "all":
+            self._build = {"after": "", "index": index, "identity": identity, "skip": first}
+            self._build_timer.start(0)             # the first slice on the next turn
+        else:
+            self._pass_built()
+
+    def _build_step(self):
+        """Read and submit pages of the pass for about BUILD_STEP_MS, then yield to the event
+        loop. Waits while anything is busy and carries on afterwards."""
+        b = self._build
+        if self._stopped or b is None:
+            return
+        if self._busy():
+            self._build_timer.start(BUILD_RETRY_MS)
+            return
+        t0 = time.perf_counter()
+        while True:
+            rows = self._db.get_fingerprint_page(b["after"], BUILD_PAGE)
+            if not rows:
+                self._build = None
+                self._pass_built()
+                return
+            b["after"] = rows[-1]["path"]
+            rows = [r for r in rows if r["path"] != b["skip"]]   # already at the front
+            items = self._make_items(rows, None, b["index"], b["identity"])
+            self._pass_paths.update(it.path for it in items)
+            self._submit(items)
+            if (time.perf_counter() - t0) * 1000 >= BUILD_STEP_MS:
+                break
+        self._build_timer.start(0)
+
+    def _pass_built(self):
+        """Building ended: a pass with nothing left to answer is done now."""
+        if not self._pass_paths:
+            self._pass_done()
 
     def _pass_answered(self, path):
         if path not in self._pass_paths:
             return
         self._pass_paths.discard(path)
-        if self._pass_paths:
+        if self._pass_paths or self._build is not None:
+            return
+        self._pass_done()
+
+    def _pass_done(self):
+        if self._pass_started is None:
+            self._schedule(PASS_GAP_S)
             return
         took = self._clock() - self._pass_started
         again_now = self._pass_scope == "all-next"
@@ -406,6 +475,9 @@ class ChangeCheck(QObject):
         self._stopped = True
         self._timer.stop()
         self._pass_timer.stop()
+        self._build_timer.stop()
+        self._view_timer.stop()
+        self._build = None
         self._return_timer.stop()
         self.rereads.clear()
         return self.checker.stop(timeout)

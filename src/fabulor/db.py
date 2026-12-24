@@ -2260,6 +2260,16 @@ class LibraryDB:
             out = [r for r in out if any(r["path"].startswith(p) for p in prefixes)]
         return out
 
+    def get_fingerprint_page(self, after, limit) -> list:
+        """The rows get_fingerprint_rows() returns, ``limit`` at a time in path order, those
+        after ``after`` ("" for the first page): a pass is built in slices (round H)."""
+        with self._get_conn() as conn:
+            rows = conn.execute(
+                "SELECT id, path, content_sig, content_shape, last_played FROM books "
+                "WHERE is_deleted = 0 AND is_missing = 0 AND path > ? ORDER BY path LIMIT ?",
+                (after, limit)).fetchall()
+        return [dict(r) for r in rows]
+
     def set_fingerprints(self, rows) -> None:
         """[(path, content_sig, content_shape)] or [(path, content_sig, content_shape,
         expected)]: rewrite stored fingerprints without a re-read (a clock shift on a FAT

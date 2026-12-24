@@ -40,6 +40,29 @@ def location_of(path, locations):
     return max(under, key=len) if under else None
 
 
+class LocationIndex:
+    """location_of for many paths against one set of locations: the locations are
+    normalised once, and each path takes one abspath and a prefix test per location, with a
+    separator so /A/Dune doesn't take /A/Dune Messiah (round H item 3). Same answers as
+    location_of, ties included (the first of the longest, in the order given)."""
+
+    def __init__(self, locations):
+        entries = []
+        for loc in locations:
+            norm = os.path.abspath(loc)
+            prefix = norm if norm.endswith(os.sep) else norm + os.sep
+            entries.append((norm, prefix, loc))
+        # sorted() is stable with reverse=True: equal lengths keep the given order.
+        self._entries = sorted(entries, key=lambda e: len(e[2]), reverse=True)
+
+    def location_of(self, path):
+        p = os.path.abspath(path)
+        for norm, prefix, loc in self._entries:
+            if p == norm or p.startswith(prefix):
+                return loc
+        return None
+
+
 def _reachable(loc, recorded):
     """Exists, can be listed, and if it holds no folders it is the same filesystem as
     ``recorded`` at its last walk that found folders (scanner.py's empty-location rule)."""
