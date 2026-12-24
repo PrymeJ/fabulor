@@ -14,6 +14,7 @@ from PySide6.QtCore import QRegularExpression
 from PySide6.QtWidgets import QApplication
 
 from ..db import parse_year
+from ..themes import file_notice_colors
 from .cover_loader import to_grayscale
 from .stats_panel import _RangeBar
 from .flow_layout import FlowLayout
@@ -1746,7 +1747,7 @@ class BookDetailPanel(QWidget):
         # Changed fields keep their normal text colour in both versions; a bar beside each
         # marks them for as long as the notice is there.
         self._header.set_bars([self._file_field(f) for f in self._FILE_FIELDS if f in diff],
-                              QColor(self._theme.get("accent", "#888888")))
+                              QColor(file_notice_colors(self._theme)['bar']))
         for f in self._FILE_FIELDS:
             w = self._file_field(f)
             start = (self._compare_start(w, w.text(), diff[f])

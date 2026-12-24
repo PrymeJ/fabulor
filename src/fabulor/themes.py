@@ -3674,6 +3674,106 @@ def _hex_to_rgb_tuple(hex_str, fallback):
     return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
 
 
+
+# --- Colours chosen by measured contrast (the file-details notice, Plan_261224) -------------
+# WCAG 2 relative luminance and contrast ratio. Measured against bg_main, the panel's own
+# colour, as Pryme measured them (2026-12-24): accent was under 3:1 in 15 of the 62 themes and
+# accent_light under 4.5:1 in 7; only text reached 4.5:1 everywhere.
+
+TEXT_CONTRAST = 4.5          # normal-size text (WCAG AA)
+NON_TEXT_CONTRAST = 3.0      # graphics, such as the changed-field bar (WCAG 1.4.11)
+
+
+def _luminance(rgb) -> float:
+    def lin(c):
+        c /= 255.0
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+    r, g, b = rgb
+    return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+
+
+def contrast_ratio(a, b) -> float:
+    """Contrast of two colours, each '#RRGGBB' or an (r, g, b) tuple."""
+    la = _luminance(_hex_to_rgb_tuple(a, "#000000") if isinstance(a, str) else a)
+    lb = _luminance(_hex_to_rgb_tuple(b, "#000000") if isinstance(b, str) else b)
+    hi, lo = max(la, lb), min(la, lb)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def _mix(a, b, t):
+    """a moved toward b by t (0..1), as (r, g, b)."""
+    return tuple(round(x + (y - x) * t) for x, y in zip(a, b))
+
+
+def _rgb_hex(rgb) -> str:
+    return "#{:02X}{:02X}{:02X}".format(*rgb)
+
+
+def readable_color(color, backgrounds, minimum, toward):
+    """``color`` if it reaches ``minimum`` contrast against every colour in ``backgrounds``,
+    else the nearest colour that does on the way from it to ``toward`` (the theme's text),
+    then on to black or white. Returns '#RRGGBB'."""
+    rgb = _hex_to_rgb_tuple(color, "#888888")
+    bgs = [_hex_to_rgb_tuple(b, "#000000") if isinstance(b, str) else b for b in backgrounds]
+
+    def ok(c):
+        return all(contrast_ratio(c, b) >= minimum for b in bgs)
+    if ok(rgb):
+        return _rgb_hex(rgb)
+    dark_bg = sum(_luminance(b) for b in bgs) / len(bgs) < 0.18
+    extreme = (255, 255, 255) if dark_bg else (0, 0, 0)
+    for start, end in ((rgb, _hex_to_rgb_tuple(toward, "#FFFFFF")),
+                       (_hex_to_rgb_tuple(toward, "#FFFFFF"), extreme)):
+        for i in range(1, 51):
+            c = _mix(start, end, i / 50)
+            if ok(c):
+                return _rgb_hex(c)
+    return _rgb_hex(extreme)
+
+
+def _best_extreme(rgb) -> str:
+    return "#000000" if contrast_ratio(rgb, "#000000") >= contrast_ratio(rgb, "#FFFFFF") \
+        else "#FFFFFF"
+
+
+def file_notice_colors(t: dict) -> dict:
+    """The file-details notice's colours for resolved theme ``t``: each the theme's usual
+    colour where it measures well enough, else the nearest one that does (moved toward the
+    theme's text, then black or white).
+    - row 1: text at 80% on bg_main, 4.5:1;
+    - the link: accent_light on bg_main, 4.5:1;
+    - the buttons, styled like the app's other buttons: accent at rest, accent_light hovered,
+      accent_dark pressed, each fill 3:1 on bg_main (WCAG 1.4.11; a pressed accent_dark that
+      doesn't reach it uses the rest fill), and the text on each fill
+      button_text_for_accent's colour if it reaches 4.5:1 there;
+    - the changed-field bar: accent on bg_main, 3:1."""
+    bg = _hex_to_rgb_tuple(t.get('bg_main'), "#000000")
+    text = t.get('text', '#FFFFFF')
+    dim_text = _rgb_hex(_mix(bg, _hex_to_rgb_tuple(text, "#FFFFFF"), 0.80))
+    accent = t.get('accent', '#9D4EDD')
+    light = t.get('accent_light', accent)
+    dark = t.get('accent_dark', accent)
+    usual_button_text = button_text_for_accent(t)
+    fills, texts = [], []
+    for colour in (accent, light, dark):
+        if colour is dark and contrast_ratio(dark, bg) < NON_TEXT_CONTRAST:
+            # Pressed lasts a click (the notice then fades): the rest fill, rather than a
+            # dark accent lightened past the rest colour.
+            fill = fills[0]
+        else:
+            fill = readable_color(colour, [bg], NON_TEXT_CONTRAST, text)
+        fills.append(fill)
+        texts.append(readable_color(usual_button_text, [fill], TEXT_CONTRAST,
+                                    _best_extreme(_hex_to_rgb_tuple(fill, "#000000"))))
+    return {
+        'text': readable_color(dim_text, [bg], TEXT_CONTRAST, text),
+        'link': readable_color(light, [bg], TEXT_CONTRAST, text),
+        'button_fills': fills,           # rest, hovered, pressed
+        'button_texts': texts,
+        'bar': readable_color(accent, [bg], NON_TEXT_CONTRAST, text),
+    }
+
+
 def _resolve_ramp_bright_end(theme):
     """The hex color the Sleep/Speed/Sprint preset ramp's BRIGHTEST step (and,
     as of 2026-10-03, `button_text_for_accent`'s own background — see that
@@ -6095,6 +6195,7 @@ def get_stats_stylesheet(theme_name="default"):
     panel_dimmed_color = t.get('settings_theme_names_dimmed', t['accent_dark'])
     finished_color = t.get('stats_finished_title', t.get('accent_light', t.get('accent_dark', '#BA7BBA')))
     kbdnav_fill_rgb = _kbdnav_fill_rgb(t)
+    notice = file_notice_colors(t)
 
     return f"""
         QWidget#book_detail_panel {{
@@ -6358,26 +6459,28 @@ def get_stats_stylesheet(theme_name="default"):
             padding: 2px 0px;
         }}
         QLabel#file_notice_text {{
-            color: rgba({_hex_to_rgb(t['text'])}, 0.80);
+            color: {notice['text']};
             font-size: 12px;
         }}
         QLabel#file_notice_link {{
-            color: {t['accent_light']};
+            color: {notice['link']};
             font-size: 12px;
         }}
         QPushButton#file_notice_btn {{
-            color: {t['accent_light']};
-            background-color: rgba({_hex_to_rgb(t['accent_light'])}, 0.16);
+            color: {notice['button_texts'][0]};
+            background-color: {notice['button_fills'][0]};
             border: none;
             border-radius: 4px;
             font-size: 12px;
             padding: 0px;
         }}
         QPushButton#file_notice_btn:hover {{
-            background-color: rgba({_hex_to_rgb(t['accent_light'])}, 0.28);
+            color: {notice['button_texts'][1]};
+            background-color: {notice['button_fills'][1]};
         }}
         QPushButton#file_notice_btn:pressed {{
-            background-color: rgba({_hex_to_rgb(t['accent_light'])}, 0.36);
+            color: {notice['button_texts'][2]};
+            background-color: {notice['button_fills'][2]};
         }}
         QLabel#stats_book_title_finished {{
             color: {finished_color};
