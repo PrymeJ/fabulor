@@ -259,19 +259,19 @@ class WatchCore:
             mentioned.add(path)
             if path in self._tracks:
                 self._drop(path, "inserted")
+        # A re-read folder the watcher saw arrive (a flagged book coming back as a copy) is
+        # newly added to the disk, like an inserted one; a tag edit's re-read never is.
+        arrived = [p for p in result.get("reread", []) if p in self._tracks]
         for path in result.get("reread", []) + result.get("unflagged", []):
             mentioned.add(path)
             if path in self._tracks:
                 self._drop(path, "re-read" if path in result.get("reread", []) else "unflagged")
-        # Re-read books get the re-check too (Pryme, 2026-12-23): a flagged book coming back
-        # as a copy can be read before its last files arrive, like a new one. Not the change
-        # check's batch re-reads (reread_settled): those folders weren't being written, and
-        # the re-check window is only for books that may still be copying (Pryme).
-        settled = set() if result.get("request") is None else set(
-            result["request"].get("reread_settled", []))
-        self.start_rechecks(result.get("inserted", []) + [
-            p for p in result.get("reread", []) if p not in settled],
-            result.get("read_snapshots"))
+        # Only newly added books get the re-check window (Pryme, 2026-12-24), as protection
+        # against a copy read before its last files arrived: inserted ones, and a flagged
+        # book coming back (Pryme, 2026-12-23). A re-read of a known folder (a tag edit, a
+        # changed book) doesn't start it; the change check keeps what is visible current.
+        self.start_rechecks(result.get("inserted", []) + arrived,
+                            result.get("read_snapshots"))
         # A re-read asked for and answered: done, or skipped because the folder changed again
         # (asked again once it holds still).
         asked = set() if result.get("request") is None else set(
@@ -349,16 +349,6 @@ class WatchCore:
         self._lost_check_at = None
         if n:
             logger.warning(f"[WATCH] {n} request(s) unanswered ({why}); asking again")
-
-    def recheck_changed(self, paths):
-        """Known books the change check found changed while still being written (a
-        temporary file, or touched within the last minute): re-read once they hold still,
-        like a change seen while watching."""
-        self.start_rechecks(paths)
-        now = self._clock()
-        for path in paths:
-            r = self._rechecks[path]
-            r.dirty, r.next_due = True, min(r.next_due, now)
 
     def start_rechecks(self, paths, snapshots=None):
         """Books just inserted by any scan (correction 3): re-checked for RECHECK_S,
@@ -776,10 +766,6 @@ class FolderWatcher(QObject):
 
     def start_rechecks(self, paths, snapshots=None):
         self.core.start_rechecks(paths, snapshots)
-        self._rearm()
-
-    def recheck_changed(self, paths):
-        self.core.recheck_changed(paths)
         self._rearm()
 
     def on_inserted_books(self, inserted):

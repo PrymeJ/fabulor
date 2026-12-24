@@ -50,8 +50,7 @@ def test_check_all_reports_changed_and_copying_books(tmp_path, monkeypatch):
 
 def test_a_tag_edited_just_before_a_rescan_is_changed_not_copying(tmp_path, monkeypatch):
     """Pryme, 2026-12-23: edit a tag, press Rescan at once. The folder is seconds old but
-    holds still over the short wait, so it is re-read now ("1 changed"), and its re-read is
-    left unsettled so the watcher still re-checks it."""
+    holds still over the short wait, so it is re-read now ("1 changed")."""
     db, loc, books = _library(tmp_path, ("A - Edited", "B - Same"))
     a, _ = books
     _write_mp3(a / "01.mp3", 41)                    # rewritten just now

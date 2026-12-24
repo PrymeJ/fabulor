@@ -1035,7 +1035,6 @@ def main():
             tags.add(TPE1(encoding=3, text="New Author"))
             tags.save(os.path.join(a, "01.mp3"))
             settle(1.0)                                 # past COPYING_RECENT_S
-            mw.change_check._last_single.clear()
             mw.change_check.check_book(a)
             out["reread"] = wait_until(lambda: db.get_book(a).title == "New Title", 20)
             out["shown_title"] = wait_until(
@@ -1087,7 +1086,6 @@ def main():
             panel._title_label.setText("Typed")
             retag(b, "Second Title")
             settle(1.0)
-            mw.change_check._last_single.clear()
             mw.change_check.check_book(b)
             out["db_title2"] = wait_until(lambda: db.get_book(b).title == "Second Title", 20)
             settle(1.0)
@@ -1148,7 +1146,6 @@ def main():
             tags.save(os.path.join(loaded, "01.mp3"))
             settle(1.0)                                 # past COPYING_RECENT_S
             prev = lp.last_row_update
-            mw.change_check._last_single.clear()
             mw.change_check.check_book(loaded)
             out["reread"] = wait_until(lambda: db.get_book(loaded).title == "Book 599", 20)
             out["player_title"] = wait_until(
@@ -1179,7 +1176,6 @@ def main():
             out["before"] = colour_of(panel._cover_label.pixmap())
             set_tags(os.path.join(b, "01.mp3"), title="Covered Again")
             settle(1.0)                                 # past COPYING_RECENT_S
-            mw.change_check._last_single.clear()
             mw.change_check.check_book(b)
             out["shown"] = wait_until(lambda: panel._title_label.text() == "Covered Again", 20)
             settle(0.5)
@@ -1250,43 +1246,6 @@ def main():
             out["covers_changed"] = covers
             out["y_thumb_untouched"] = os.stat(y_thumb).st_mtime_ns == y_mtime
             out["y_colour"] = colour_of(_cover_cache.get(y_id))
-            mw.close()
-        elif kind == "detail_poll":
-            # Fix 3 (Pryme, 2026-12-24): an edit made while Book Detail stays open shows
-            # within about 6 s, for another book and for the loaded one, with its cover
-            # kept; the poll stops when the panel closes.
-            freshness.COPYING_RECENT_S = 60.0          # the real rule: edits settle first
-            a = make_book("A - Loaded", 1, 30)
-            b = make_book("B - Second", 1, 30)
-            set_tags(os.path.join(a, "01.mp3"), title="A Title", cover="red")
-            set_tags(os.path.join(b, "01.mp3"), title="B Title", cover="blue")
-            ScannerWorker(str(db.db_path)).run_scan()
-            save_position(a, 1.0)
-            mw = start()
-            mw.change_check._launch_done = True
-            mw.folder_watcher.stop()                    # only the panel's own poll
-            out["loaded_is_a"] = mw.current_file == a
-            panel, pm = mw.book_detail_panel, mw.panel_manager
-
-            def edit_while_open(path, title):
-                pm.open_book_detail({"path": path}, tab="stats", context="library")
-                wait_until(lambda: panel.isVisible(), 5)
-                settle(1.5)                             # the open's own check is done
-                set_tags(os.path.join(path, "01.mp3"), title=title)
-                t0 = time.monotonic()
-                shown = wait_until(lambda: panel._title_label.text() == title, 15)
-                took = round(time.monotonic() - t0, 1)
-                settle(0.5)
-                colour = colour_of(panel._cover_label.pixmap())
-                pm._close_book_detail_flow()
-                wait_until(lambda: not panel.isVisible(), 5)
-                settle(3.5)                             # one poll interval
-                return {"shown": shown, "took_s": took, "cover": colour,
-                        "poll_stopped": not (getattr(mw.change_check, "_watch_timer", None)
-                                             and mw.change_check._watch_timer.isActive())}
-            out["other"] = edit_while_open(b, "B Live")
-            out["loaded"] = edit_while_open(a, "A Live")
-            out["player_title"] = mw._current_book.title if mw._current_book else None
             mw.close()
         elif kind == "tooltip_banner":
             # Fix 4 (Pryme, 2026-12-24): the "Cancel scan" tooltip stays on top of the
@@ -1624,7 +1583,8 @@ def main():
         elif kind == "edit_at_once":
             # Fix 1 (Pryme, 2026-12-23): edit a tag and press Rescan straight away. The
             # folder is seconds old but holds still, so it is re-read now and the banner says
-            # "1 changed", not "1 still copying". The watcher still re-checks it afterwards.
+            # "1 changed", not "1 still copying". A tag edit never starts the watcher's re-check
+            # (Pryme, 2026-12-24: only books that arrived get it).
             from mutagen.id3 import ID3, TIT2
             freshness.COPYING_RECENT_S = 60.0          # the real rule
             a = make_book("A - Edited", 1, 2)

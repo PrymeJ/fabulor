@@ -1,11 +1,21 @@
 """The change check's main-thread side (review/Plan_261223_change_aware_rescan.md sections 1
 and 7): feeds the FreshnessChecker thread from the database, drains its results on a 100 ms
-timer, stores clock-shifted fingerprints, and sends changed books to the RereadQueue (or to
-the watcher's re-check when a folder is still being written).
+timer, stores clock-shifted fingerprints, and sends changed books to the RereadQueue.
 
-The app supplies three callables: ``busy()`` (pause while true: an animation, a book
-loading, a full scan), ``playing_path()`` (the loaded book, checked first and used for the
-slow-drive throttle) and ``locations()`` (the scan locations)."""
+One rule decides what is checked (Pryme, 2026-12-24): whatever is visible keeps itself up
+to date. While the Library, Stats, Tags or Book Detail is open, every book is checked: once
+when the panel has slid in (view_changed), then in repeated passes, the book in Book Detail
+first. With only the main window showing, just the loaded book is. The next pass starts
+PASS_GAP_S after the last one ended, or PASS_FACTOR times that pass's length if longer (at
+most about 2% of the time). Nothing is checked while the window is minimised. A changed
+book touched in the last minute gets a Rescan's short settle (RESCAN_SETTLE_S) first; one
+still changing is tried again by the next pass. A pass that finds nothing does nothing on
+the main thread but drain its results: no signal, no refresh.
+
+The app supplies four callables: ``busy()`` (pause while true: an animation, a book
+loading, a full scan), ``playing_path()`` (the loaded book, used for the slow-drive
+throttle), ``locations()`` (the scan locations) and ``visible()`` (None while minimised,
+else ("all" or "one", the book to check first))."""
 import logging
 import os
 import threading
@@ -20,9 +30,10 @@ from .freshness import (CheckItem, FreshnessChecker, LocationProbe, RereadQueue,
 logger = logging.getLogger(__name__)
 
 DRAIN_MS = 100
-SINGLE_CHECK_S = 30.0          # a book is checked on load or Book Detail at most this often
 LAUNCH_TAG = "launch"
-WATCH_OPEN_MS = 3000           # the book open in Book Detail is checked this often
+PASS_GAP_S = 10.0              # at least this long between the end of a pass and the next
+PASS_FACTOR = 50               # ... or this many times the last pass's length, if longer
+BUSY_RETRY_MS = 500            # a pass due during an animation is tried again this often
 RETURN_CHECK_MS = 10000        # a location that couldn't be reached is tried again this often
 RETURN_TAG = "returned"        # the books of a location that came back
 
@@ -37,12 +48,11 @@ class ChangeCheck(QObject):
     # The re-read queue emptied (every changed book has been re-read or handed over).
     rereads_idle = Signal()
 
-    def __init__(self, db, scanner, watcher, audio_exts, busy, playing_path, locations,
-                 parent=None, checker=None, clock=time.monotonic):
+    def __init__(self, db, scanner, audio_exts, busy, playing_path, locations,
+                 parent=None, checker=None, clock=time.monotonic, visible=None):
         super().__init__(parent)
         self._db = db
         self._scanner = scanner
-        self._watcher = watcher
         self._busy = busy
         self._playing_path = playing_path
         self._locations = locations
@@ -51,7 +61,6 @@ class ChangeCheck(QObject):
         self.checker = checker or FreshnessChecker(audio_exts)
         self.rereads = RereadQueue(scanner)
         self._items = {}                     # path -> CheckItem, while it's being checked
-        self._last_single = {}               # path -> when it was last checked on its own
         self._launch_done = False
         self._open_tags = set()              # tags whose "done" hasn't been drained yet
         self._playing_dev_for = None
@@ -60,13 +69,18 @@ class ChangeCheck(QObject):
         self._timer = QTimer(self)
         self._timer.setInterval(DRAIN_MS)
         self._timer.timeout.connect(self._tick)
-        # The book open in Book Detail (watch_open): its poll, the polls in flight, and the
-        # settle threads' answers (path, held), appended from those threads.
-        self._watch_path_fn = None
-        self._watch_timer = QTimer(self)
-        self._watch_timer.setInterval(WATCH_OPEN_MS)
-        self._watch_timer.timeout.connect(self._watch_tick)
-        self._watch_checks = set()
+        # The passes over what is visible: the paths of the running pass not yet answered,
+        # when it started, its scope, and the timer for the next one.
+        self._visible = visible or (lambda: ("one", self._playing_path()))
+        self._pass_paths = set()
+        self._pass_started = None
+        self._pass_scope = None
+        self._passes_on = False
+        self._pass_timer = QTimer(self)
+        self._pass_timer.setSingleShot(True)
+        self._pass_timer.timeout.connect(self._start_pass)
+        # Changed folders being settled, and the settle threads' answers (path, held),
+        # appended from those threads.
         self._settling = set()
         self._settled = []
         self._settled_lock = threading.Lock()
@@ -115,18 +129,83 @@ class ChangeCheck(QObject):
         self._submit(items)
 
     def check_book(self, path):
-        """One book (on load, on Book Detail), at the front, at most every SINGLE_CHECK_S."""
+        """One book at the front of the queue (the book just loaded). A book already waiting
+        moves to the front instead."""
         if self._stopped or not path:
             return
-        now = self._clock()
-        last = self._last_single.get(path)
-        if last is not None and now - last < SINGLE_CHECK_S:
-            return
         rows = self._db.get_fingerprint_rows(paths=[path])
-        if not rows:
+        if rows:
+            self._submit(self._make_items(rows, None), front=True)
+
+    # --- the passes over what is visible --------------------------------------------------
+
+    def start_passes(self):
+        """Begin the repeated passes (after the launch pass has started)."""
+        if self._stopped or self._passes_on:
             return
-        self._last_single[path] = now
-        self._submit(self._make_items(rows, None), front=True)
+        self._passes_on = True
+        self._schedule(PASS_GAP_S)
+
+    def view_changed(self):
+        """A panel has finished sliding in, or a book was loaded: check what now shows at
+        once. The first book (Book Detail's, or the loaded one) goes to the front; a pass
+        over every book starts now unless one is already running."""
+        if self._stopped or not self._passes_on:
+            return
+        v = self._visible()
+        if v is None:
+            return
+        scope, first = v
+        if self._pass_paths:
+            if first:
+                self.check_book(first)
+            if scope == "all" and self._pass_scope != "all":
+                self._pass_scope = "all-next"      # the next pass starts as soon as this ends
+            return
+        self._start_pass()
+
+    def _schedule(self, seconds):
+        if not self._stopped:
+            self._pass_timer.start(int(seconds * 1000))
+
+    def _start_pass(self):
+        if self._stopped or self._pass_paths:
+            return
+        v = self._visible()
+        if v is None:
+            self._schedule(PASS_GAP_S)             # minimised: look again later
+            return
+        if self._busy():
+            self._pass_timer.start(BUSY_RETRY_MS)
+            return
+        scope, first = v
+        if scope == "all":
+            rows = self._db.get_fingerprint_rows()
+            rows.sort(key=lambda r: (r["path"] != first, r["path"]))
+        else:
+            rows = self._db.get_fingerprint_rows(paths=[first]) if first else []
+        items = self._make_items(rows, None)
+        if not items:
+            self._schedule(PASS_GAP_S)
+            return
+        self._pass_paths = {it.path for it in items}
+        self._pass_started = self._clock()
+        self._pass_scope = scope
+        self._submit(items)
+        if first and first in self._pass_paths:
+            self.check_book(first)
+
+    def _pass_answered(self, path):
+        if path not in self._pass_paths:
+            return
+        self._pass_paths.discard(path)
+        if self._pass_paths:
+            return
+        took = self._clock() - self._pass_started
+        again_now = self._pass_scope == "all-next"
+        self._pass_started = self._pass_scope = None
+        logger.debug(f"[CHECK] pass done in {took:.3f}s")
+        self._schedule(0 if again_now else max(PASS_GAP_S, PASS_FACTOR * took))
 
     def check_locations(self, locations, tag):
         """Every book under ``locations`` (None: all), counted under ``tag``. Returns how
@@ -136,36 +215,18 @@ class ChangeCheck(QObject):
         self._submit(items)
         return len(items)
 
-    def watch_open(self, path_fn):
-        """Book Detail is open: check its book (``path_fn()``, None once the panel is
-        closed) every WATCH_OPEN_MS, off the main thread and without the SINGLE_CHECK_S
-        limit, so an edit made while it shows appears within seconds (Pryme, 2026-12-24).
-        A changed folder touched recently gets a Rescan's short settle first."""
-        if self._stopped:
-            return
-        self._watch_path_fn = path_fn
-        if not self._watch_timer.isActive():
-            self._watch_timer.start()
-
-    def _watch_tick(self):
-        path = self._watch_path_fn() if self._watch_path_fn is not None else None
-        if self._stopped or not path:
-            self._watch_timer.stop()
-            self._watch_path_fn = None
-            return
-        if (self._busy() or path in self._watch_checks or path in self._settling
-                or path in self.rereads or path in self._items):
-            return                            # paused, or the last poll isn't finished
-        rows = self._db.get_fingerprint_rows(paths=[path])
-        if not rows:
-            return
-        self._watch_checks.add(path)
-        self._submit(self._make_items(rows, None), front=True)
+    def settle_then_reread(self, paths):
+        """Changed folders touched recently (a Rescan's still-being-written ones)."""
+        for path in paths:
+            self._settle_then_reread(path)
+        if paths and not self._timer.isActive() and not self._stopped:
+            self._timer.start()
 
     def _settle_then_reread(self, path):
-        """A polled folder changed while it was touched recently: snapshot it twice,
-        RESCAN_SETTLE_S apart, on a short thread; held still, it is re-read (unsettled, so
-        the watcher re-checks it too); still changing, the next poll tries again."""
+        """A changed folder touched recently: snapshot it twice, RESCAN_SETTLE_S apart, on a
+        short thread; held still, it is re-read; still changing, the next pass tries again."""
+        if path in self._settling:
+            return
         self._settling.add(path)
         exts, stop = self._audio_exts, lambda: self._stopped
 
@@ -207,15 +268,9 @@ class ChangeCheck(QObject):
         n = self.check_locations([loc], RETURN_TAG)
         logger.warning(f"[CHECK] location {loc!r} is back: checking its {n} book(s)")
 
-    def recheck(self, paths):
-        """Books still being written: the watcher re-reads them once they hold still."""
-        if paths:
-            self._watcher.recheck_changed(list(paths))
-
-    def reread_now(self, paths, unsettled=()):
-        """Re-read these books first (a Rescan's changed books), in batches. ``unsettled``:
-        those touched recently, which the watcher still re-checks after their re-read."""
-        self.rereads.add(list(paths), front=True, unsettled=unsettled)
+    def reread_now(self, paths):
+        """Re-read these books first (a Rescan's changed books), in batches."""
+        self.rereads.add(list(paths), front=True)
         if paths and not self._timer.isActive() and not self._stopped:
             self._timer.start()
 
@@ -235,13 +290,14 @@ class ChangeCheck(QObject):
     def _tick(self):
         if self._stopped:
             return
-        self.checker.set_paused(bool(self._busy()))
+        self.checker.set_paused(bool(self._busy()) or self._visible() is None)
         self._update_playing_dev()
         shifted, changed_now, copying = [], [], []
+        answered = []
         for kind, path, data, tag in self.checker.drain():
             item = self._items.pop(path, None) if path is not None else None
-            if kind != "changed":
-                self._watch_checks.discard(path)
+            if path is not None and kind not in ("unreachable", "location"):
+                answered.append(path)
             if kind == "unchanged":
                 if item is not None and data and data != item.stored_shape:
                     shifted.append((path, item.stored_sig, data, item.stored_sig))  # seed
@@ -251,11 +307,6 @@ class ChangeCheck(QObject):
                 shifted.append((path, data[0], data[1],
                                 item.stored_sig if item is not None else data[0]))
             elif kind == "changed":
-                watched = path in self._watch_checks
-                self._watch_checks.discard(path)
-                if watched and data:
-                    self._settle_then_reread(path)
-                    continue
                 (copying if data else changed_now).append(path)
             elif kind == "unreachable":
                 self._gone_locs.add(path)
@@ -277,8 +328,8 @@ class ChangeCheck(QObject):
         for path, held in settled:
             self._settling.discard(path)
             if held:
-                logger.warning(f"[CHECK] open book {path!r} changed and held still: re-reading")
-                self.reread_now([path], unsettled=[path])
+                logger.warning(f"[CHECK] {path!r} changed and held still: re-reading")
+                self.reread_now([path])
         if changed_now:
             logger.warning(f"[CHECK] {len(changed_now)} changed book(s) to re-read")
             loaded = self._playing_path()
@@ -287,10 +338,13 @@ class ChangeCheck(QObject):
             self.rereads.add([p for p in changed_now if p != loaded])
             self.found_changed.emit(changed_now, False)
         if copying:
-            logger.warning(f"[CHECK] {len(copying)} changed book(s) still being written; "
-                           f"re-read once they hold still: {copying!r}")
-            self._watcher.recheck_changed(copying)
+            logger.warning(f"[CHECK] {len(copying)} changed book(s) touched recently; "
+                           f"settling first: {copying!r}")
+            for path in copying:
+                self._settle_then_reread(path)
             self.found_changed.emit(copying, True)
+        for path in answered:
+            self._pass_answered(path)
         self.rereads.pump()
         rereading = self.rereads.busy()
         if self._was_rereading and not rereading:
@@ -317,10 +371,9 @@ class ChangeCheck(QObject):
     # --- the scanner's answers --------------------------------------------------------------
 
     def _on_scan_result(self, result):
-        _reread, skipped = self.rereads.on_result(result)
-        if skipped:
-            # Changed again, or a copy in progress, by the time the batch ran.
-            self._watcher.recheck_changed(skipped)
+        # A book skipped by its batch (changed again by the time it ran) is found by the
+        # next pass while it shows.
+        self.rereads.on_result(result)
 
     def _on_scan_finished(self, processed, cancelled):
         self.rereads.on_finished(processed, cancelled)
@@ -338,7 +391,7 @@ class ChangeCheck(QObject):
         """At quit: no more draining, cancel and join the thread for up to ``timeout``."""
         self._stopped = True
         self._timer.stop()
-        self._watch_timer.stop()
+        self._pass_timer.stop()
         self._return_timer.stop()
         self.rereads.clear()
         return self.checker.stop(timeout)

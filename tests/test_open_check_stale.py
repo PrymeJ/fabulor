@@ -54,7 +54,7 @@ def test_without_the_per_file_part_it_is_never_stale(tmp_path):
 
 def _req(reread):
     return {"locations": None, "ready": {}, "wait": False, "flag_gone": None,
-            "reread": reread, "reread_settled": [],
+            "reread": reread,
             "check_all": False}
 
 

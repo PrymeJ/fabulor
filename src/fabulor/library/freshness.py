@@ -353,12 +353,11 @@ def _st_dev(path):
 class RereadQueue:
     """Changed books waiting for a re-read, handed to the scanner in batches of BATCH. A
     batch starts only while the scanner has nothing running or queued, so any other request
-    (a failed-open retry, the watcher) runs before the next batch. Batch re-reads carry
-    ``reread_settled``: the watcher starts no re-check for them (they aren't being copied).
+    (a failed-open retry, the watcher) runs before the next batch.
 
     The app calls ``pump`` on a timer, and ``on_result``/``on_finished`` from the scanner's
     small-scan signals. ``on_result`` returns the paths a batch answered, (reread, skipped):
-    a skipped book changed again or has a copy in progress, for the watcher's re-check."""
+    a skipped book changed again or has a copy in progress; the next pass finds it again."""
     BATCH = 20
 
     def __init__(self, scanner, batch=None):
@@ -367,12 +366,8 @@ class RereadQueue:
         self._paths = deque()
         self._waiting = set()
         self._in_flight = set()
-        self._unsettled = set()
 
-    def add(self, paths, front=False, unsettled=()):
-        """``unsettled``: books among ``paths`` touched recently (a Rescan's): their re-read
-        isn't passed as settled, so the watcher still re-checks them."""
-        self._unsettled.update(set(unsettled) & set(paths))
+    def add(self, paths, front=False):
         new = [p for p in paths if p not in self._waiting and p not in self._in_flight]
         if front:
             for p in reversed(new):
@@ -400,16 +395,13 @@ class RereadQueue:
         logger.warning(f"[CHECK] re-reading {len(batch)} changed book(s); "
                        f"{len(self._paths)} waiting")
         self._scanner.start_small(locations=[], ready={}, wait=False, flag_gone=None,
-                                  reread={p: REREAD_NOW for p in batch},
-                                  reread_settled=[p for p in batch
-                                                  if p not in self._unsettled])
+                                  reread={p: REREAD_NOW for p in batch})
         return batch
 
     def on_result(self, result):
         reread = [p for p in result.get("reread", []) if p in self._in_flight]
         skipped = [p for p in result.get("reread_skipped", []) if p in self._in_flight]
         self._in_flight -= set(reread) | set(skipped)
-        self._unsettled -= set(reread) | set(skipped)
         return reread, skipped
 
     def on_finished(self, _processed, cancelled):
@@ -432,10 +424,8 @@ class RereadQueue:
         self._paths = deque(p for p in self._paths if p not in paths)
         self._waiting -= paths
         self._in_flight -= paths
-        self._unsettled -= paths
 
     def clear(self):
         self._paths.clear()
         self._waiting.clear()
         self._in_flight.clear()
-        self._unsettled.clear()

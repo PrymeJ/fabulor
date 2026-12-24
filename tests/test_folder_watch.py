@@ -653,26 +653,14 @@ def test_a_skipped_re_read_is_asked_again_once_the_folder_holds_still():
 
 # --- the change check's handoffs (review/Plan_261223_change_aware_rescan.md) -----------
 
-def test_batch_re_reads_of_the_change_check_get_no_re_check():
-    """The change check's batches re-read folders that weren't being written; the 10-minute
-    re-check is only for books that may still be copying (Pryme, 2026-12-23)."""
+def test_only_newly_added_books_get_the_re_check():
+    """The 10-minute re-check protects against a copy read before its last files arrived:
+    newly added books only (Pryme, 2026-12-24). A re-read (a tag edit, a changed book)
+    doesn't start it."""
     core = _core()
     other = LOC + "/B - Other"
-    core.on_scan_result({"reread": [BOOK, other],
+    core.on_scan_result({"reread": [BOOK], "inserted": [other],
                          "request": {"locations": [], "ready": [], "flag_gone": None,
-                                     "reread": [BOOK, other], "reread_settled": [BOOK]}})
+                                     "reread": [BOOK]}})
     assert BOOK not in core._rechecks
     assert other in core._rechecks
-
-
-def test_a_changed_book_still_being_written_is_re_read_once_it_holds_still():
-    core = _core()
-    core.fs.states[BOOK] = _state("s1")
-    core.recheck_changed([BOOK])
-    _run(core, 0.1)                              # the first snapshot is the baseline
-    assert core.rereads == []
-    core.fs.states[BOOK] = _state("s2")          # still being copied
-    _run(core, fw.CONFIRM_S)
-    assert core.rereads == []
-    _run(core, fw.CONFIRM_S)                     # s2 twice: it holds still
-    assert core.rereads == [BOOK]

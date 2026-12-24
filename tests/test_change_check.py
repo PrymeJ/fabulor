@@ -4,7 +4,9 @@ import pytest
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtWidgets import QApplication
 
-from fabulor.library.change_check import LAUNCH_TAG, RETURN_TAG, SINGLE_CHECK_S, ChangeCheck
+from fabulor.library import change_check as cc_mod
+from fabulor.library.change_check import (LAUNCH_TAG, PASS_FACTOR, PASS_GAP_S, RETURN_TAG,
+                                         ChangeCheck)
 
 LOC = "/lib"
 
@@ -61,14 +63,6 @@ class Scanner(QObject):
         self.pending = True
 
 
-class Watcher:
-    def __init__(self):
-        self.rechecked = []
-
-    def recheck_changed(self, paths):
-        self.rechecked.extend(paths)
-
-
 class DB:
     def __init__(self, rows):
         self.rows, self.written = rows, []
@@ -90,13 +84,34 @@ def _row(name, played=None, sig="s", shape="h", loc=LOC):
             "last_played": played}
 
 
-def _cc(rows, loaded=None, clock=None, locations=(LOC,)):
-    db, sc, w, ch = DB(rows), Scanner(), Watcher(), Checker()
+def _cc(rows, loaded=None, clock=None, locations=(LOC,), visible=None, busy=None):
+    db, sc, ch = DB(rows), Scanner(), Checker()
     t = clock or [0.0]
-    cc = ChangeCheck(db, sc, w, (".mp3",), busy=lambda: False,
+    cc = ChangeCheck(db, sc, (".mp3",), busy=busy or (lambda: False),
                      playing_path=lambda: loaded, locations=lambda: list(locations),
-                     checker=ch, clock=lambda: t[0])
-    return cc, db, sc, w, ch, t
+                     checker=ch, clock=lambda: t[0], visible=visible)
+    return cc, db, sc, None, ch, t
+
+
+@pytest.fixture
+def settle(monkeypatch):
+    """settle_recent replaced: each call records its paths and answers ``held``."""
+    calls, held = [], [True]
+
+    def fake(paths, exts, wait_s=None, stop=None):
+        calls.append(list(paths))
+        return [held[0] for _ in paths]
+    monkeypatch.setattr(cc_mod, "settle_recent", fake)
+    return calls, held
+
+
+def _drain_settles(cc):
+    import time
+    for _ in range(100):
+        if not cc._settling:
+            return
+        time.sleep(0.01)
+        cc._tick()
 
 
 def test_the_launch_pass_order_loaded_then_recently_played_then_by_path(app):
@@ -119,21 +134,17 @@ def test_a_book_outside_every_location_is_not_checked(app):
     assert ch.submitted[0][0] == [f"{LOC}/A"]
 
 
-def test_a_single_book_goes_first_at_most_every_30_s(app):
+def test_a_single_book_goes_first_with_no_time_limit(app):
     cc, db, sc, w, ch, t = _cc([_row("A")])
     cc.check_book(f"{LOC}/A")
     assert ch.submitted[-1][:2] == ([f"{LOC}/A"], True)
-    t[0] = SINGLE_CHECK_S - 1
-    cc.check_book(f"{LOC}/A")
-    assert len(ch.submitted) == 1
-    t[0] = SINGLE_CHECK_S + 1
-    cc.check_book(f"{LOC}/A")
+    cc.check_book(f"{LOC}/A")                              # no 30 s limit any more
     assert len(ch.submitted) == 2
     cc.check_book(f"{LOC}/unknown")                        # not in the library: nothing
     assert len(ch.submitted) == 2
 
 
-def test_results_go_where_they_belong(app):
+def test_results_go_where_they_belong(app, settle):
     rows = [_row("A"), _row("B"), _row("C"), _row("D", shape=None), _row("L")]
     cc, db, sc, w, ch, t = _cc(rows, loaded=f"{LOC}/L")
     cc.start_launch_pass()
@@ -148,27 +159,30 @@ def test_results_go_where_they_belong(app):
     cc._tick()
     # Guarded on the value that was checked, so a re-read landing meanwhile isn't undone.
     assert db.written == [(f"{LOC}/A", "s2", "h", "s"), (f"{LOC}/D", "s", "h4", "s")]
-    assert w.rechecked == [f"{LOC}/C"]                     # still being written
     # The loaded book's re-read goes first; one batch is started.
-    assert sc.calls[0]["reread_settled"] == [f"{LOC}/L", f"{LOC}/B"]
+    assert list(sc.calls[0]["reread"]) == [f"{LOC}/L", f"{LOC}/B"]
     assert done == [(LAUNCH_TAG, {"changed": 3})]
+    # Touched recently: the short settle first, then a re-read of its own.
+    _drain_settles(cc)
+    assert settle[0] == [[f"{LOC}/C"]]
+    assert f"{LOC}/C" in cc.rereads
 
 
-def test_a_skipped_batch_book_goes_to_the_watcher_and_the_next_batch_waits(app):
+def test_a_skipped_batch_book_is_left_to_the_next_pass_and_the_next_batch_waits(app):
     cc, db, sc, w, ch, t = _cc([_row(f"{i:02}") for i in range(25)])
     cc.start_launch_pass()
     ch.results = [("changed", f"{LOC}/{i:02}", False, LAUNCH_TAG) for i in range(25)]
     cc._tick()
-    first = sc.calls[0]["reread_settled"]
+    first = list(sc.calls[0]["reread"])
     assert len(first) == 20
     sc.small_scan_result.emit({"reread": first[1:], "reread_skipped": first[:1]})
-    assert w.rechecked == first[:1]
+    assert first[0] not in cc.rereads
     cc._tick()
     assert len(sc.calls) == 1, "the scanner is still busy"
     sc.pending = False
     sc.small_scan_finished.emit(19, False)
     cc._tick()
-    assert sc.calls[1]["reread_settled"] == [f"{LOC}/{i:02}" for i in range(20, 25)]
+    assert list(sc.calls[1]["reread"]) == [f"{LOC}/{i:02}" for i in range(20, 25)]
 
 
 def test_stop_drops_the_queue_and_the_timer(app):
@@ -218,16 +232,16 @@ def test_a_location_that_drops_out_halfway_lets_the_check_finish(app):
     assert not cc.is_active()
 
 
-def test_the_open_book_on_a_missing_location_is_polled_again(app):
-    cc, db, sc, w, ch, t = _two_locations()
-    cc.watch_open(lambda: f"{GONE}/X")
-    cc._watch_tick()
+def test_a_pass_whose_book_is_on_a_missing_location_ends_and_comes_again(app):
+    rows = [_row("A"), _row("X", loc=GONE)]
+    cc, db, sc, w, ch, t = _cc(rows, locations=(LOC, GONE),
+                               visible=lambda: ("one", f"{GONE}/X"))
+    cc.start_passes()
+    cc._start_pass()
     assert ch.submitted[-1][0] == [f"{GONE}/X"]
     ch.results = [("unreachable", GONE, None, None), ("skipped", f"{GONE}/X", None, None)]
     cc._tick()
-    assert f"{GONE}/X" not in cc._watch_checks
-    cc._watch_tick()                               # not left waiting on the first poll
-    assert len(ch.submitted) == 2
+    assert not cc._pass_paths and cc._pass_timer.isActive()   # not left waiting
     cc.stop()
 
 
@@ -262,11 +276,134 @@ def test_a_location_that_comes_back_has_its_books_checked(app):
 
 def test_a_removed_location_is_not_tried_again(app):
     locs = [LOC, GONE]
-    db, sc, w, ch = DB([_row("X", loc=GONE)]), Scanner(), Watcher(), Checker()
-    cc = ChangeCheck(db, sc, w, (".mp3",), busy=lambda: False, playing_path=lambda: None,
+    db, sc, ch = DB([_row("X", loc=GONE)]), Scanner(), Checker()
+    cc = ChangeCheck(db, sc, (".mp3",), busy=lambda: False, playing_path=lambda: None,
                      locations=lambda: list(locs), checker=ch)
     ch.results = [("unreachable", GONE, None, None)]
     cc._tick()
     locs.remove(GONE)
     cc._return_tick()
     assert ch.probes == [] and not cc._return_timer.isActive()
+
+
+
+# --- the passes over what is visible (round F, 2026-12-24) ----------------------------------
+
+def _visible(state):
+    return lambda: state[0]
+
+
+def test_main_window_only_checks_just_the_loaded_book(app):
+    state = [("one", f"{LOC}/L")]
+    cc, db, sc, w, ch, t = _cc([_row("A"), _row("L")], visible=_visible(state))
+    cc.start_passes()
+    assert cc._pass_timer.isActive() and cc._pass_timer.interval() == PASS_GAP_S * 1000
+    cc._start_pass()
+    assert ch.submitted[-1][0] == [f"{LOC}/L"]
+    cc.stop()
+
+
+def test_an_open_panel_checks_every_book_book_detail_first(app):
+    state = [("all", f"{LOC}/C")]
+    cc, db, sc, w, ch, t = _cc([_row("A"), _row("B"), _row("C")], visible=_visible(state))
+    cc.start_passes()
+    cc.view_changed()                                  # the panel slid in: at once
+    paths = ch.submitted[0][0]
+    assert paths == [f"{LOC}/C", f"{LOC}/A", f"{LOC}/B"]
+    assert ch.submitted[1][:2] == ([f"{LOC}/C"], True)  # and at the front of the queue
+    cc.stop()
+
+
+def test_the_next_pass_waits_10_s_or_50_times_the_last_one(app):
+    state = [("all", None)]
+    cc, db, sc, w, ch, t = _cc([_row("A"), _row("B")], visible=_visible(state))
+    cc.start_passes()
+    cc._start_pass()
+    t[0] = 0.05                                        # a quick pass
+    ch.results = [("unchanged", f"{LOC}/A", "h", None), ("unchanged", f"{LOC}/B", "h", None)]
+    cc._tick()
+    assert cc._pass_timer.interval() == PASS_GAP_S * 1000
+    cc._start_pass()
+    t[0] = 1.05                                        # a 1 s pass: 50 s
+    ch.results = [("unchanged", f"{LOC}/A", "h", None), ("unchanged", f"{LOC}/B", "h", None)]
+    cc._tick()
+    assert cc._pass_timer.interval() == round(PASS_FACTOR * 1.0 * 1000)
+    cc.stop()
+
+
+def test_a_pass_that_finds_nothing_does_nothing_on_the_main_thread(app):
+    """No signal, no re-read, no database write: nothing for the app to refresh, restyle or
+    repaint (round F item 3)."""
+    state = [("all", None)]
+    cc, db, sc, w, ch, t = _cc([_row("A"), _row("B")], visible=_visible(state))
+    fired = []
+    for sig in (cc.tag_done, cc.found_changed, cc.rereads_idle, cc.location_unreachable):
+        sig.connect(lambda *a, _s=sig: fired.append(a))
+    cc.start_passes()
+    cc._start_pass()
+    ch.results = [("unchanged", f"{LOC}/A", "h", None), ("unchanged", f"{LOC}/B", "h", None)]
+    cc._tick()
+    assert fired == [] and sc.calls == [] and db.written == []
+    assert not cc._timer.isActive()                     # the drain timer stops too
+    cc.stop()
+
+
+def test_no_pass_while_minimised_or_busy(app):
+    state = [None]
+    busy = [False]
+    cc, db, sc, w, ch, t = _cc([_row("A")], visible=_visible(state), busy=lambda: busy[0])
+    cc.start_passes()
+    cc._start_pass()
+    assert ch.submitted == [] and cc._pass_timer.isActive()
+    cc._tick()
+    assert ch.paused is True                            # a running pass pauses too
+    state[0] = ("one", f"{LOC}/A")
+    busy[0] = True
+    cc._start_pass()
+    assert ch.submitted == [] and cc._pass_timer.interval() == cc_mod.BUSY_RETRY_MS
+    busy[0] = False
+    cc._start_pass()
+    assert ch.submitted[-1][0] == [f"{LOC}/A"]
+    cc.stop()
+
+
+def test_a_panel_opening_during_a_one_book_pass_starts_an_all_pass_after_it(app):
+    state = [("one", f"{LOC}/A")]
+    cc, db, sc, w, ch, t = _cc([_row("A"), _row("B")], visible=_visible(state))
+    cc.start_passes()
+    cc._start_pass()
+    state[0] = ("all", None)
+    cc.view_changed()
+    ch.results = [("unchanged", f"{LOC}/A", "h", None)]
+    cc._tick()
+    assert cc._pass_timer.interval() == 0               # straight away
+    cc._start_pass()
+    assert ch.submitted[-1][0] == [f"{LOC}/A", f"{LOC}/B"]
+    cc.stop()
+
+
+def test_a_changed_book_touched_recently_settles_then_is_re_read(app, settle):
+    state = [("one", f"{LOC}/A")]
+    cc, db, sc, w, ch, t = _cc([_row("A")], visible=_visible(state))
+    cc.start_passes()
+    cc._start_pass()
+    ch.results = [("changed", f"{LOC}/A", True, None)]
+    cc._tick()
+    _drain_settles(cc)
+    assert settle[0] == [[f"{LOC}/A"]]
+    assert list(sc.calls[-1]["reread"]) == [f"{LOC}/A"]
+    cc.stop()
+
+
+def test_a_book_still_changing_after_the_settle_waits_for_the_next_pass(app, settle):
+    settle[1][0] = False
+    state = [("one", f"{LOC}/A")]
+    cc, db, sc, w, ch, t = _cc([_row("A")], visible=_visible(state))
+    cc.start_passes()
+    cc._start_pass()
+    ch.results = [("changed", f"{LOC}/A", True, None)]
+    cc._tick()
+    _drain_settles(cc)
+    assert sc.calls == [] and f"{LOC}/A" not in cc.rereads
+    assert cc._pass_timer.isActive()
+    cc.stop()

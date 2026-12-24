@@ -671,7 +671,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         # batches of 20. The launch pass starts after the launch scan (_arm_change_check).
         from .library.change_check import ChangeCheck
         self.change_check = ChangeCheck(
-            self.db, self.scanner, self.folder_watcher, ScannerWorker.AUDIO_EXTS,
+            self.db, self.scanner, ScannerWorker.AUDIO_EXTS,
             busy=self._change_check_should_wait, playing_path=lambda: self.current_file,
             locations=self.db.get_scan_locations, parent=self)
         self._check_quiet_since = None

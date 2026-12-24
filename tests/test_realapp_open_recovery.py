@@ -644,7 +644,7 @@ def test_a_rescan_right_after_a_tag_edit_says_changed(tmp_path_factory):
     r = _run("rescan_edit_at_once", tmp_path_factory)
     assert r["link_shown"] and r["text"] == "1 changed", r
     assert r["title"] == "Edited Title", "re-read before the banner"
-    assert r["watcher_rechecks"], "its re-read isn't settled: the watcher re-checks it"
+    assert not r["watcher_rechecks"], "a tag edit doesn't start the watcher's re-check"
     assert r["took_s"] >= 2.0
 
 
@@ -680,17 +680,6 @@ def test_a_replaced_cover_reaches_the_library_open_closed_and_after_a_full_scan(
     x = [p for p in r["covers_changed"]]
     assert all(len(p) == 1 and p[0].endswith("X - Covered") for p in x), x
     assert r["y_thumb_untouched"] and r["y_colour"] == "red"
-
-
-def test_an_edit_while_book_detail_stays_open_shows_within_seconds(tmp_path_factory):
-    r = _run("check_detail_poll", tmp_path_factory, stall_s=120)
-    assert r["loaded_is_a"]
-    for name, colour in (("other", "blue"), ("loaded", "red")):
-        c = r[name]
-        assert c["shown"] and c["took_s"] <= 8.0, (name, c)
-        assert c["cover"] == colour, (name, c)
-        assert c["poll_stopped"], (name, c)
-    assert r["player_title"] == "A Live"
 
 
 def test_the_cancel_scan_tooltip_stays_above_the_banner(tmp_path_factory):
