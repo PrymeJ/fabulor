@@ -208,3 +208,75 @@ def test_a_waiting_notice_is_simply_there_on_opening(qapp, tmp_path):
     assert bdp._notice_fade is None and bdp._notice_on
     assert file_notice.TEXT_HIDDEN == bdp._file_notice.text_label.text()
     mw.close()
+
+
+def _hidden_panel(qapp, tmp_path):
+    """As at launch: the panel built and hidden, never shown, before its first opening."""
+    from unittest.mock import MagicMock
+
+    from fabulor.db import LibraryDB
+    from fabulor.themes import _resolve_theme, get_stats_stylesheet
+    from fabulor.ui.book_detail_panel import BookDetailPanel
+    db = LibraryDB(str(tmp_path / "t.db"))
+    db.upsert_book({'path': '/x/book', 'folder_name_raw': 'A - T', 'title': 'Title',
+                    'author': 'Author', 'narrator': 'Narrator', 'duration': 3600.0,
+                    'progress': None, 'cover_path': None, 'year': 1985})
+    cfg = MagicMock()
+    cfg.get_book_speed.return_value = None
+    cfg.get_default_speed.return_value = 1.0
+    cfg.get_book_eq_mode.return_value = "global"
+    cfg.get_day_start_hour.return_value = 0
+    mw = QWidget()
+    mw.setFixedSize(300, 564)
+    bdp = BookDetailPanel(db, cfg, parent=mw)
+    bdp.hide()
+    bdp.setStyleSheet(get_stats_stylesheet("The Color Purple"))
+    bdp.on_theme_changed(_resolve_theme("The Color Purple"))
+    values = {}
+    bdp.file_details_provider = lambda path: dict(values) or None
+    mw.show()
+    qapp.processEvents()
+    bdp.setGeometry(0, 32, 300, 532)
+    return mw, bdp, values
+
+
+def _assert_notice_in_the_strips_place(bdp):
+    """Read straight from the widgets, no grab() (which delivers Qt's held-back events and
+    hid this bug in screenshots): the notice lies right under the header, across the
+    panel, above the tabs, and its links lie inside it."""
+    header = bdp.findChild(QWidget, "book_detail_header")
+    top = header.mapTo(bdp, QPoint(0, 0)).y() + header.height()
+    bottom = bdp.tabs.mapTo(bdp, QPoint(0, 0)).y()
+    n = bdp._file_notice
+    p = n.mapTo(bdp, QPoint(0, 0))
+    assert (p.x(), p.y(), n.width(), n.height()) == (0, top, bdp.width(), 38)
+    assert p.y() + n.height() <= bottom
+    for child in (n.text_label, n.toggle_link, n.use_link, n.keep_link):
+        g = child.geometry()
+        assert g.x() >= 10 and g.y() >= 0, child
+        assert g.x() + g.width() <= n.width() - 10 and g.y() + g.height() <= n.height()
+
+
+def test_a_notice_waiting_at_the_first_opening_after_launch_is_in_place(qapp, tmp_path):
+    mw, bdp, values = _hidden_panel(qapp, tmp_path)
+    values.update({'year': '1978'})
+    bdp.load_book(bdp.db.get_book_dict('/x/book'))
+    bdp.show()
+    qapp.processEvents()
+    assert bdp._file_notice.isVisible() and not bdp._tag_display_label.isVisible()
+    _assert_notice_in_the_strips_place(bdp)
+    mw.close()
+
+
+def test_a_notice_arriving_after_the_first_opening_is_in_place(qapp, tmp_path):
+    mw, bdp, values = _hidden_panel(qapp, tmp_path)
+    bdp.load_book(bdp.db.get_book_dict('/x/book'))
+    bdp.show()
+    qapp.processEvents()
+    values.update({'year': '1978'})
+    bdp.notify_file_details('/x/book')
+    qapp.processEvents()
+    _assert_notice_in_the_strips_place(bdp)        # during the fade
+    _settle(qapp)
+    _assert_notice_in_the_strips_place(bdp)
+    mw.close()

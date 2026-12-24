@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (
     QPushButton, QScrollArea, QGridLayout, QLineEdit, QCompleter, QToolButton,
     QStackedLayout, QGraphicsOpacityEffect
 )
-from PySide6.QtCore import Qt, Signal, QStringListModel, QTimer, QEvent, Property, QSize, QRect, QRectF, QPointF, QPropertyAnimation, QEasingCurve, QObject, QParallelAnimationGroup
+from PySide6.QtCore import Qt, Signal, QStringListModel, QTimer, QEvent, Property, QSize, QRect, QRectF, QPointF, QPropertyAnimation, QEasingCurve, QParallelAnimationGroup, QPoint
 from PySide6.QtGui import QColor, QPainter, QFontMetrics, QPixmap, QIcon, QRegularExpressionValidator, QKeyEvent, QPolygonF
 from PySide6.QtCore import QRegularExpression
 from PySide6.QtWidgets import QApplication
@@ -124,28 +124,6 @@ class _ElidingLineEdit(DragSafeLineEdit):
         elided = fm.elidedText(text, Qt.TextElideMode.ElideRight, rect.width())
         painter.drawText(rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, elided)
         painter.end()
-
-
-class _FollowGeometry(QObject):
-    """Keeps ``follower`` exactly over ``target`` (both children of one parent): the
-    file-details notice over the tag strip whose place it takes."""
-
-    def __init__(self, target, follower):
-        super().__init__(target)
-        self._target, self._follower = target, follower
-        target.installEventFilter(self)
-        self.sync()
-
-    def sync(self):
-        self._follower.setGeometry(self._target.geometry())
-        # Laid out while hidden too, so its links are in place on its very first frame.
-        if self._follower.layout() is not None:
-            self._follower.layout().activate()
-
-    def eventFilter(self, obj, event):
-        if event.type() in (QEvent.Type.Move, QEvent.Type.Resize):
-            self.sync()
-        return False
 
 
 class _ClickableLabel(QLabel):
@@ -633,21 +611,27 @@ class BookDetailPanel(QWidget):
         self._tag_display_label.setOpenExternalLinks(False)
         self._tag_display_label.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
         self._tag_display_label.linkActivated.connect(self._on_tag_display_link_activated)
-        # Hidden while the file-details notice takes its place: it keeps its space, so
-        # nothing below it moves.
-        _tag_sp = self._tag_display_label.sizePolicy()
-        _tag_sp.setRetainSizeWhenHidden(True)
-        self._tag_display_label.setSizePolicy(_tag_sp)
-        layout.addWidget(self._tag_display_label)
-
-        # The file-details notice (review/Plan_261224_locked_field_notice.md): a sibling laid
-        # over the tag strip, following its geometry, so the two can cross-fade in one place.
-        self._file_notice = FileNotice(self)
+        # The tag strip and the file-details notice (review/Plan_261224_locked_field_notice.md)
+        # share one slot: a stacked layout in StackAll mode gives both the slot's whole rect,
+        # shown or hidden, so they can cross-fade in one place. Not a notice following the
+        # strip's Move/Resize events: Qt holds those back while a widget is hidden, and the
+        # strip is hidden whenever a notice waits, which left the notice at (0, 0) over the
+        # title on the first opening after launch (2026-12-24).
+        self._tag_slot = QWidget()
+        self._tag_slot.setFixedHeight(38)
+        self._tag_slot_layout = QStackedLayout(self._tag_slot)
+        self._tag_slot_layout.setContentsMargins(0, 0, 0, 0)
+        self._tag_slot_layout.setStackingMode(QStackedLayout.StackingMode.StackAll)
+        self._file_notice = FileNotice()
+        self._tag_slot_layout.addWidget(self._tag_display_label)
+        self._tag_slot_layout.addWidget(self._file_notice)
+        self._tag_slot_layout.setCurrentWidget(self._tag_display_label)
+        self._tag_display_label.show()
         self._file_notice.hide()
         self._file_notice.toggle_clicked.connect(self._on_file_notice_toggle)
         self._file_notice.use_clicked.connect(self._on_file_notice_use)
         self._file_notice.keep_clicked.connect(self._on_file_notice_keep)
-        self._notice_follower = _FollowGeometry(self._tag_display_label, self._file_notice)
+        layout.addWidget(self._tag_slot)
         # Where a book's file values come from: a callable(book_path) -> {field: value} or
         # None. The preview (tools/preview_file_notice.py) supplies one; the database later.
         self.file_details_provider = None
@@ -1059,6 +1043,7 @@ class BookDetailPanel(QWidget):
         # deterministic: the same numbers this method computes are the numbers that
         # actually get rendered, because THIS method decides how many chips go on each
         # line — Qt's word-wrap is only ever asked to lay out content already known to fit.
+        self._lay_out_tag_slot()
         usable_w = self._tag_display_label.width() - (
             self._tag_display_label.contentsMargins().left()
             + self._tag_display_label.contentsMargins().right()
@@ -1075,7 +1060,8 @@ class BookDetailPanel(QWidget):
             rgb = f"{text_qcolor.red()}, {text_qcolor.green()}, {text_qcolor.blue()}"
             self._tag_more_label.setText(f"+{more} more")
             self._tag_more_label.setStyleSheet(f"color: rgba({rgb}, 0.75);")
-            strip_rect = self._tag_display_label.geometry()
+            strip_rect = QRect(self._tag_display_label.mapTo(self, QPoint(0, 0)),
+                               self._tag_display_label.size())
             fm = QFontMetrics(self._tag_more_label.font())
             label_w = fm.horizontalAdvance(self._tag_more_label.text()) + 4
             label_h = fm.height() + 2
@@ -1723,7 +1709,16 @@ class BookDetailPanel(QWidget):
                 w.setToolTip(w.text() if start else "")
         self._file_notice.set_showing_file(self._file_shown)
 
+    def _lay_out_tag_slot(self) -> None:
+        """Both widgets of the tag slot at the slot's rect now. The slot's own geometry is
+        set by the panel's layout at once, even while hidden; the stacked layout only runs
+        at the slot's Resize event, which Qt holds back while the panel is hidden."""
+        self._tag_slot_layout.setGeometry(self._tag_slot.rect())
+        # The notice's own layout likewise, so its links are in place on its first frame.
+        self._file_notice.layout().setGeometry(self._file_notice.rect())
+
     def _show_file_notice(self, on: bool, animate: bool) -> None:
+        self._lay_out_tag_slot()
         if self._notice_fade is not None:
             self._notice_fade.stop()
             self._end_notice_fade()
@@ -1738,7 +1733,6 @@ class BookDetailPanel(QWidget):
                 self._file_notice.raise_()
             return
         # Cross-fade in one place: both shown, opacities moving in opposite directions.
-        self._notice_follower.sync()
         self._file_notice.show()
         self._file_notice.raise_()
         self._tag_display_label.show()
