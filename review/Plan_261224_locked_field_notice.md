@@ -3,86 +3,44 @@
 Step 6 of `review/Plan_261223_change_aware_rescan.md`, planned on its own. Written against
 `7543d2d` plus the missing-location fix (branch `feature/book-identity`). No code yet.
 
-Agreed with Pryme: the lock always wins; the notice shows the file's new value; Use and Dismiss
-are single clicks; only real tag changes raise one, never the folder-name fallback.
+Agreed with Pryme: the lock always wins; the notice shows the file's new value; its actions
+are single clicks; only real tag changes raise one, never the folder-name fallback. Sections 4
+and 5 approved as written (2026-12-24); the layout is Pryme's design below.
 
-## 1. Where it goes
+## 1-3. The design (Pryme, 2026-12-24; replaces the first draft's layout)
 
-Book Detail is 300 px wide. The header is: 10 px margin, the 80 px cover, 12 px gap, the
-four fields (152 px), 12 px gap, the 24 px button column, 10 px margin. A notice can't fit
-under a field in 152 px with its value and two buttons, and adding a row inside the header
-would move the duration row and everything below it.
+The first draft (one field at a time, "1 of 2", wheel and right-click) is replaced. Sections 4
+and 5 were approved as written.
 
-**The notice takes the place of the tag strip** (`_tag_display_label`, the 38 px, two-line
-strip under the header, 284 px wide inside its margins). It is the same height, so nothing
-moves. This is the shape the header already uses: the remove and finish confirms swap into
-existing rows rather than adding new ones. While a notice is waiting, the book's tags aren't
-shown in the strip; they're still in the Tags tab, and the strip shows them again once no
-notice is left.
+**The header shows the versions.** By default it shows Pryme's locked values. The notice takes
+the place of the tag strip (`_tag_display_label`), at the same 38 px height and position.
+Nothing above or below it moves, in any state.
 
-Mock-up at 300 px (one character is about 6 px; the value width is an estimate until it is
-measured in the real font):
+- **Row 1:** "The file has other details", or "Showing the file's details" while the file's
+  version is shown.
+- **Row 2:** three links that never move or change width: "Show file's" / "Show mine",
+  "Use file's" and "Keep mine".
+- **Show file's** puts the file's values into the header's title, author, narrator and year,
+  the changed ones in the accent colour. **Show mine** switches back. Any number of times.
+- **Long values:** if the first difference lies outside the visible part of a field, both
+  versions start just before it while comparing, at the same place, with "…" in front; the full
+  text is in the field's tooltip. Before the first comparison, Pryme's values show from the
+  start, as today.
+- **Use file's** takes every differing field and removes only those fields' locks. **Keep
+  mine** keeps the locked values and clears the notice until a tag changes again. Both act on
+  all fields at once. No "1 of 2", no wheel, no right-click.
+- After either, the notice fades out and the tags fade in, in the same place, over about
+  200 ms. A notice arriving while the panel is open fades in the same way; one already waiting
+  when the panel opens is simply there.
+- Clicking a field to edit it while the file's version shows switches back to Pryme's version
+  first; closing the panel does the same. If a re-read changes the file's values meanwhile, the
+  notice shows the newest ones.
 
-```
-|<------------------------- 300 px ------------------------->|
-  +----------+  The Hitchhiker's Guide to t…              x
-  |          |  Douglas Adams                             🔒
-  |  cover   |  Stephen Fry                               ✓
-  |  80 px   |  1979
-  |          |  5h 51m                                    🗑
-  +----------+
-  Title in the file                                   1 of 2
-  The Hitchhiker's Guide to the Galaxy (Unab…   Use  Dismiss
-  ------------------------------------------------------------
-  Stats   History   Tags   Cover
-```
-
-- Line 1: which field ("Title in the file", "Author in the file", "Narrator in the file",
-  "Year in the file"), and "1 of 2" on the right when more than one field has a notice.
-- Line 2: the file's value, elided on the right, then Use and Dismiss. The full value is the
-  line's tooltip (through `AppTooltip`, like every other tooltip).
-- Colours from the theme's existing keys (the tag strip's text and the accent for Use); no
-  new theme key.
-
-The other place considered: a full-width row of its own between the header and the tag
-strip. It keeps the tags in view, but takes 38 px from the tabs below, so the Stats tab's
-spare height would need measuring in the running app first. Swapping the strip is the
-recommendation.
-
-## 2. Which fields, and two or more at once
-
-Title, author, narrator and year: the four fields that can be locked. The cover has no lock
-and gets no notice.
-
-One notice shows at a time, in that order. When it is answered, the next one takes its place;
-"1 of 2" counts what is left. Following the mouse-first rules:
-- **click** Use or Dismiss: acts on the field shown;
-- **right-click** anywhere on the notice: Dismiss, for the field shown;
-- **wheel** over the notice: shows the next or previous field without answering any, wrapping
-  round.
-
-## 3. What Use and Dismiss do
-
-- **Use** writes the file's value into the field, through the same save as an inline edit (so
-  the Library, the player and Stats get the new value the usual way), and **removes that
-  field's lock**: the field now follows the file, and later tag changes come in by themselves.
-  The other fields keep their locks.
-- **Dismiss** clears the notice and keeps the locked value. It stays dismissed until the tag
-  changes again: at the next read the tag is compared with the stored file value, which is
-  already the value just dismissed. Changing again includes changing back to an earlier value.
-  No separate "dismissed value" is stored.
-
-Other cases:
-- The tag changes again before the notice is answered: the notice shows the newest value.
-- The tag changes to the locked value: no notice is left (nothing to offer).
-- Pryme edits the locked field to the offered value: the notice goes.
-- Pryme removes the locks with the lock button: the notices stay, so Use can still take the
-  value at once; the next read applies the tags anyway, since the fields are no longer locked,
-  and clears them.
-- A tag that disappears (the field becomes untagged): no notice. The stored file value is kept,
-  not set to NULL, so a tag that later comes back with a different value does raise one. This
-  differs from the wording in the earlier plan ("an untagged field stores NULL"): NULL now only
-  means "not read since the update".
+Built first as a look-only preview (`tools/preview_file_notice.py`, on a scratch library): the
+notice, the switching, the long values and the fades, with no database or scanner change.
+The cases in the first draft's section 3 that still apply: the tag changing to the locked value
+leaves nothing to offer; Pryme editing a field to the file's value drops that field; a tag that
+disappears keeps its stored value.
 
 ## 4. Books already in the library
 
@@ -130,12 +88,33 @@ and are still there when the new build opens the library again.
 - Folder-name fallback: an untagged book with a locked title never gets a notice, whatever
   its folder is renamed to.
 - Both upserts give the same result (the sync rule).
-- Use: the value is saved, that lock alone goes, and the Library row shows the new value.
-  Dismiss: no notice at the next read with the same tag; one again after a further change.
-- Two fields at once: "1 of 2", the wheel cycles, right-click dismisses the field shown.
-- Book Detail: the strip and the notice swap without moving anything (positions compared
-  before and after), with a long title elided.
+- Use file's: the values are saved, only those locks go, and the Library row shows them.
+  Keep mine: no notice at the next read with the same tags; one again after a further change.
+- Book Detail: the header, the tabs and the three links keep the same positions in every
+  state (tags, notice, file's version shown, long values, during and after the fades).
 - An older build: the `main` code opens the migrated library and re-reads a book without error.
 
 Not in this round: a notice anywhere but Book Detail (a Library row mark, for instance), and
-keyboard access to Use and Dismiss.
+keyboard access to the links.
+
+## The preview, as built (2026-12-24)
+
+Look only, no database or scanner change: `ui/file_notice.py` (the notice and its links),
+`BookDetailPanel.set_file_details` / `notify_file_details` / `file_details_provider` (where
+the file's values will come from), and `_ElidingLineEdit.set_shown` (a field painting another
+version at rest, while its own text stays Pryme's value, so editing always starts from it).
+- **The links** measure 48, 39 and 46 px in Open Sans Condensed at 12 px (the tag strip's
+  size), in 280 px: the words weren't shortened. Each slot is as wide as its longest text and
+  reacts only over the text itself.
+- **Long values:** "just before the first difference" is taken as a word or two before it, at
+  least 8 characters, as far back as still lets the difference show: a one-letter change at
+  the end of the long title reads "…Scripts, Volume 1" / "…Scripts, Volume 2". Starting
+  right at the differing word read "…1" / "…2". A single long word backs up 8 characters.
+- **The fades** are opacity effects on the notice, the tag strip and "+N more", removed when
+  the fade ends. The strip keeps its space while hidden, which is what holds the tabs still.
+- **Use file's** in the preview saves through the existing save (`update_book_metadata`,
+  `set_metadata_locks`, `metadata_saved`), so the Library shows the values.
+- `tests/test_book_detail_file_notice.py`: positions of the cover, the four fields, the
+  duration, the strip, the tabs, the tab bar, the notice and its three links, compared across
+  every state (arriving, shown, the file's version, mine while comparing, fading out, after),
+  with no tags and with two rows. Without the strip keeping its space, it fails.
