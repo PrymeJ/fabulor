@@ -55,7 +55,7 @@ _IMAGE_EXTS = {'.jpg', '.jpeg', '.png'}
 
 # A stored fingerprint starting with this mark means "the files were these, and some couldn't
 # be read" (change-aware Rescan plan, section 3). Not a readable fingerprint: is_readable_sig.
-UNREADABLE_MARK = "!"
+UNREADABLE_MARK = relink.UNREADABLE_MARK   # "!"
 # content_shape keeps mtimes modulo 15 minutes, so a FAT/exFAT time-zone or DST shift (a whole
 # number of quarter hours) leaves it unchanged (plan, section 4).
 SHAPE_MODULO_NS = 900 * 10 ** 9

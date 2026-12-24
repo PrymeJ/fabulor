@@ -5,6 +5,13 @@ have no ``books`` row ("new folders", as extracted metadata dicts) and the rows 
 gone ("gone rows"), and gets back which pairs are the same book. Spec:
 review/Spec_261118_book_identity.md section 3.
 
+First, a pair whose files have the same readable fingerprint (content_sig: every file's name,
+size and modification time) is the same book, if that fingerprint is unique both ways: a
+renamed or moved folder keeps all three, whatever its name or tags say (round F, 2026-12-24:
+an untagged book renamed completely used to come back as a new book). No length and no name
+test. A fingerprint shared by two new folders or two gone rows decides nothing, and those
+pairs go to the rule below with everything else.
+
 The rule, in short: a pair is the same book when the durations agree within ±2 s (both over
 60 s) AND the authors or the titles agree. It relinks only when the match is unique both ways.
 Every test is yes/no, OR-ed across the value pairs each side offers; nothing is scored or
@@ -105,6 +112,33 @@ def _duration(record):
         return 0.0
 
 
+# The scanner marks a fingerprint taken while some file couldn't be read with this prefix
+# (scanner.UNREADABLE_MARK, which is this value).
+UNREADABLE_MARK = "!"
+
+
+def readable_sig(sig):
+    """A real fingerprint: non-empty and not marked unreadable."""
+    return bool(sig) and not str(sig).startswith(UNREADABLE_MARK)
+
+
+def _by_sig(records):
+    out = {}
+    for r in records:
+        sig = r.get("content_sig")
+        if readable_sig(sig):
+            out.setdefault(sig, []).append(r)
+    return out
+
+
+def fingerprint_pairs(new_folders, gone_rows):
+    """[(meta, row)] for every readable fingerprint held by exactly one new folder and
+    exactly one gone row."""
+    gone_by = _by_sig(gone_rows)
+    return [(metas[0], gone_by[sig][0]) for sig, metas in _by_sig(new_folders).items()
+            if len(metas) == 1 and len(gone_by.get(sig, ())) == 1]
+
+
 _ARTICLES = {"the", "a", "an"}
 
 
@@ -183,6 +217,14 @@ def match(new_folders, gone_rows):
                    same-title pair whose titles start differently is not recorded, which only
                    costs a suggestion in the deferred earlier-copies tab, never a relink.
     """
+    fingerprinted = fingerprint_pairs(new_folders, gone_rows)
+    if fingerprinted:
+        done_paths = {meta["path"] for meta, _ in fingerprinted}
+        done_ids = {row["id"] for _, row in fingerprinted}
+        relinks, candidates = match([m for m in new_folders if m["path"] not in done_paths],
+                                    [g for g in gone_rows if g["id"] not in done_ids])
+        return fingerprinted + relinks, candidates
+
     hits = _same_book_hits(new_folders, gone_rows)
     hits_back = {}
     for path, ids in hits.items():
@@ -233,8 +275,12 @@ def same_book_hits(new_folders, rows):
 
 def matched_paths(new_folders, gone_rows):
     """Paths of new folders that match ANY gone row, unique or not. A cancelled scan holds
-    these back: uniqueness can't be judged on a partial set (spec 3.5)."""
-    return set(_same_book_hits(new_folders, gone_rows))
+    these back: uniqueness can't be judged on a partial set (spec 3.5). A shared readable
+    fingerprint counts as a match too."""
+    gone_sigs = set(_by_sig(gone_rows))
+    return (set(_same_book_hits(new_folders, gone_rows))
+            | {m["path"] for m in new_folders if readable_sig(m.get("content_sig"))
+               and m.get("content_sig") in gone_sigs})
 
 
 def is_under(path, folder):

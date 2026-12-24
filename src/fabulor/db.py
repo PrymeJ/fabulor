@@ -531,7 +531,8 @@ class LibraryDB:
         """Every books row (any flags) with the fields the relink matcher reads."""
         with self._get_conn() as conn:
             return [dict(r) for r in conn.execute(
-                "SELECT id, path, folder_name_raw, title, author, duration FROM books")]
+                "SELECT id, path, folder_name_raw, title, author, duration, content_sig "
+                "FROM books")]
 
     def apply_scan_writes(self, inserts, relinks, candidates, convert=None):
         """Write one scan's results in ONE transaction (spec 3.5): relinks, then the batch
