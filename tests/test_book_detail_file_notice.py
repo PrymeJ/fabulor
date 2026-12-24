@@ -1,0 +1,210 @@
+"""Book Detail's file-details notice (review/Plan_261224_locked_field_notice.md, Pryme's design):
+nothing above or below it moves, in any state, and the three links keep their slots.
+
+Real BookDetailPanel on a temp DB, with the app's font (Open Sans Condensed, as main.py loads it)
+and the real stats stylesheet, so widths are the ones the app gets."""
+import os
+
+import pytest
+from PySide6.QtCore import QPoint
+from PySide6.QtGui import QFont, QFontDatabase, QFontMetrics
+from PySide6.QtWidgets import QApplication, QWidget
+
+from fabulor.ui import file_notice
+
+LONG = "The Hitchhiker's Guide to the Galaxy: The Original Radio Scripts, Volume 1"
+LONG_FILE = LONG[:-1] + "2"           # one letter changed near the end
+assert LONG_FILE != LONG
+FONTS = os.path.join(os.path.dirname(__file__), "..", "src", "fabulor", "assets", "fonts")
+
+
+@pytest.fixture(scope="module")
+def qapp():
+    app = QApplication.instance() or QApplication([])
+    old = QFont(app.font())
+    fid = QFontDatabase.addApplicationFont(os.path.join(FONTS, "OpenSans-CondensedRegular.ttf"))
+    fams = QFontDatabase.applicationFontFamilies(fid) if fid != -1 else []
+    target = next((f for f in fams if "Condensed" in f), None)
+    if target:
+        app.setFont(QFont(target, 11))
+    yield app
+    app.setFont(old)
+
+
+def _panel(qapp, tmp_path, tags=()):
+    from unittest.mock import MagicMock
+
+    from fabulor.db import LibraryDB
+    from fabulor.themes import _resolve_theme, get_stats_stylesheet
+    from fabulor.ui.book_detail_panel import BookDetailPanel
+    db = LibraryDB(str(tmp_path / "t.db"))
+    db.upsert_book({'path': '/x/book', 'folder_name_raw': 'A - T', 'title': LONG,
+                    'author': 'Douglas Adams', 'narrator': 'Simon Jones', 'duration': 3600.0,
+                    'progress': None, 'cover_path': None, 'year': 1985})
+    for t in tags:
+        db.add_book_tag('/x/book', t)
+    cfg = MagicMock()
+    cfg.get_book_speed.return_value = None
+    cfg.get_default_speed.return_value = 1.0
+    cfg.get_book_eq_mode.return_value = "global"
+    cfg.get_day_start_hour.return_value = 0
+    mw = QWidget()
+    mw.setFixedSize(300, 564)
+    bdp = BookDetailPanel(db, cfg, parent=mw)
+    bdp.setGeometry(0, 32, 300, 532)
+    theme = "The Color Purple"
+    bdp.setStyleSheet(get_stats_stylesheet(theme))
+    bdp.on_theme_changed(_resolve_theme(theme))
+    values = {}
+    bdp.file_details_provider = lambda path: values or None
+    mw.show()
+    qapp.processEvents()
+    bdp.load_book(db.get_book_dict('/x/book'))
+    qapp.processEvents()
+    return mw, bdp, values
+
+
+def _positions(bdp):
+    """Every widget that must not move, by its rect in panel coordinates."""
+    def rect(w):
+        p = w.mapTo(bdp, QPoint(0, 0))
+        return (p.x(), p.y(), w.width(), w.height())
+    n = bdp._file_notice
+    widgets = {
+        'cover': bdp._cover_label, 'title': bdp._title_label, 'author': bdp._author_label,
+        'narrator': bdp._narrator_label, 'year': bdp._year_label,
+        'duration': bdp._duration_label, 'strip': bdp._tag_display_label,
+        'tabs': bdp.tabs, 'tab_bar': bdp.tabs.tabBar(),
+        'notice': n, 'notice_text': n.text_label, 'toggle': n.toggle_link,
+        'use': n.use_link, 'keep': n.keep_link,
+    }
+    return {k: rect(w) for k, w in widgets.items()}
+
+
+def _settle(qapp, ms=300):
+    from PySide6.QtCore import QEventLoop, QTimer
+    loop = QEventLoop()
+    QTimer.singleShot(ms, loop.quit)
+    loop.exec()
+    qapp.processEvents()
+
+
+@pytest.mark.parametrize("tags", [(), ("fantasy", "humour", "radio", "classics", "space")])
+def test_nothing_moves_in_any_state(qapp, tmp_path, tags):
+    mw, bdp, values = _panel(qapp, tmp_path, tags)
+    base = _positions(bdp)
+    states = {}
+    values.update({'title': LONG_FILE, 'author': 'D. N. Adams', 'narrator': 'Stephen Moore',
+                   'year': '1978'})
+    bdp.notify_file_details('/x/book')               # arrives while open: fades in
+    qapp.processEvents()
+    states['fading in'] = _positions(bdp)
+    assert bdp._notice_fade is not None
+    _settle(qapp)
+    states['notice'] = _positions(bdp)
+    assert bdp._file_notice.isVisible() and not bdp._tag_display_label.isVisible()
+    bdp._file_notice.toggle_link.clicked.emit()
+    states["file's"] = _positions(bdp)
+    bdp._file_notice.toggle_link.clicked.emit()
+    states['mine, comparing'] = _positions(bdp)
+    bdp._file_notice.keep_link.clicked.emit()
+    qapp.processEvents()
+    states['fading out'] = _positions(bdp)
+    _settle(qapp)
+    states['after'] = _positions(bdp)
+    assert not bdp._file_notice.isVisible() and bdp._tag_display_label.isVisible()
+    for name, pos in states.items():
+        assert pos == base, name
+    mw.close()
+
+
+def test_the_links_fit_at_the_normal_size_and_keep_their_slots(qapp, tmp_path):
+    mw, bdp, values = _panel(qapp, tmp_path)
+    values.update({'title': LONG_FILE})
+    bdp.notify_file_details('/x/book')
+    _settle(qapp)
+    n = bdp._file_notice
+    links = (n.toggle_link, n.use_link, n.keep_link)
+    assert {lnk.font().pixelSize() for lnk in links} == {12}
+    ends = [(lnk.x(), lnk.x() + lnk.width()) for lnk in links]
+    assert ends[0][1] < ends[1][0] and ends[1][1] < ends[2][0], "the links overlap"
+    assert ends[2][1] <= n.width() - 10
+    for lnk in links:
+        fm = QFontMetrics(lnk.font())
+        assert all(fm.horizontalAdvance(t) <= lnk.width() for t in lnk._texts)
+    mw.close()
+
+
+def test_a_late_difference_in_a_long_title_shows_in_both_versions(qapp, tmp_path):
+    mw, bdp, values = _panel(qapp, tmp_path)
+    values.update({'title': LONG_FILE})
+    bdp.notify_file_details('/x/book')
+    _settle(qapp)
+    title = bdp._title_label
+    assert title._shown_start == 0, "before the first comparison: from the start"
+    bdp._file_notice.toggle_link.clicked.emit()
+    start = title._shown_start
+    assert start > 0 and title._shown_text == LONG_FILE
+    assert title.toolTip() == LONG_FILE
+    fm = QFontMetrics(title.font())
+    d = next(i for i, (a, b) in enumerate(zip(LONG, LONG_FILE)) if a != b)
+    assert fm.horizontalAdvance("…" + LONG_FILE[start:d + 1]) <= title.width() - 5
+    bdp._file_notice.toggle_link.clicked.emit()      # mine: same place
+    assert title._shown_start == start and title._shown_text is None
+    assert title.toolTip() == LONG
+    mw.close()
+
+
+def test_editing_and_closing_switch_back_to_mine(qapp, tmp_path):
+    mw, bdp, values = _panel(qapp, tmp_path)
+    values.update({'author': 'D. N. Adams'})
+    bdp.notify_file_details('/x/book')
+    _settle(qapp)
+    bdp._file_notice.toggle_link.clicked.emit()
+    assert bdp._author_label._shown_text == 'D. N. Adams'
+    bdp._enter_edit_mode(bdp._author_label)
+    assert bdp._author_label._shown_text is None
+    assert bdp._author_label.text() == 'Douglas Adams'
+    bdp._exit_edit_mode(save=False)
+    bdp._file_notice.toggle_link.clicked.emit()
+    bdp.hide()
+    assert bdp._author_label._shown_text is None and bdp._file_shown is False
+    mw.close()
+
+
+def test_newer_file_values_replace_the_shown_ones(qapp, tmp_path):
+    mw, bdp, values = _panel(qapp, tmp_path)
+    values.update({'narrator': 'Stephen Moore'})
+    bdp.notify_file_details('/x/book')
+    _settle(qapp)
+    bdp._file_notice.toggle_link.clicked.emit()
+    values['narrator'] = 'Peter Jones'
+    bdp.notify_file_details('/x/book')
+    assert bdp._narrator_label._shown_text == 'Peter Jones' and bdp._file_shown
+    mw.close()
+
+
+def test_use_takes_every_differing_field_and_only_their_locks(qapp, tmp_path):
+    mw, bdp, values = _panel(qapp, tmp_path)
+    bdp._locks = {'title': True, 'author': True, 'narrator': False, 'year': True}
+    values.update({'title': LONG_FILE, 'year': '1978'})
+    bdp.notify_file_details('/x/book')
+    _settle(qapp)
+    used = []
+    bdp.file_details_used.connect(lambda p, d: used.append((p, d)))
+    bdp._file_notice.use_link.clicked.emit()
+    assert used == [('/x/book', {'title': LONG_FILE, 'year': '1978'})]
+    assert bdp._title_label.text() == LONG_FILE and bdp._year_label.text() == '1978'
+    assert bdp._locks == {'title': False, 'author': True, 'narrator': False, 'year': False}
+    _settle(qapp)
+    assert not bdp._file_notice.isVisible()
+    mw.close()
+
+
+def test_a_waiting_notice_is_simply_there_on_opening(qapp, tmp_path):
+    mw, bdp, values = _panel(qapp, tmp_path)
+    values.update({'year': '1978'})
+    bdp.load_book(bdp.db.get_book_dict('/x/book'))
+    assert bdp._notice_fade is None and bdp._notice_on
+    assert file_notice.TEXT_HIDDEN == bdp._file_notice.text_label.text()
+    mw.close()

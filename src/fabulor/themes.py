@@ -6357,6 +6357,14 @@ def get_stats_stylesheet(theme_name="default"):
             font-size: 12px;
             padding: 2px 0px;
         }}
+        QLabel#file_notice_text {{
+            color: rgba({_hex_to_rgb(t['text'])}, 0.80);
+            font-size: 12px;
+        }}
+        QLabel#file_notice_link {{
+            color: {t['accent_light']};
+            font-size: 12px;
+        }}
         QLabel#stats_book_title_finished {{
             color: {finished_color};
         }}

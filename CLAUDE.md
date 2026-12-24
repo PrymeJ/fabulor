@@ -1919,6 +1919,7 @@ src/fabulor/
     ├── scrollbar_jump.py     # ScrollBarJumpFilter — app-wide right-click-gutter-to-jump; suppresses the native scrollbar context menu
     ├── sidebar_hotspot.py    # SidebarHotspot — invisible 15x15 hover-intent zone, second sidebar-open method alongside right-click
     ├── app_tooltip.py        # AppTooltip — every main-window tooltip, drawn in-window (not a QToolTip popup); own hover delay, blur-grab guard
+    ├── file_notice.py        # FileNotice — Book Detail's file-details notice in the tag strip's place (Plan_261224_locked_field_notice.md); look only so far
     └── text_context_menu.py  # Right-click Cut/Copy/Paste/Delete context menu for metadata and tag fields
 ```
 

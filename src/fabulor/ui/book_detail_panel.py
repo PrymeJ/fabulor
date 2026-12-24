@@ -6,9 +6,9 @@ from enum import Enum, auto
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QTabWidget,
     QPushButton, QScrollArea, QGridLayout, QLineEdit, QCompleter, QToolButton,
-    QStackedLayout
+    QStackedLayout, QGraphicsOpacityEffect
 )
-from PySide6.QtCore import Qt, Signal, QStringListModel, QTimer, QEvent, Property, QSize, QRect, QRectF, QPointF, QPropertyAnimation, QEasingCurve
+from PySide6.QtCore import Qt, Signal, QStringListModel, QTimer, QEvent, Property, QSize, QRect, QRectF, QPointF, QPropertyAnimation, QEasingCurve, QObject, QParallelAnimationGroup
 from PySide6.QtGui import QColor, QPainter, QFontMetrics, QPixmap, QIcon, QRegularExpressionValidator, QKeyEvent, QPolygonF
 from PySide6.QtCore import QRegularExpression
 from PySide6.QtWidgets import QApplication
@@ -21,6 +21,7 @@ from .tag_manager import TAG_COLORS, MAX_TAG_LENGTH
 from .text_context_menu import ContextIconMenu
 from .icon_utils import render_logo_placeholder as _render_logo_placeholder, load_themed_icon
 from .line_edit_dragfix import DragSafeLineEdit
+from .file_notice import FileNotice
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +47,21 @@ class _ElidingLineEdit(DragSafeLineEdit):
         # placeholder. The field stays shown either way, so its blank row is still clickable.
         self.placeholder_at_rest = True
         self._width_sample = ""
+        # The file-details notice (review/Plan_261224_locked_field_notice.md): at rest, the
+        # field can show another version (the file's) in another colour, and can start
+        # partway in, with "…" in front, so a difference past the visible part is seen. The
+        # field's own text stays Pryme's value throughout: editing always starts from it.
+        self._shown_text = None
+        self._shown_color = None
+        self._shown_start = 0
+
+    def set_shown(self, text=None, color=None, start=0) -> None:
+        """At rest, paint ``text`` (None: the field's own) in ``color`` (None: the usual),
+        from character ``start`` with "…" in front when it is above 0."""
+        if (text, color, start) == (self._shown_text, self._shown_color, self._shown_start):
+            return
+        self._shown_text, self._shown_color, self._shown_start = text, color, start
+        self.update()
 
     def set_width_sample(self, sample: str) -> None:
         """Fix the field's width to fit ``sample`` in its current font, re-measured
@@ -91,9 +107,12 @@ class _ElidingLineEdit(DragSafeLineEdit):
         # painting entirely, so without it an emptied title or author renders as a completely
         # blank row at rest, with nothing to say it is an editable field. (Qt only draws
         # placeholders itself, in the non-read-only branch above.)
-        text = self.text()
+        text = self._shown_text if self._shown_text is not None else self.text()
+        if text and self._shown_start > 0:
+            text = "…" + text[self._shown_start:]
         if text:
-            painter.setPen(self.palette().text().color())
+            painter.setPen(self._shown_color if self._shown_color is not None
+                           else self.palette().text().color())
         else:
             if not self.placeholder_at_rest:
                 painter.end()
@@ -105,6 +124,28 @@ class _ElidingLineEdit(DragSafeLineEdit):
         elided = fm.elidedText(text, Qt.TextElideMode.ElideRight, rect.width())
         painter.drawText(rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, elided)
         painter.end()
+
+
+class _FollowGeometry(QObject):
+    """Keeps ``follower`` exactly over ``target`` (both children of one parent): the
+    file-details notice over the tag strip whose place it takes."""
+
+    def __init__(self, target, follower):
+        super().__init__(target)
+        self._target, self._follower = target, follower
+        target.installEventFilter(self)
+        self.sync()
+
+    def sync(self):
+        self._follower.setGeometry(self._target.geometry())
+        # Laid out while hidden too, so its links are in place on its very first frame.
+        if self._follower.layout() is not None:
+            self._follower.layout().activate()
+
+    def eventFilter(self, obj, event):
+        if event.type() in (QEvent.Type.Move, QEvent.Type.Resize):
+            self.sync()
+        return False
 
 
 class _ClickableLabel(QLabel):
@@ -269,6 +310,9 @@ class BookDetailPanel(QWidget):
     cover_error = Signal(str)  # a cover-add failed (too large, unreadable, save/DB failure)
     audio_settings_changed = Signal()  # this book's EQ/balance mode or values changed (EQ tab)
     play_requested = Signal(str)  # play overlay clicked — book_path
+    # The file-details notice: "Use file's" (book_path, {field: value}) and "Keep mine".
+    file_details_used = Signal(str, dict)
+    file_details_kept = Signal(str)
 
     def __init__(self, db, config, parent=None):
         super().__init__(parent)
@@ -589,7 +633,29 @@ class BookDetailPanel(QWidget):
         self._tag_display_label.setOpenExternalLinks(False)
         self._tag_display_label.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
         self._tag_display_label.linkActivated.connect(self._on_tag_display_link_activated)
+        # Hidden while the file-details notice takes its place: it keeps its space, so
+        # nothing below it moves.
+        _tag_sp = self._tag_display_label.sizePolicy()
+        _tag_sp.setRetainSizeWhenHidden(True)
+        self._tag_display_label.setSizePolicy(_tag_sp)
         layout.addWidget(self._tag_display_label)
+
+        # The file-details notice (review/Plan_261224_locked_field_notice.md): a sibling laid
+        # over the tag strip, following its geometry, so the two can cross-fade in one place.
+        self._file_notice = FileNotice(self)
+        self._file_notice.hide()
+        self._file_notice.toggle_clicked.connect(self._on_file_notice_toggle)
+        self._file_notice.use_clicked.connect(self._on_file_notice_use)
+        self._file_notice.keep_clicked.connect(self._on_file_notice_keep)
+        self._notice_follower = _FollowGeometry(self._tag_display_label, self._file_notice)
+        # Where a book's file values come from: a callable(book_path) -> {field: value} or
+        # None. The preview (tools/preview_file_notice.py) supplies one; the database later.
+        self.file_details_provider = None
+        self._file_values = {}          # field -> the file's value, for the notice's fields
+        self._notice_on = False
+        self._file_shown = False        # the header shows the file's version
+        self._comparing = False         # "Show file's" has been clicked since the notice came
+        self._notice_fade = None
 
         # "+N more" when tags overflow the two-line strip. A SEPARATE widget, not part of
         # _tag_display_label's own rich text — rendering it inline (as a trailing <a> in the
@@ -1032,7 +1098,8 @@ class BookDetailPanel(QWidget):
                 label_w,
                 label_h,
             )
-            self._tag_more_label.show()
+            # Not while the file-details notice has the strip's place.
+            self._tag_more_label.setVisible(not getattr(self, '_notice_on', False))
             self._tag_more_label.raise_()
         else:
             self._tag_more_label.hide()
@@ -1562,6 +1629,192 @@ class BookDetailPanel(QWidget):
                                 'cover_path': book.cover_path, 'duration': book.duration})
         self._sync_header_from_fields()
         self._reload_header_cover()
+        if self._file_values:
+            self._sync_file_notice(animate=self.isVisible())
+
+    # --- The file-details notice (review/Plan_261224_locked_field_notice.md) ----------------
+
+    _NOTICE_FADE_MS = 200
+    _FILE_FIELDS = ('title', 'author', 'narrator', 'year')
+
+    def _file_field(self, field):
+        return {'title': self._title_label, 'author': self._author_label,
+                'narrator': self._narrator_label, 'year': self._year_label}[field]
+
+    def _differing_file_values(self) -> dict:
+        """The file's values that differ from what the header holds (Pryme's)."""
+        return {f: v for f, v in self._file_values.items()
+                if v != self._file_field(f).text()}
+
+    def set_file_details(self, values, animate=False) -> None:
+        """The book's file values for the notice ({field: value}, None or {} for none). With
+        ``animate``, the notice and the tags cross-fade; otherwise it is simply there or not.
+        Newer values replace older ones, also while the file's version is showing."""
+        self._file_values = {f: str(v) for f, v in (values or {}).items()
+                             if f in self._FILE_FIELDS and v not in (None, '')}
+        self._sync_file_notice(animate)
+
+    def notify_file_details(self, path: str) -> None:
+        """New file values for ``path`` (a re-read): asked of file_details_provider, and shown
+        with a fade if this panel is open on that book."""
+        if not self._book_path or path != self._book_path or self.file_details_provider is None:
+            return
+        self.set_file_details(self.file_details_provider(path), animate=self.isVisible())
+
+    def _sync_file_notice(self, animate) -> None:
+        if not self._differing_file_values():
+            self._file_values = {}
+            self._file_shown = False
+            self._comparing = False
+        self._show_file_notice(bool(self._file_values), animate)
+        self._apply_file_view()
+
+    _COMPARE_CONTEXT = 8        # at least this many characters before the first difference
+
+    def _compare_start(self, field, mine: str, theirs: str) -> int:
+        """Where both versions start while comparing: 0 if their first difference already
+        shows, else a word or two before it (at least _COMPARE_CONTEXT characters), as far
+        back as still lets the difference show."""
+        d = 0
+        for a, b in zip(mine, theirs):
+            if a != b:
+                break
+            d += 1
+        fm = QFontMetrics(field.font())
+        avail = field.width() - 5            # the at-rest inset, see _ElidingLineEdit
+        ell = fm.horizontalAdvance("…")
+
+        def shows(text):
+            return (fm.horizontalAdvance(text) <= avail
+                    or fm.horizontalAdvance(text[:d + 1]) + ell <= avail)
+        if shows(mine) and shows(theirs):
+            return 0
+
+        def fits_from(start):
+            return ell + fm.horizontalAdvance(mine[start:d + 1]) + ell <= avail
+        start = d
+        while start > 0:
+            # Back to the start of the previous word.
+            prev = mine.rfind(" ", 0, max(0, start - 1))
+            candidate = prev + 1 if prev >= 0 else 0
+            if not fits_from(candidate):
+                break
+            start = candidate
+            if d - start >= self._COMPARE_CONTEXT:
+                break
+        if start == d:                         # a single long word: characters, not words
+            start = max(0, d - self._COMPARE_CONTEXT)
+            while start < d and not fits_from(start):
+                start += 1
+        return start
+
+    def _apply_file_view(self) -> None:
+        diff = self._differing_file_values()
+        accent = QColor(self._theme.get("accent", "#888888"))
+        for f in self._FILE_FIELDS:
+            w = self._file_field(f)
+            start = (self._compare_start(w, w.text(), diff[f])
+                     if f in diff and self._comparing else 0)
+            if f in diff and self._file_shown:
+                w.set_shown(diff[f], accent, start)
+                w.setToolTip(diff[f] if start else "")
+            else:
+                w.set_shown(None, None, start)
+                w.setToolTip(w.text() if start else "")
+        self._file_notice.set_showing_file(self._file_shown)
+
+    def _show_file_notice(self, on: bool, animate: bool) -> None:
+        if self._notice_fade is not None:
+            self._notice_fade.stop()
+            self._end_notice_fade()
+        if on == self._notice_on:
+            return
+        self._notice_on = on
+        if not animate:
+            self._file_notice.setVisible(on)
+            self._tag_display_label.setVisible(not on)
+            self._rebuild_tag_display(self._tag_display_tags)
+            if on:
+                self._file_notice.raise_()
+            return
+        # Cross-fade in one place: both shown, opacities moving in opposite directions.
+        self._notice_follower.sync()
+        self._file_notice.show()
+        self._file_notice.raise_()
+        self._tag_display_label.show()
+        if not on:
+            self._rebuild_tag_display(self._tag_display_tags)
+        group = QParallelAnimationGroup(self)
+        fading = [(self._file_notice, on)]
+        fading.append((self._tag_display_label, not on))
+        if self._tag_more_label.isVisible() or not on:
+            fading.append((self._tag_more_label, not on))
+        for widget, fade_in in fading:
+            effect = QGraphicsOpacityEffect(widget)
+            effect.setOpacity(0.0 if fade_in else 1.0)
+            widget.setGraphicsEffect(effect)
+            anim = QPropertyAnimation(effect, b"opacity", group)
+            anim.setDuration(self._NOTICE_FADE_MS)
+            anim.setStartValue(effect.opacity())
+            anim.setEndValue(1.0 if fade_in else 0.0)
+            group.addAnimation(anim)
+        self._notice_fade_widgets = [w for w, _ in fading]
+        group.finished.connect(self._end_notice_fade)
+        self._notice_fade = group
+        group.start()
+
+    def _end_notice_fade(self) -> None:
+        """The fade's end (or its interruption): final visibility, and no effects left."""
+        if self._notice_fade is None:
+            return
+        self._notice_fade = None
+        for w in getattr(self, '_notice_fade_widgets', []):
+            w.setGraphicsEffect(None)
+        self._notice_fade_widgets = []
+        on = self._notice_on
+        self._file_notice.setVisible(on)
+        self._tag_display_label.setVisible(not on)
+        if on:
+            self._tag_more_label.hide()
+        else:
+            self._rebuild_tag_display(self._tag_display_tags)
+
+    def _reset_file_view(self) -> None:
+        """Back to Pryme's version, from the start (on close, and before an edit)."""
+        self._file_shown = False
+        self._comparing = False
+        self._apply_file_view()
+
+    def _on_file_notice_toggle(self) -> None:
+        if self._editing:
+            self._exit_edit_mode(save=False)
+        self._file_shown = not self._file_shown
+        self._comparing = True
+        self._apply_file_view()
+
+    def _on_file_notice_use(self) -> None:
+        """Every differing field takes the file's value; only those fields' locks go."""
+        if self._editing:
+            self._exit_edit_mode(save=False)
+        diff = self._differing_file_values()
+        path = self._book_path
+        for f, v in diff.items():
+            self._book_data[f] = parse_year(v) if f == 'year' else v
+            self._locks[f] = False
+        self._file_values = {}
+        self._sync_header_from_fields()
+        self._sync_file_notice(animate=True)
+        if self._meta_state == _MetaActionState.LOCKED and not any(self._locks.values()):
+            self._set_meta_state(_MetaActionState.HIDDEN)
+        self.file_details_used.emit(path, diff)
+
+    def _on_file_notice_keep(self) -> None:
+        if self._editing:
+            self._exit_edit_mode(save=False)
+        path = self._book_path
+        self._file_values = {}
+        self._sync_file_notice(animate=True)
+        self.file_details_kept.emit(path)
 
     def _reload_header_cover(self) -> None:
         """The header cover resolved as load_book does: the book's active cover (a custom
@@ -1675,6 +1928,14 @@ class BookDetailPanel(QWidget):
         self._update_duration_label()
 
         self._rebuild_tag_chips()
+
+        # The file-details notice: a waiting one is simply there when the panel opens.
+        self._file_shown = False
+        self._comparing = False
+        self.set_file_details(
+            self.file_details_provider(self._book_path)
+            if self.file_details_provider is not None and self._book_path else None,
+            animate=False)
 
         self._select_tab_by_name(tab)
 
@@ -1914,6 +2175,11 @@ class BookDetailPanel(QWidget):
         QApplication.instance().removeEventFilter(self)
         if self._editing:
             self._exit_edit_mode(save=False)
+        # Closing shows Pryme's version again (the notice itself stays until answered).
+        if self._notice_fade is not None:
+            self._notice_fade.stop()
+            self._end_notice_fade()
+        self._reset_file_view()
         self._cancel_remove()
         self._cancel_finished_confirm()
         self._dismiss_history_confirm()
@@ -2496,6 +2762,9 @@ class BookDetailPanel(QWidget):
         — a click has already said which field the user wants."""
         if self._editing:
             return
+        # Editing starts from Pryme's version: switch back first if the file's is showing.
+        if self._file_shown:
+            self._reset_file_view()
         self._editing = True
         self._pre_edit_meta_state = self._meta_state
         self._orig_title    = self._title_label.text()
@@ -2567,6 +2836,9 @@ class BookDetailPanel(QWidget):
         # in _clear_tag_input above — see its comment for the full mechanism). Reclaim focus
         # for the panel unconditionally; harmless no-op if focus was already elsewhere.
         self.setFocus(Qt.FocusReason.OtherFocusReason)
+        # An edit that made a field equal to the file's value drops it from the notice.
+        if getattr(self, '_file_values', None):
+            self._sync_file_notice(animate=self.isVisible())
 
     def _on_inline_save(self):
         self._exit_edit_mode(save=True)
@@ -3059,6 +3331,7 @@ class BookDetailPanel(QWidget):
         self._update_finished_icon(self._is_finished)
         self._cover_panel.on_theme_changed(theme)
         self._rebuild_tag_display(self._tag_display_tags)
+        self._apply_file_view()
         self._ctx_menu.apply_theme(theme)
         if self._ghost_label.isVisible():
             pixmap = load_themed_icon("ghost.svg", theme.get("accent", "#888888"), 16, 0.7)
