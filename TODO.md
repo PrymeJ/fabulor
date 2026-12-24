@@ -28,18 +28,10 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
   When adding a new tripwire, add its tag here.
 
 ### Change check fixes of 2026-12-23/24: live tests pending (Pryme, next session)
-- [2026-12-24] **The passes over what is visible are built but not connected** (round F
-  item 2, re-measured in round G): `review/Report_261224_change_check_frame_gaps.md`. The
-  first run's 392 ms switch slowdown was a probe artefact. The second run, after the checker
-  was made to pause the moment an animation or load starts, finds book switches unaffected
-  but panel slides worse when the passes run as the app would start them: median worst gap
-  +10-15 ms, gap p95 +1.6-3.1 ms, outside the control variation. Lead, half measured:
-  view_changed() starts a pass on the main thread as a slide-in ends (about 8 ms at 474
-  books: 1.6 ms fetching rows, 6 ms building items, mostly finding each row's location;
-  about 80 ms at 5000). Options to weigh: build the items off the main thread, or start the
-  pass a moment after the slide-in instead of at its end. The connection is local branch
-  `book-identity-passes-connection-2` (not pushed; `tools/change_check_frame_probe.sh`
-  re-measures it). Meanwhile Book Detail doesn't update while it stays open.
+- [2026-12-25] **The passes over what is visible are connected** (round H, `f5f8e01`,
+  revertable): live-check that an open Library, Stats, Tags or Book Detail picks up a tag
+  changed on disk within about 10 s (Book Detail's book first), that nothing is checked during
+  a slide or its blur, and that slides look as before.
 - [2026-12-24] Seven fixes from Pryme's live checks are pushed but not yet live-tested (see
   SESSION.md 2026-12-24 Session 1): Rescan right after an edit says "1 changed"; Book Detail
   shows re-reads and keeps its cover; a replaced cover reaches

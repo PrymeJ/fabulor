@@ -1,3 +1,22 @@
+## Session Summary — 2026-12-25 Session 1 — round H: the passes connected
+
+Branch `feature/book-identity`.
+
+- **The pause covers the blur** (`3b92236`): `_change_check_should_wait` used `_ui_busy()`,
+  whose panel check leaves `blur_animation` out, so the checker ran through every blur
+  (Pryme's find). It now also asks `_any_panel_animating()`; `_ui_busy()` is unchanged for the
+  launch scan and the preloader. Real-app test: 51 folders checked during the blur without the
+  fix, none with it.
+- **Cheap pass starts** (`7785778`): view_changed() waits for the slide's finished handlers to
+  return and for nothing to animate; a pass is built from paged reads in slices of about 2 ms,
+  holding while anything is busy; `open_check.LocationIndex` replaces commonpath per book and
+  location (same results, checked against 3000 random location sets).
+- **Multi-file titles** (`1a74b54`): only files that could be read decide; FILE_RULES 4.
+- **Third frame run** (`f79e4f3`): slides only, blur on, gaps split into sliding / blurring /
+  still, close after 0.3 s or 4 s. Sliding and blurring within the off / off-again variation,
+  so the passes are **connected** (`f5f8e01`, one revertable commit). An open Stats panel has
+  a 40 ms gap in its still phase with or without the check (not looked into).
+
 ## Session Summary — 2026-12-24 Session 4 — round G: whole-book lock, multi-file titles, tag years, the frame-gap re-run
 
 Branch `feature/book-identity`.

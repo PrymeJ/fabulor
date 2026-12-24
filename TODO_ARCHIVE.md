@@ -5,6 +5,21 @@ list scannable. Kept, not deleted, per the project's normal practice of not thro
 that isn't fully duplicated in NOTES.md/SESSION.md/a commit message. Order is the same relative
 order these entries had in TODO.md before the split (2026-07-30).
 
+- [2026-12-24, DONE 2026-12-25] **Connected in round H (`f5f8e01`)**: the slide cost was the
+  pause missing the blur plus the main-thread pass setup; both fixed, and the third frame run
+  found slides and blurs within the normal variation (report section "Third run").
+  Previously: **The passes over what is visible are built but not connected** (round F
+  item 2, re-measured in round G): `review/Report_261224_change_check_frame_gaps.md`. The
+  first run's 392 ms switch slowdown was a probe artefact. The second run, after the checker
+  was made to pause the moment an animation or load starts, finds book switches unaffected
+  but panel slides worse when the passes run as the app would start them: median worst gap
+  +10-15 ms, gap p95 +1.6-3.1 ms, outside the control variation. Lead, half measured:
+  view_changed() starts a pass on the main thread as a slide-in ends (about 8 ms at 474
+  books: 1.6 ms fetching rows, 6 ms building items, mostly finding each row's location;
+  about 80 ms at 5000). Options to weigh: build the items off the main thread, or start the
+  pass a moment after the slide-in instead of at its end. The connection is local branch
+  `book-identity-passes-connection-2` (not pushed; `tools/change_check_frame_probe.sh`
+  re-measures it). Meanwhile Book Detail doesn't update while it stays open.
 - [2026-12-22, DONE 2026-12-22] **Rebuild fabulorenv on the system Python.** Done as planned below;
   step 5's checks passed (SQLite 3.55.0, the app and the full suite with no `LD_PRELOAD` or stub),
   and Pryme's live run passed, `fabulorentr` included. CLAUDE.md's TEMPORARY section is gone and its
