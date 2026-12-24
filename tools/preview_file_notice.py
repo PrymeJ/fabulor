@@ -5,9 +5,10 @@ anything is written.
 
     source fabulorenv/bin/activate && python tools/preview_file_notice.py
 
-The scratch folder (/tmp/fabulor-notice-preview) is rebuilt on every run. The file values come
-from this script, not the database: no database or scanner change is involved. "Use file's"
-writes the values into the scratch library with the existing save, so the Library shows them.
+The scratch folder (/tmp/fabulor-notice-preview) is rebuilt on every run. The notices are real:
+each book is scanned with tags equal to Pryme's values, those fields are locked, then the tags
+are rewritten to the file's version and a Full scan raises the notices, as it would in his
+library. "Use file's" and "Keep mine" write to the scratch library.
 """
 import os
 import shutil
@@ -39,7 +40,7 @@ LONG = "The Hitchhiker's Guide to the Galaxy: The Original Radio Scripts, Volume
 # Each book: folder, the file's tags, Pryme's locked values (None: same as the file's), tags,
 # and whether its notice waits from the start ("arrives": comes while its Book Detail is open).
 BOOKS = [
-    ("Douglas Adams - Radio Scripts",
+    ("Douglas Adams - The Hitchhiker's Guide to the Galaxy",
      {"title": LONG[:-1] + "2", "author": "Douglas Adams", "narrator": "Simon Jones",
       "year": "1985"},
      {"title": LONG}, ["radio", "comedy"], "waiting"),
@@ -60,19 +61,20 @@ BOOKS = [
     ("Arrives While Open - The Notice Fades In",
      {"title": "The Notice Fades In", "author": "Arrives While Open", "narrator": "",
       "year": "2001"},
-     {}, ["demo"], "arrives"),
+     {"title": "The Notice Fades In", "year": "2001"}, ["demo"], "arrives"),
 ]
 # The "arrives" book: 4 s after its Book Detail opens, then newer values 8 s after that.
 ARRIVAL = [(4000, {"title": "The Notice Fades In, Revised"}),
            (12000, {"title": "The Notice Fades In, Revised Again", "year": "2002"})]
 
 
-def write_book(folder, tags):
+def write_book(folder, tags, rewrite=False):
     from mutagen.id3 import ID3, TCOM, TDRC, TIT2, TPE1
-    os.makedirs(folder)
     path = os.path.join(folder, "01.mp3")
-    with open(path, "wb") as fh:
-        fh.write(FRAME * int(90 / 0.026122))
+    if not rewrite:
+        os.makedirs(folder)
+        with open(path, "wb") as fh:
+            fh.write(FRAME * int(90 / 0.026122))
     id3 = ID3()
     id3.add(TIT2(encoding=3, text=tags["title"]))
     id3.add(TPE1(encoding=3, text=tags["author"]))
@@ -117,68 +119,49 @@ def main():
     lib = os.path.join(SCRATCH, "books")
     os.makedirs(lib)
     db.add_scan_location(lib)
-    for folder, tags, _mine, _t, _when in BOOKS:
-        write_book(os.path.join(lib, folder), tags)
+    # First read: the tags say what Pryme's values say. Then his fields are locked.
+    for folder, tags, mine, _t, _when in BOOKS:
+        write_book(os.path.join(lib, folder), {**tags, **mine})
     ScannerWorker(str(db.db_path)).run_scan()
-
-    provider_values = {}
     arrives = None
     for folder, tags, mine, book_tags, when in BOOKS:
         path = os.path.join(lib, folder)
-        merged = {**tags, **mine}
-        db.update_book_metadata(path, merged["title"], merged["author"], merged["narrator"],
-                                merged["year"])
         db.set_metadata_locks(path, **{f: f in mine for f in ("title", "author", "narrator",
                                                                "year")})
         for t in book_tags:
             db.add_book_tag(path, t)
+        if when == "arrives":
+            arrives = (path, tags)
+    # Then the files change: a Full scan raises the notices, as it would in the library.
+    for folder, tags, _mine, _t, when in BOOKS:
         if when == "waiting":
-            provider_values[path] = dict(tags)
-        else:
-            arrives = path
+            write_book(os.path.join(lib, folder), tags, rewrite=True)
+    ScannerWorker(str(db.db_path), force_refresh=True).run_scan()
 
     from fabulor.app import MainWindow
     mw = MainWindow()
     bdp = mw.book_detail_panel
-    bdp.file_details_provider = lambda path: provider_values.get(path)
 
-    def used(path, values):
-        """Saved with the existing save, as an inline edit does; only those locks go."""
-        book = db.get_book_dict(path)
-        merged = {"title": book["title"], "author": book["author"],
-                  "narrator": book["narrator"] or "",
-                  "year": str(book["year"]) if book["year"] is not None else ""}
-        merged.update(values)
-        db.update_book_metadata(path, merged["title"], merged["author"], merged["narrator"],
-                                merged["year"])
-        locks = db.get_metadata_locks(path)
-        locks.update({f: False for f in values})
-        db.set_metadata_locks(path, **locks)
-        provider_values.pop(path, None)
-        from fabulor.db import parse_year
-        bdp.metadata_saved.emit(book["id"], merged["title"], merged["author"],
-                                merged["narrator"], parse_year(merged["year"]))
-
-    bdp.file_details_used.connect(used)
-    bdp.file_details_kept.connect(lambda path: provider_values.pop(path, None))
-
-    # The arriving notice: armed each time the "arrives" book's Book Detail opens.
+    # The arriving notice: each time the "arrives" book's Book Detail opens, its tags change
+    # twice, each followed by a scan and the re-read the change check would report.
     state = {"open": False, "timers": []}
 
     def watch():
-        is_open = bdp.isVisible() and bdp._book_path == arrives
+        path, base = arrives
+        is_open = bdp.isVisible() and bdp._book_path == path
         if is_open and not state["open"]:
-            provider_values.pop(arrives, None)
-            base = {"title": "The Notice Fades In", "author": "Arrives While Open",
-                    "narrator": "", "year": "2001"}
+            write_book(path, base, rewrite=True)
+            ScannerWorker(str(db.db_path), force_refresh=True).run_scan()
+            db.clear_tag_notice(path)
             for delay, change in ARRIVAL:
                 t = QTimer(bdp)
                 t.setSingleShot(True)
 
                 def fire(change=change):
-                    if bdp.isVisible() and bdp._book_path == arrives:
-                        provider_values[arrives] = {**base, **change}
-                        bdp.notify_file_details(arrives)
+                    if bdp.isVisible() and bdp._book_path == path:
+                        write_book(path, {**base, **change}, rewrite=True)
+                        ScannerWorker(str(db.db_path), force_refresh=True).run_scan()
+                        mw._on_detail_book_reread(path)
                 t.timeout.connect(fire)
                 t.start(delay)
                 state["timers"].append(t)
@@ -194,7 +177,7 @@ def main():
 
     print(f"Scratch library: {lib}")
     print("Open the Library, then right-click a book for its Book Detail:")
-    print("  Radio Scripts       one letter differs near the end of a long title")
+    print("  The Hitchhiker's G. one letter differs near the end of a long title")
     print("  Dune Messiah        all four fields differ")
     print("  Left Hand of D.     two rows of tags; the narrator differs")
     print("  Invisible Cities    no tags; the year differs")
