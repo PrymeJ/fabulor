@@ -4,7 +4,7 @@ import pytest
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtWidgets import QApplication
 
-from fabulor.library.change_check import LAUNCH_TAG, SINGLE_CHECK_S, ChangeCheck
+from fabulor.library.change_check import LAUNCH_TAG, RETURN_TAG, SINGLE_CHECK_S, ChangeCheck
 
 LOC = "/lib"
 
@@ -17,6 +17,10 @@ def app():
 class Checker:
     def __init__(self):
         self.submitted, self.results, self.paused, self.dev = [], [], None, None
+        self.probes = []
+
+    def probe_locations(self, probes):
+        self.probes.append([p.loc for p in probes])
 
     def submit(self, items, front=False):
         self.submitted.append(([i.path for i in items], front, items))
@@ -70,7 +74,9 @@ class DB:
         self.rows, self.written = rows, []
 
     def get_fingerprint_rows(self, locations=None, paths=None):
-        return [dict(r) for r in self.rows if paths is None or r["path"] in paths]
+        return [dict(r) for r in self.rows if (paths is None or r["path"] in paths)
+                and (locations is None
+                     or any(r["path"].startswith(loc + "/") for loc in locations))]
 
     def get_location_identity(self, loc):
         return ("dev", loc)
@@ -79,16 +85,16 @@ class DB:
         self.written.extend(rows)
 
 
-def _row(name, played=None, sig="s", shape="h"):
-    return {"id": 0, "path": f"{LOC}/{name}", "content_sig": sig, "content_shape": shape,
+def _row(name, played=None, sig="s", shape="h", loc=LOC):
+    return {"id": 0, "path": f"{loc}/{name}", "content_sig": sig, "content_shape": shape,
             "last_played": played}
 
 
-def _cc(rows, loaded=None, clock=None):
+def _cc(rows, loaded=None, clock=None, locations=(LOC,)):
     db, sc, w, ch = DB(rows), Scanner(), Watcher(), Checker()
     t = clock or [0.0]
     cc = ChangeCheck(db, sc, w, (".mp3",), busy=lambda: False,
-                     playing_path=lambda: loaded, locations=lambda: [LOC],
+                     playing_path=lambda: loaded, locations=lambda: list(locations),
                      checker=ch, clock=lambda: t[0])
     return cc, db, sc, w, ch, t
 
@@ -175,3 +181,92 @@ def test_stop_drops_the_queue_and_the_timer(app):
     assert not cc._timer.isActive() and len(cc.rereads) == 0
     cc.check_book(f"{LOC}/A")
     assert len(ch.submitted) == 1
+
+
+# --- a location that can't be reached (Pryme, 2026-12-24) ---------------------------------
+
+GONE = "/gone"
+
+
+def _two_locations():
+    rows = [_row("A"), _row("B"), _row("X", loc=GONE), _row("Y", loc=GONE), _row("Z", loc=GONE)]
+    return _cc(rows, locations=(LOC, GONE))
+
+
+def test_a_location_missing_at_launch_lets_the_check_finish(app):
+    cc, db, sc, w, ch, t = _two_locations()
+    cc.start_launch_pass()
+    ch.results = [("unchanged", f"{LOC}/A", "h", LAUNCH_TAG),
+                  ("unchanged", f"{LOC}/B", "h", LAUNCH_TAG),
+                  ("unreachable", GONE, None, None)]
+    ch.results += [("skipped", f"{GONE}/{n}", None, LAUNCH_TAG) for n in "XYZ"]
+    ch.results += [("done", None, {"unchanged": 2, "skipped": 3}, LAUNCH_TAG)]
+    cc._tick()
+    assert not cc.is_active() and cc._items == {}
+    assert not cc._timer.isActive()
+    assert cc._return_timer.isActive()             # trying the location again
+
+
+def test_a_location_that_drops_out_halfway_lets_the_check_finish(app):
+    cc, db, sc, w, ch, t = _cc([_row(f"{i:02}") for i in range(6)])
+    cc.start_launch_pass()
+    ch.results = [("unchanged", f"{LOC}/00", "h", LAUNCH_TAG),
+                  ("unlistable", f"{LOC}/01", None, LAUNCH_TAG),
+                  ("unreachable", LOC, None, None)]
+    ch.results += [("skipped", f"{LOC}/{i:02}", None, LAUNCH_TAG) for i in range(2, 6)]
+    cc._tick()
+    assert not cc.is_active()
+
+
+def test_the_open_book_on_a_missing_location_is_polled_again(app):
+    cc, db, sc, w, ch, t = _two_locations()
+    cc.watch_open(lambda: f"{GONE}/X")
+    cc._watch_tick()
+    assert ch.submitted[-1][0] == [f"{GONE}/X"]
+    ch.results = [("unreachable", GONE, None, None), ("skipped", f"{GONE}/X", None, None)]
+    cc._tick()
+    assert f"{GONE}/X" not in cc._watch_checks
+    cc._watch_tick()                               # not left waiting on the first poll
+    assert len(ch.submitted) == 2
+    cc.stop()
+
+
+def test_a_location_that_comes_back_has_its_books_checked(app):
+    cc, db, sc, w, ch, t = _two_locations()
+    cc.start_launch_pass()
+    ch.results = [("unchanged", f"{LOC}/{n}", "h", LAUNCH_TAG) for n in "AB"]
+    ch.results += [("unreachable", GONE, None, None)]
+    ch.results += [("skipped", f"{GONE}/{n}", None, LAUNCH_TAG) for n in "XYZ"]
+    ch.results += [("done", None, {"unchanged": 2, "skipped": 3}, LAUNCH_TAG)]
+    cc._tick()
+    assert not cc.is_active() and not cc._timer.isActive()
+    cc._return_tick()
+    assert ch.probes == [[GONE]]
+    cc._return_tick()                              # one probe at a time
+    assert ch.probes == [[GONE]]
+    ch.results = [("location", GONE, False, None)]  # still gone
+    cc._tick()
+    assert len(ch.submitted) == 1 and cc._return_timer.isActive()
+    cc._return_tick()
+    ch.results = [("location", GONE, True, None)]   # back
+    cc._tick()
+    paths, _front, items = ch.submitted[-1]
+    assert paths == [f"{GONE}/X", f"{GONE}/Y", f"{GONE}/Z"]
+    assert {i.tag for i in items} == {RETURN_TAG}
+    assert cc.is_active() and not cc._return_timer.isActive()
+    ch.results = [("unchanged", f"{GONE}/{n}", "h", RETURN_TAG) for n in "XYZ"]
+    ch.results += [("done", None, {"unchanged": 3}, RETURN_TAG)]
+    cc._tick()
+    assert not cc.is_active() and not cc._timer.isActive()
+
+
+def test_a_removed_location_is_not_tried_again(app):
+    locs = [LOC, GONE]
+    db, sc, w, ch = DB([_row("X", loc=GONE)]), Scanner(), Watcher(), Checker()
+    cc = ChangeCheck(db, sc, w, (".mp3",), busy=lambda: False, playing_path=lambda: None,
+                     locations=lambda: list(locs), checker=ch)
+    ch.results = [("unreachable", GONE, None, None)]
+    cc._tick()
+    locs.remove(GONE)
+    cc._return_tick()
+    assert ch.probes == [] and not cc._return_timer.isActive()

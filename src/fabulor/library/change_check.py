@@ -14,7 +14,8 @@ import time
 from PySide6.QtCore import QObject, QTimer, Signal
 
 from . import open_check
-from .freshness import CheckItem, FreshnessChecker, RereadQueue, settle_recent
+from .freshness import (CheckItem, FreshnessChecker, LocationProbe, RereadQueue,
+                        settle_recent)
 
 logger = logging.getLogger(__name__)
 
@@ -22,6 +23,8 @@ DRAIN_MS = 100
 SINGLE_CHECK_S = 30.0          # a book is checked on load or Book Detail at most this often
 LAUNCH_TAG = "launch"
 WATCH_OPEN_MS = 3000           # the book open in Book Detail is checked this often
+RETURN_CHECK_MS = 10000        # a location that couldn't be reached is tried again this often
+RETURN_TAG = "returned"        # the books of a location that came back
 
 
 class ChangeCheck(QObject):
@@ -67,6 +70,13 @@ class ChangeCheck(QObject):
         self._settling = set()
         self._settled = []
         self._settled_lock = threading.Lock()
+        # Locations that couldn't be reached: their books were skipped, and are all checked
+        # once a probe finds the location again. _probing: probes not yet answered.
+        self._gone_locs = set()
+        self._probing = set()
+        self._return_timer = QTimer(self)
+        self._return_timer.setInterval(RETURN_CHECK_MS)
+        self._return_timer.timeout.connect(self._return_tick)
         scanner.small_scan_result.connect(self._on_scan_result)
         scanner.small_scan_finished.connect(self._on_scan_finished)
 
@@ -165,6 +175,38 @@ class ChangeCheck(QObject):
                 self._settled.append((path, bool(result and result[0])))
         threading.Thread(target=run, name="detail-settle", daemon=True).start()
 
+    def _return_tick(self):
+        """Try each location that couldn't be reached again, on the checker thread."""
+        if self._stopped:
+            self._return_timer.stop()
+            return
+        locs = set(self._locations())
+        self._gone_locs &= locs                # a removed location is no longer ours
+        if not self._gone_locs:
+            self._return_timer.stop()
+            return
+        if self._busy():
+            return
+        wanted = sorted(self._gone_locs - self._probing)
+        if not wanted:
+            return
+        self._probing.update(wanted)
+        self.checker.probe_locations(
+            [LocationProbe(loc, self._db.get_location_identity(loc)) for loc in wanted])
+        if not self._timer.isActive():
+            self._timer.start()
+
+    def _location_back(self, loc):
+        """A location came back: every book under it is checked, since its books were
+        skipped (the launch pass, or a drive that dropped out halfway)."""
+        self._gone_locs.discard(loc)
+        if not self._gone_locs:
+            self._return_timer.stop()
+        if loc not in self._locations():
+            return
+        n = self.check_locations([loc], RETURN_TAG)
+        logger.warning(f"[CHECK] location {loc!r} is back: checking its {n} book(s)")
+
     def recheck(self, paths):
         """Books still being written: the watcher re-reads them once they hold still."""
         if paths:
@@ -216,7 +258,14 @@ class ChangeCheck(QObject):
                     continue
                 (copying if data else changed_now).append(path)
             elif kind == "unreachable":
+                self._gone_locs.add(path)
+                if not self._return_timer.isActive() and not self._stopped:
+                    self._return_timer.start()
                 self.location_unreachable.emit(path)
+            elif kind == "location":
+                self._probing.discard(path)
+                if data and path in self._gone_locs:
+                    self._location_back(path)
             elif kind == "done":
                 self._open_tags.discard(tag)
                 logger.warning(f"[CHECK] {tag}: {data}")
@@ -248,7 +297,8 @@ class ChangeCheck(QObject):
             self.rereads_idle.emit()
         self._was_rereading = rereading
         if (not rereading and not self._items and not self._open_tags
-                and not self._settling and self.checker.pending() == 0):
+                and not self._settling and not self._probing
+                and self.checker.pending() == 0):
             self._timer.stop()
 
     def _update_playing_dev(self):
@@ -289,5 +339,6 @@ class ChangeCheck(QObject):
         self._stopped = True
         self._timer.stop()
         self._watch_timer.stop()
+        self._return_timer.stop()
         self.rereads.clear()
         return self.checker.stop(timeout)

@@ -6,7 +6,7 @@ import os
 import threading
 import time
 
-from fabulor.library.freshness import (CheckItem, FreshnessChecker, RereadQueue,
+from fabulor.library.freshness import (CheckItem, FreshnessChecker, LocationProbe, RereadQueue,
                                        check_folder)
 from fabulor.library.scanner import REREAD_NOW, ScannerWorker, folder_fingerprint
 
@@ -164,6 +164,8 @@ def test_an_unreachable_location_is_skipped_and_reported():
     got = _collect(c, lambda g: any(k == "done" for k, *_ in g))
     assert seen == ["/up/c"]
     assert ("unreachable", "/down", None, None) in got
+    # Each skipped book is reported, so the main thread stops waiting on it.
+    assert sorted(p for k, p, *_ in got if k == "skipped") == ["/down/a", "/down/b"]
     assert [d for k, _p, d, _t in got if k == "done"] == [{"skipped": 2, "changed": 1}]
     c.stop()
 
@@ -187,6 +189,30 @@ def test_a_location_that_drops_out_halfway_is_abandoned():
     assert len(seen) == 5                          # 2 fine, 3 failures, then abandoned
     assert ("unreachable", "/loc", None, None) in got
     assert not any(k == "changed" for k, *_ in got)
+    # Every book has an answer: 5 checked, the other 15 reported skipped.
+    answered = [p for k, p, *_ in got if k not in ("unreachable", "done")]
+    assert sorted(answered) == [f"/loc/{i:02}" for i in range(20)]
+    assert sum(k == "skipped" for k, *_ in got) == 15
+    c.stop()
+
+
+def test_a_probe_answers_whether_a_location_is_back_without_counting_as_pending():
+    up = {"/loc": False}
+    c = FreshnessChecker(AUDIO, check=lambda *a, **k: ("unchanged", "h"),
+                         reachable=lambda loc, rec: up[loc])
+    c.submit(_items(["/loc/a"], tag="t"))
+    _collect(c, lambda g: any(k == "done" for k, *_ in g))
+    c.probe_locations([LocationProbe("/loc", None)])
+    assert c.pending() == 0
+    assert _collect(c, lambda g: any(k == "location" for k, *_ in g)) == [
+        ("location", "/loc", False, None)]
+    up["/loc"] = True
+    c.probe_locations([LocationProbe("/loc", None)])
+    assert _collect(c, lambda g: any(k == "location" for k, *_ in g)) == [
+        ("location", "/loc", True, None)]
+    # The answer replaces the cached "unreachable": the books are checked at once.
+    c.submit(_items(["/loc/a"]))
+    assert _collect(c, lambda g: any(k == "unchanged" for k, *_ in g))
     c.stop()
 
 

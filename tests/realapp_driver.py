@@ -1458,6 +1458,48 @@ def main():
             out["far_missing"] = db.is_book_missing(far)
             out["unreachable"] = unreachable
             mw.close()
+        elif kind == "location_returns":
+            # Pryme, 2026-12-24: launched with one of two locations missing, the check never
+            # finished (its books stayed waiting) and the location's return went unnoticed.
+            # The location's folder is really moved away here, and moved back later.
+            from fabulor.library import change_check as cc_mod
+            lib2 = os.path.join(root, "books2")
+            os.makedirs(lib2)
+            db.add_scan_location(lib2)
+            make_book("A - Here", 1, 2)
+            fars = []
+            for name in ("F - Far", "G - Far", "H - Far"):
+                d = os.path.join(lib2, name)
+                os.makedirs(d)
+                write_mp3(os.path.join(d, "01.mp3"), 2)
+                fars.append(d)
+            ScannerWorker(str(db.db_path)).run_scan()
+            write_mp3(os.path.join(fars[0], "02.mp3"), 2)     # changed while it was away
+            away = os.path.join(root, "books2-away")
+            os.rename(lib2, away)
+            settle(1)
+            mw = start()
+            cc = mw.change_check
+            done = []
+            cc.tag_done.connect(lambda tag, counts: done.append((tag, counts)))
+            # The launch pass starts after 3 quiet seconds; its "done" comes with the books
+            # still being waited on before the fix.
+            out["launch_done"] = wait_until(
+                lambda: any(t == cc_mod.LAUNCH_TAG for t, _c in done), 30)
+            out["finished"] = wait_until(lambda: not cc.is_active(), 15)
+            settle(0.5)
+            out["drain_timer_running"] = cc._timer.isActive()
+            out["waiting"] = sorted(cc._items)
+            out["launch_counts"] = next((c for t, c in done if t == cc_mod.LAUNCH_TAG), None)
+            t_back = time.monotonic()
+            os.rename(away, lib2)
+            out["returned"] = wait_until(
+                lambda: any(t == getattr(cc_mod, "RETURN_TAG", "returned") for t, _c in done), 40)
+            out["return_s"] = round(time.monotonic() - t_back, 1)
+            out["return_counts"] = next((c for t, c in done if t == getattr(cc_mod, "RETURN_TAG", "returned")), None)
+            out["far_reread"] = wait_until(lambda: len(db.get_book_files(fars[0])) == 2, 30)
+            out["finished_after"] = wait_until(lambda: not cc.is_active(), 30)
+            mw.close()
 
     elif scenario.startswith("rescan_"):
         # The change-aware Rescan and its banner (Plan_261223 section 2).

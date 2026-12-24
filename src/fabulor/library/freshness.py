@@ -57,6 +57,13 @@ class CheckItem:
     tag: object = None
 
 
+@dataclass
+class LocationProbe:
+    """Is a location that couldn't be reached back? Answered as ("location", loc, ok, None)."""
+    loc: str
+    recorded: object
+
+
 def is_copying(folder, audio_exts, now=None):
     """A temporary file touched within the abandoned limit (folder_snapshot's unfinished), or
     a newest mtime or ctime under COPYING_RECENT_S old. A folder that can't be read counts as
@@ -115,7 +122,9 @@ class FreshnessChecker:
     """The checker thread. ``submit`` adds work (single checks at the front); ``drain``, on
     the main thread, returns what was found since the last call, as (kind, path, data, tag):
     the kinds of check_folder, plus ("unreachable", loc, None, None) when a location can't be
-    reached, and ("done", None, counts, tag) when the last item of a tag is finished.
+    reached, ("skipped", path, None, tag) for each of its books left unchecked,
+    ("location", loc, ok, None) answering ``probe_locations``, and ("done", None, counts, tag)
+    when the last item of a tag is finished.
 
     ``set_paused`` holds it before the next folder; ``set_playing_dev`` names the playing
     book's device for the slow-drive throttle; ``stop`` cancels and joins for up to 1 s."""
@@ -129,6 +138,7 @@ class FreshnessChecker:
         self._dev_of = dev_of or _st_dev
         self._out = queue.Queue()
         self._work = deque()
+        self._probes = deque()          # LocationProbe, answered before the next book
         self._queued = set()
         self._tags = {}                 # tag -> [remaining, counts]
         self._cond = threading.Condition()
@@ -174,6 +184,19 @@ class FreshnessChecker:
                                             daemon=True)
             self._thread.start()
 
+    def probe_locations(self, probes):
+        """Check whether these locations can be reached again, on the thread (a dead mount
+        can hang a stat). Not counted in ``pending``: no book is waiting on it."""
+        if self._stopped or not probes:
+            return
+        with self._cond:
+            self._probes.extend(probes)
+            self._cond.notify()
+        if self._thread is None:
+            self._thread = threading.Thread(target=self._run, name="fabulor-freshness",
+                                            daemon=True)
+            self._thread.start()
+
     def _count_tag(self, tag):
         if tag is not None:
             self._tags.setdefault(tag, [0, {}])[0] += 1
@@ -208,6 +231,7 @@ class FreshnessChecker:
         self._go.set()
         with self._cond:
             self._work.clear()
+            self._probes.clear()
             self._cond.notify_all()
         if self._thread is None:
             return True
@@ -237,10 +261,12 @@ class FreshnessChecker:
 
     def _next(self):
         with self._cond:
-            while not self._work and not self._cancel.is_set():
+            while not self._work and not self._probes and not self._cancel.is_set():
                 self._cond.wait()
             if self._cancel.is_set():
                 return None
+            if self._probes:
+                return self._probes.popleft()
             item = self._work.popleft()
             self._queued.discard(item.path)
             return item
@@ -266,6 +292,7 @@ class FreshnessChecker:
                 self._queued.discard(w.path)
         self._put("unreachable", loc, None, None)
         for w in dropped:
+            self._put("skipped", w.path, None, w.tag)
             self._finish_tag(w.tag, "skipped")
 
     def _run(self):
@@ -279,7 +306,15 @@ class FreshnessChecker:
                     return
             if stop():
                 return
+            if isinstance(item, LocationProbe):
+                ok = bool(self._reachable(item.loc, item.recorded))
+                self._locs[item.loc] = (ok, self._clock())
+                if ok:
+                    self._fails[item.loc] = 0
+                self._put("location", item.loc, ok, None)
+                continue
             if not self._location_ok(item.loc, item.recorded):
+                self._put("skipped", item.path, None, item.tag)
                 self._finish_tag(item.tag, "skipped")
                 continue
             t0 = self._clock()

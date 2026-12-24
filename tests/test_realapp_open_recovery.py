@@ -429,6 +429,17 @@ def test_the_change_check_leaves_an_unreachable_locations_books_alone(tmp_path_f
     assert r["unreachable"] == [r["unreachable"][0]] and r["unreachable"][0].endswith("books2")
 
 
+def test_a_missing_location_lets_the_check_finish_and_is_checked_when_it_returns(
+        tmp_path_factory):
+    r = _run("check_location_returns", tmp_path_factory)
+    assert r["launch_done"]
+    assert r["finished"] and r["waiting"] == [], "its books were left waiting"
+    assert r["drain_timer_running"] is False
+    assert r["launch_counts"] == {"unchanged": 2, "skipped": 3}
+    assert r["returned"] and r["return_counts"] == {"changed": 1, "unchanged": 2}
+    assert r["far_reread"] and r["finished_after"]
+
+
 def test_a_re_read_of_the_loaded_book_waits_for_the_open_panel(tmp_path_factory):
     r = _run("watch_reread_loaded_panel", tmp_path_factory)
     assert r["played"] and r["panel_opened"] and r["files_changed"]
