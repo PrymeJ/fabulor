@@ -1213,10 +1213,12 @@ class ScannerWorker(QObject):
             raw = str(val.text[0])
         else:
             raw = str(val)
+        # Any four-digit year from 1000 to 2100 (round G: Book Detail accepts any year, and
+        # a tag may give a first publication such as 1726). No four digits: no year.
         m = re.search(r'\d{4}', raw)
         if m:
             y = int(m.group())
-            if 1800 <= y <= 2030:
+            if TAG_YEAR_MIN <= y <= TAG_YEAR_MAX:
                 return y
         return None
 
@@ -1547,6 +1549,9 @@ class ScannerWorker(QObject):
             # The thumbnail's bytes changed (or it is new): cached pictures must be reloaded.
             "cover_changed": cover_changed,
         }
+
+TAG_YEAR_MIN, TAG_YEAR_MAX = 1000, 2100      # a year read from a tag (_parse_year)
+
 
 def _tag_text(tags, keys):
     """The first of ``keys`` present in ``tags`` as text (MP4 lists, ID3 frames), stripped;

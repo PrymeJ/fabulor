@@ -7,7 +7,7 @@ import sqlite3
 
 import pytest
 
-from fabulor.db import LibraryDB
+from fabulor.db import FILE_RULES, LibraryDB
 from fabulor.library.scanner import ScannerWorker, multi_file_title
 
 FRAME = bytes([0xFF, 0xFB, 0x90, 0x00]) + bytes(413)
@@ -96,7 +96,7 @@ def test_a_locked_book_read_under_the_old_rule_gets_no_notice(lib):
     assert db.get_book_dict(path)["title"] == "My Title"
     with sqlite3.connect(str(db.db_path)) as c:
         assert c.execute("SELECT file_title, file_rules FROM books").fetchone() == \
-            ("The Golden Notebook", 2)
+            ("The Golden Notebook", FILE_RULES)
     from mutagen.id3 import ID3, TALB
     for name in ("01.mp3", "02.mp3"):
         id3 = ID3(os.path.join(path, name))
