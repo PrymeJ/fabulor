@@ -929,6 +929,18 @@ class LibraryDB:
         with self._get_conn() as conn:
             conn.execute("UPDATE books SET tag_notice = 0 WHERE path=?", (book_path,))
 
+    def clear_tag_notice_fields(self, book_path: str, fields) -> None:
+        """Pryme answered the notice for these fields by editing them: their bits go; the
+        notice's other fields keep waiting (Plan_261224, round F item 1)."""
+        mask = 0
+        for f in fields:
+            mask |= FILE_NOTICE_BITS.get(f, 0)
+        if not mask:
+            return
+        with self._get_conn() as conn:
+            conn.execute("UPDATE books SET tag_notice = tag_notice & ~? WHERE path=?",
+                         (mask, book_path))
+
     def settle_tag_notice(self, book_path: str) -> None:
         """After Pryme saves a field or changes a lock: a field that is no longer locked, or
         whose value now equals the file's, drops out of the notice (Plan_261224 section 5)."""

@@ -1,5 +1,6 @@
 # THEME_ANIM_TODO: BookDetailPanel, _ClickableLabel
 import logging
+import time
 import os
 from datetime import datetime, timezone
 from enum import Enum, auto
@@ -683,6 +684,7 @@ class BookDetailPanel(QWidget):
         self.file_details_provider = getattr(self.db, 'get_file_notice', None)
         self._file_values = {}          # field -> the file's value, for the notice's fields
         self._notice_on = False
+        self._last_save_at = float('-inf')    # time.monotonic() of the last inline save
         self._file_shown = False        # the header shows the file's version
         self._comparing = False         # "Show file's" has been clicked since the notice came
         self._notice_fade = None
@@ -1661,7 +1663,7 @@ class BookDetailPanel(QWidget):
                                 'cover_path': book.cover_path, 'duration': book.duration})
         self._sync_header_from_fields()
         self._reload_header_cover()
-        self._refresh_file_notice()
+        self._refresh_file_notice(trigger="re-read")
 
     # --- The file-details notice (review/Plan_261224_locked_field_notice.md) ----------------
 
@@ -1677,28 +1679,33 @@ class BookDetailPanel(QWidget):
         return {f: v for f, v in self._file_values.items()
                 if v != self._file_field(f).text()}
 
-    def set_file_details(self, values, animate=False) -> None:
+    def set_file_details(self, values, animate=False, trigger="set") -> None:
         """The book's file values for the notice ({field: value}, None or {} for none). With
         ``animate``, the notice and the tags cross-fade; otherwise it is simply there or not.
         Newer values replace older ones, also while the file's version is showing."""
         values = values if isinstance(values, dict) else {}
+        before = sorted(getattr(self, '_file_values', None) or {})
         self._file_values = {f: str(v) for f, v in values.items()
                              if f in self._FILE_FIELDS and v not in (None, '')}
         self._sync_file_notice(animate)
+        after = sorted(self._file_values)
+        if after != before:
+            self._log_meta(f"notice {before} -> {after} ({trigger})")
 
     def notify_file_details(self, path: str) -> None:
         """New file values for ``path`` (a re-read): asked of file_details_provider, and shown
         with a fade if this panel is open on that book."""
         if not self._book_path or path != self._book_path:
             return
-        self._refresh_file_notice()
+        self._refresh_file_notice(trigger="new file values")
 
-    def _refresh_file_notice(self) -> None:
+    def _refresh_file_notice(self, trigger="refresh") -> None:
         """The notice as the provider has it now, faded in or out if the panel is open."""
         provider = getattr(self, 'file_details_provider', None)
         if provider is None or not self._book_path:
             return
-        self.set_file_details(provider(self._book_path), animate=self.isVisible())
+        self.set_file_details(provider(self._book_path), animate=self.isVisible(),
+                              trigger=trigger)
 
     def _sync_file_notice(self, animate) -> None:
         if not self._differing_file_values():
@@ -1707,6 +1714,7 @@ class BookDetailPanel(QWidget):
             self._comparing = False
         self._show_file_notice(bool(self._file_values), animate)
         self._apply_file_view()
+        self._paint_meta_icon()
 
     _COMPARE_CONTEXT = 8        # at least this many characters before the first difference
 
@@ -1860,6 +1868,7 @@ class BookDetailPanel(QWidget):
                                         str(year) if year is not None else ''):
             self.db.set_metadata_locks(path, **self._locks)
             self.db.clear_tag_notice(path)
+            self._log_meta(f"Use file's: {', '.join(diff) or 'nothing'}")
             self.metadata_saved.emit(d.get('id'), title, author, narrator, parse_year(year))
         self._file_values = {}
         self._sync_header_from_fields()
@@ -1872,6 +1881,7 @@ class BookDetailPanel(QWidget):
         if self._editing:
             self._exit_edit_mode(save=False)
         self.db.clear_tag_notice(self._book_path)
+        self._log_meta("Keep mine")
         self._file_values = {}
         self._sync_file_notice(animate=True)
 
@@ -1994,7 +2004,7 @@ class BookDetailPanel(QWidget):
         self.set_file_details(
             self.file_details_provider(self._book_path)
             if self.file_details_provider is not None and self._book_path else None,
-            animate=False)
+            animate=False, trigger="opened")
 
         self._select_tab_by_name(tab)
 
@@ -2103,24 +2113,11 @@ class BookDetailPanel(QWidget):
         if state == _MetaActionState.HIDDEN:
             self._meta_action_btn.setVisible(False)
             self._meta_action_btn.setIcon(QIcon())
-        elif state == _MetaActionState.DIRTY:
+        else:
             self._meta_action_btn.setVisible(True)
-            color = self._theme.get("accent", "#888888")
-            pixmap = load_themed_icon("save.svg", color, 16, 0.7)
-            self._meta_action_btn.setIcon(QIcon(pixmap))
             self._meta_action_btn.setIconSize(QSize(16, 16))
-        elif state == _MetaActionState.LOCKED:
-            self._meta_action_btn.setVisible(True)
-            color = self._theme.get("accent", "#888888")
-            pixmap = load_themed_icon("lock.svg", color, 16, 0.7)
-            self._meta_action_btn.setIcon(QIcon(pixmap))
-            self._meta_action_btn.setIconSize(QSize(16, 16))
-        elif state == _MetaActionState.UNLOCKED:
-            self._meta_action_btn.setVisible(True)
-            color = self._theme.get("accent", "#888888")
-            pixmap = load_themed_icon("lock-open.svg", color, 16, 0.7)
-            self._meta_action_btn.setIcon(QIcon(pixmap))
-            self._meta_action_btn.setIconSize(QSize(16, 16))
+            self._paint_meta_icon(hover=False)
+        if state == _MetaActionState.UNLOCKED:
             self._unlock_timer = QTimer()
             self._unlock_timer.setSingleShot(True)
             self._unlock_timer.setInterval(2500)
@@ -2210,11 +2207,26 @@ class BookDetailPanel(QWidget):
         if self._meta_state == _MetaActionState.DIRTY:
             self._on_inline_save()
         elif self._meta_state == _MetaActionState.LOCKED:
+            if self._lock_held():
+                self._log_meta("lock click ignored: the notice is waiting")
+                return
+            if self._editing:
+                # The lock shows mid-edit once the text matches the original again; it sits
+                # where the save icon was, so a click meant for saving must not unlock.
+                self._log_meta("lock click ignored: editing")
+                return
+            if (time.monotonic() - self._last_save_at
+                    < QApplication.doubleClickInterval() / 1000):
+                # A double-click on the save icon: its second click lands on the lock that
+                # the save just showed (the cause of Pryme's lost lock and notice).
+                self._log_meta("lock click ignored: right after a save")
+                return
             for key in self._locks:
                 self._locks[key] = False
             self.db.set_metadata_locks(self._book_path, **self._locks)
             self.db.settle_tag_notice(self._book_path)
-            self._refresh_file_notice()
+            self._log_meta("unlocked by the lock icon")
+            self._refresh_file_notice(trigger="unlock")
             self._set_meta_state(_MetaActionState.UNLOCKED)
 
     def _toggle_duration(self):
@@ -2846,19 +2858,37 @@ class BookDetailPanel(QWidget):
 
     def _on_meta_action_hover(self, hover: bool):
         """Updates button opacity on hover."""
-        if self._meta_state == _MetaActionState.HIDDEN:
+        self._paint_meta_icon(hover)
+
+    _META_ICONS = {_MetaActionState.DIRTY: "save.svg", _MetaActionState.LOCKED: "lock.svg",
+                   _MetaActionState.UNLOCKED: "lock-open.svg"}
+    _LOCK_HELD_OPACITY = 0.3
+
+    def _log_meta(self, trigger: str) -> None:
+        """Every change to the locks or the notice, with what caused it (round F item 1:
+        Pryme once lost both after an author edit; the log says how if it happens again)."""
+        locked = [f for f, v in (getattr(self, '_locks', None) or {}).items() if v]
+        notice = sorted(getattr(self, '_file_values', None) or {})
+        logger.warning(f"[META-LOCKS] {self._book_path}: {trigger}; locked={locked} "
+                       f"notice={notice}")
+
+    def _lock_held(self) -> bool:
+        """The lock icon does nothing while the file-details notice waits: unlocking would
+        let the next read replace Pryme's values without asking (round F item 1). The notice's
+        own buttons answer it. The save icon is never held."""
+        return (getattr(self, "_meta_state", None) == _MetaActionState.LOCKED
+                and bool(getattr(self, '_file_values', None)))
+
+    def _paint_meta_icon(self, hover: bool = False) -> None:
+        name = self._META_ICONS.get(getattr(self, "_meta_state", None))
+        if name is None:
             return
+        held = self._lock_held()
+        opacity = self._LOCK_HELD_OPACITY if held else (1.0 if hover else 0.70)
         color = self._theme.get("accent", "#888888")
-        opacity = 1.0 if hover else 0.70
-        if self._meta_state == _MetaActionState.DIRTY:
-            pixmap = load_themed_icon("save.svg", color, 16, opacity)
-        elif self._meta_state == _MetaActionState.LOCKED:
-            pixmap = load_themed_icon("lock.svg", color, 16, opacity)
-        elif self._meta_state == _MetaActionState.UNLOCKED:
-            pixmap = load_themed_icon("lock-open.svg", color, 16, opacity)
-        else:
-            return
-        self._meta_action_btn.setIcon(QIcon(pixmap))
+        self._meta_action_btn.setIcon(QIcon(load_themed_icon(name, color, 16, opacity)))
+        self._meta_action_btn.setCursor(Qt.CursorShape.ArrowCursor if held
+                                        else Qt.CursorShape.PointingHandCursor)
 
     def _check_dirty(self):
         if not self._editing:
@@ -2901,7 +2931,7 @@ class BookDetailPanel(QWidget):
         if getattr(self, '_file_values', None) is not None:
             # A save may have dropped fields from the notice (settle_tag_notice), and a
             # re-read may have changed it while a field was being edited.
-            self._refresh_file_notice()
+            self._refresh_file_notice(trigger="saved" if save else "edit cancelled")
 
     def _on_inline_save(self):
         self._exit_edit_mode(save=True)
@@ -2912,15 +2942,22 @@ class BookDetailPanel(QWidget):
         narrator = self._narrator_label.text().strip()
         year_str = self._year_label.text().strip()
 
-        if title != self._orig_title: self._locks['title'] = True
-        if author != self._orig_author: self._locks['author'] = True
-        if narrator != self._orig_narrator: self._locks['narrator'] = True
-        if year_str != self._orig_year: self._locks['year'] = True
+        changed = [f for f, new, old in (('title', title, self._orig_title),
+                                         ('author', author, self._orig_author),
+                                         ('narrator', narrator, self._orig_narrator),
+                                         ('year', year_str, self._orig_year)) if new != old]
+        for f in changed:
+            self._locks[f] = True
 
         year_int = parse_year(year_str)
+        self._last_save_at = time.monotonic()
         if self.db.update_book_metadata(self._book_path, title, author, narrator, year_str):
             self.db.set_metadata_locks(self._book_path, **self._locks)
+            # Editing a field the notice is about answers it for that field: Pryme's text
+            # stays, locked, and the field leaves the notice. Other fields keep waiting.
+            self.db.clear_tag_notice_fields(self._book_path, changed)
             self.db.settle_tag_notice(self._book_path)
+            self._log_meta(f"saved an edit of {', '.join(changed) or 'nothing'}")
             self._book_data.update({
                 'title': title, 'author': author, 'narrator': narrator, 'year': year_int
             })

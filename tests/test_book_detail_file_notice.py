@@ -346,3 +346,127 @@ def test_a_reread_while_open_updates_the_notice_from_the_database_with_the_fade(
     assert not bdp._file_notice.isVisible()
     assert db.get_book_dict('/x/book')['title'] == LONG
     mw.close()
+
+
+# --- The lock while a notice waits (round F item 1) -----------------------------------------
+
+def _waiting_on_title(qapp, tmp_path):
+    """The app's provider; the title locked and the file's title different: a notice."""
+    mw, bdp, _values = _panel(qapp, tmp_path)
+    db = bdp.db
+    bdp.file_details_provider = db.get_file_notice
+    data = {'path': '/x/book', 'folder_name_raw': 'A - T', 'title': LONG,
+            'author': 'Douglas Adams', 'narrator': 'Simon Jones', 'duration': 3600.0,
+            'progress': None, 'cover_path': None, 'year': 1985, 'file_title': LONG,
+            'file_author': 'Douglas Adams', 'file_narrator': 'Simon Jones', 'file_year': 1985}
+    db.upsert_book(data)
+    db.set_metadata_locks('/x/book', title=True, author=False, narrator=False, year=False)
+    db.upsert_book({**data, 'title': LONG_FILE, 'file_title': LONG_FILE})
+    bdp.load_book(db.get_book_dict('/x/book'))
+    _settle(qapp)
+    assert bdp._notice_on and bdp._meta_action_btn.isVisible()
+    return mw, bdp, db
+
+
+def _edit(bdp, field, text):
+    bdp._enter_edit_mode(focus_field=field)
+    field.setText(text)
+    bdp._check_dirty()
+
+
+def test_the_lock_does_nothing_while_a_notice_waits(qapp, tmp_path):
+    from PySide6.QtCore import Qt as _Qt
+    from PySide6.QtGui import QKeyEvent
+    from PySide6.QtCore import QEvent
+    mw, bdp, db = _waiting_on_title(qapp, tmp_path)
+    assert bdp._lock_held()
+    bdp._meta_action_btn.click()
+    bdp.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, _Qt.Key.Key_K, _Qt.KeyboardModifier.NoModifier))
+    _settle(qapp)
+    assert db.get_metadata_locks('/x/book')['title']
+    assert db.get_file_notice('/x/book') == {'title': LONG_FILE}
+    assert bdp._notice_on
+    mw.close()
+
+
+def test_a_double_click_on_save_does_not_unlock(qapp, tmp_path):
+    """Pryme's lost lock and notice: the second click of a double-click on the save icon
+    landed on the lock the save had just shown, and unlocked every field."""
+    mw, bdp, db = _waiting_on_title(qapp, tmp_path)
+    _edit(bdp, bdp._author_label, "D. Adams")
+    bdp._meta_action_btn.click()          # save
+    bdp._meta_action_btn.click()          # the second click of the double-click
+    _settle(qapp)
+    assert db.get_metadata_locks('/x/book') == {'title': True, 'author': True,
+                                                'narrator': False, 'year': False}
+    assert db.get_file_notice('/x/book') == {'title': LONG_FILE}
+    mw.close()
+
+
+def test_the_lock_shown_mid_edit_does_not_unlock(qapp, tmp_path):
+    """Typing a field back to its original shows the lock where the save icon was."""
+    mw, bdp, db = _waiting_on_title(qapp, tmp_path)
+    db.clear_tag_notice('/x/book')                 # no notice: only the edit guard is tested
+    bdp._refresh_file_notice()
+    _edit(bdp, bdp._author_label, "D. Adams")
+    bdp._author_label.setText("Douglas Adams")
+    bdp._check_dirty()
+    bdp._meta_action_btn.click()
+    assert db.get_metadata_locks('/x/book')['title']
+    mw.close()
+
+
+def test_editing_another_field_leaves_the_notice_waiting(qapp, tmp_path):
+    mw, bdp, db = _waiting_on_title(qapp, tmp_path)
+    _edit(bdp, bdp._author_label, "D. Adams")
+    bdp._on_inline_save()
+    _settle(qapp)
+    assert db.get_file_notice('/x/book') == {'title': LONG_FILE}
+    assert bdp._notice_on and bdp._lock_held()
+    mw.close()
+
+
+def test_editing_the_noticed_field_answers_it_and_keeps_mine_locked(qapp, tmp_path):
+    mw, bdp, db = _waiting_on_title(qapp, tmp_path)
+    _edit(bdp, bdp._title_label, "My Own Title")
+    bdp._on_inline_save()
+    _settle(qapp)
+    assert db.get_file_notice('/x/book') == {}
+    assert not bdp._notice_on
+    book = db.get_book_dict('/x/book')
+    assert book['title'] == "My Own Title" and book['title_locked']
+    assert not bdp._lock_held()                     # the lock works again
+    mw.close()
+
+
+def test_escape_changes_nothing(qapp, tmp_path):
+    mw, bdp, db = _waiting_on_title(qapp, tmp_path)
+    _edit(bdp, bdp._title_label, "My Own Title")
+    bdp._exit_edit_mode(save=False)
+    _settle(qapp)
+    assert db.get_book_dict('/x/book')['title'] == LONG
+    assert db.get_file_notice('/x/book') == {'title': LONG_FILE}
+    assert bdp._notice_on and bdp._lock_held()
+    mw.close()
+
+
+def test_the_lock_unlocks_normally_with_no_notice(qapp, tmp_path):
+    mw, bdp, db = _waiting_on_title(qapp, tmp_path)
+    bdp._file_notice.keep_button.click()
+    _settle(qapp)
+    assert not bdp._lock_held()
+    bdp._last_save_at = float('-inf')
+    bdp._meta_action_btn.click()
+    assert not any(db.get_metadata_locks('/x/book').values())
+    mw.close()
+
+
+def test_a_double_click_on_save_does_not_unlock_without_a_notice_either(qapp, tmp_path):
+    mw, bdp, db = _waiting_on_title(qapp, tmp_path)
+    bdp._file_notice.keep_button.click()
+    _settle(qapp)
+    _edit(bdp, bdp._author_label, "D. Adams")
+    bdp._meta_action_btn.click()
+    bdp._meta_action_btn.click()
+    assert db.get_metadata_locks('/x/book')['author']
+    mw.close()
