@@ -3924,8 +3924,13 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
 
     def _change_check_should_wait(self):
         """The checker pauses before its next folder while an animation runs, a book is
-        loading or reloading, or a full scan runs."""
-        return bool(self.library_panel._ui_busy() or self._switch.is_active
+        loading or reloading, or a full scan runs. Animations include the panels' blur
+        (round H item 1): _ui_busy() leaves it out, for the launch scan and the preloader,
+        so _any_panel_animating() is asked as well."""
+        pm = getattr(self, "panel_manager", None)
+        return bool(self.library_panel._ui_busy()
+                    or (pm is not None and pm._any_panel_animating())
+                    or self._switch.is_active
                     or self._reload_pending is not None
                     or self.scanner.is_full_scan_running())
 

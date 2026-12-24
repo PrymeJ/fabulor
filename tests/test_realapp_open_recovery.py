@@ -438,6 +438,14 @@ def test_a_slide_or_a_switch_pauses_the_change_check_at_once(tmp_path_factory):
     assert r["resumed"], ("the drain tick resumes it once nothing is busy", r)
 
 
+def test_no_folder_is_checked_while_the_blur_runs(tmp_path_factory):
+    """Round H item 1: the pause covers the panels' blur, not only their slides."""
+    r = _run("check_blur_pause", tmp_path_factory)
+    assert len(r["blur_spans"]) == 4 and min(r["blur_spans"]) > 0.2, r
+    assert r["checks_outside"] > 10, ("the checker ran between the blurs", r)
+    assert r["checked_during_blur"] == 0, r
+
+
 def test_the_change_check_leaves_an_unreachable_locations_books_alone(tmp_path_factory):
     r = _run("check_unreachable", tmp_path_factory)
     assert r["a_reread"]

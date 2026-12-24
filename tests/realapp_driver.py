@@ -1094,6 +1094,64 @@ def main():
                           "timer": mw.change_check._timer.isActive(),
                           "visible": mw.change_check._visible()}
             mw.close()
+        elif kind == "blur_pause":
+            # Round H item 1: no folder is checked while the panels' blur runs. The checker
+            # is kept busy (each folder made 30 ms slower) while Stats opens and closes.
+            books = [make_book(f"BL{i:02d} - Book", 1, 30) for i in range(12)]
+            ScannerWorker(str(db.db_path)).run_scan()
+            save_position(books[0], 1.0)
+            mw = start()
+            cc = mw.change_check
+            cc._launch_done = True
+            mw.folder_watcher.stop()
+            wait_until(lambda: getattr(mw, "_check_pauses_wired", False), 20)
+            mw.config.set_panel_backdrop("frosty")
+            settle(1.0)
+            starts, blur = [], []
+            real_check = cc.checker._check
+
+            def slow_check(*a, **k):
+                starts.append(time.monotonic())
+                time.sleep(0.03)
+                return real_check(*a, **k)
+            cc.checker._check = slow_check
+            from PySide6.QtCore import QAbstractAnimation
+            from PySide6.QtCore import QTimer as _QTimer
+            mw.blur_animation.stateChanged.connect(lambda new, _old: blur.append(
+                (new == QAbstractAnimation.State.Running, time.monotonic())))
+            keep = _QTimer()
+            keep.setInterval(50)
+            keep.timeout.connect(lambda: cc.checker.pending() < 3
+                                 and cc.check_locations(None, "blur-test"))
+            keep.start()
+            settle(0.5)
+            pm = mw.panel_manager
+            for _ in range(2):
+                pm._open_stats_flow()
+                wait_until(lambda: mw.stats_panel.isVisible()
+                           and not pm._any_panel_animating(), 6)
+                settle(0.5)
+                pm.hide_all_panels()
+                wait_until(lambda: not pm.is_any_panel_visible()
+                           and not pm._any_panel_animating(), 6)
+                settle(0.5)
+            keep.stop()
+            spans, since = [], None
+            for running, at in blur:
+                if running and since is None:
+                    since = at
+                elif not running and since is not None:
+                    spans.append((since, at))
+                    since = None
+            # A folder already being checked when the blur starts may finish; the next one
+            # must wait. 5 ms covers the step between the pause flag and the check itself.
+            inside = [s for s in starts for a, b in spans if a + 0.005 < s < b]
+            out["blur_spans"] = [round(b - a, 3) for a, b in spans]
+            out["checks"] = len(starts)
+            out["checks_outside"] = sum(1 for s in starts
+                                        if not any(a <= s <= b for a, b in spans))
+            out["checked_during_blur"] = len(inside)
+            mw.close()
         elif kind == "reread_closed":
             # Round F item 3 (Pryme, 2026-12-24): a check that finds nothing does nothing on
             # the main thread, and a re-read with the Library closed updates only that row:
