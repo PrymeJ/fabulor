@@ -16,12 +16,22 @@ and 5 were approved as written.
 the place of the tag strip (`_tag_display_label`), at the same 38 px height and position.
 Nothing above or below it moves, in any state.
 
-- **Row 1:** "The file has other details", or "Showing the file's details" while the file's
-  version is shown.
-- **Row 2:** three links that never move or change width: "Show file's" / "Show mine",
-  "Use file's" and "Keep mine".
-- **Show file's** puts the file's values into the header's title, author, narrator and year,
-  the changed ones in the accent colour. **Show mine** switches back. Any number of times.
+- **Row 1:** "Your edits differ from the file", or "This is the file's version" while the
+  file's version is shown.
+- **Row 2:** on the left, the link "Show file's" / "Show mine", in a slot that never moves or
+  changes width.
+- **"Use file's" and "Keep mine"** are real buttons with a background, side by side on the
+  right, about 22 px high and centred over both rows, inside the 38 px. They never move.
+- **Show file's** puts the file's values into the header's title, author, narrator and year.
+  The text keeps its normal colour in both versions. **Show mine** switches back. Any number
+  of times.
+- **Changed fields** are marked by a 2 px accent bar each, in both versions, for as long as
+  the notice is there. The bar sits in the existing gap between the cover and the fields; the
+  fields don't move by a pixel.
+- **Colours by measured contrast** against `bg_main`: the link and the button text use the
+  theme's usual colour if it reaches 4.5:1, else one that does (the same hue, moved toward the
+  theme's text colour, which is at least 4.5:1 in every theme). The same for row 1, and for
+  the cover-art theme. The bar, not text, needs 3:1 (WCAG non-text contrast).
 - **Long values:** if the first difference lies outside the visible part of a field, both
   versions start just before it while comparing, at the same place, with "…" in front; the full
   text is in the field's tooltip. Before the first comparison, Pryme's values show from the
@@ -35,6 +45,13 @@ Nothing above or below it moves, in any state.
 - Clicking a field to edit it while the file's version shows switches back to Pryme's version
   first; closing the panel does the same. If a re-read changes the file's values meanwhile, the
   notice shows the newest ones.
+
+**Where it sits.** The tag strip and the notice share one container (a stacked layout, both
+widgets laid out by it), so the notice is in place even when the strip has never been shown.
+The preview's first version made the notice follow the strip's Move and Resize events, and Qt
+holds those back while a widget is hidden: on the first opening after launch with a notice
+waiting, the notice sat at (0, 0, 640, 38), over the title (Pryme, 2026-12-24). `grab()`
+delivers the held events, which is why screenshots looked right.
 
 Built first as a look-only preview (`tools/preview_file_notice.py`, on a scratch library): the
 notice, the switching, the long values and the fades, with no database or scanner change.
@@ -76,6 +93,15 @@ stay as they are.
 - rows are read by name (`Book.from_dict`, the same on `main`), so extra columns are ignored;
 - its upserts name their columns, so it leaves the new ones alone.
 
+How the rule reads for the cases in section 3, in the same statement: a tag that changes to
+the field's locked value clears the bit; a tag that disappears (NULL) leaves the bit and the
+stored file value as they were; otherwise a bit already set stays set, so a re-read with the
+same tags keeps a waiting notice. After Pryme saves a field or changes its lock in Book
+Detail, the bits of fields that are no longer locked, or whose value now equals the file's,
+are cleared. "Use file's" saves the differing fields, removes only their locks and clears the
+notice; "Keep mine" clears the notice and nothing else. The `file_*` values stay, so the next
+read with the same tags raises nothing, and a further change raises it again.
+
 What this means in practice: books the older build re-reads don't get their file values
 updated. The next read in the new build then sees every tag change since its own last read,
 and offers it: the right outcome. Notices set by the new build are ignored by the older one
@@ -97,7 +123,14 @@ and are still there when the new build opens the library again.
 Not in this round: a notice anywhere but Book Detail (a Library row mark, for instance), and
 keyboard access to the links.
 
-## The preview, as built (2026-12-24)
+## Round 2 (2026-12-24, after Pryme tried the preview)
+
+The switching and the fades are approved. Changed: the notice's place (one container, above),
+the wording and buttons, no accent colour on the changed text and a bar instead, colours by
+measured contrast; then sections 4 and 5 are built and the notice is fed from the database.
+The preview script keeps working, now on real notices raised by the scanner.
+
+## The preview, as built (2026-12-24, first version; partly superseded by round 2)
 
 Look only, no database or scanner change: `ui/file_notice.py` (the notice and its links),
 `BookDetailPanel.set_file_details` / `notify_file_details` / `file_details_provider` (where
