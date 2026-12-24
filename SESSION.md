@@ -8,7 +8,8 @@ Branch `feature/book-identity`.
   launch scan and the preloader. Real-app test: 51 folders checked during the blur without the
   fix, none with it.
 - **Cheap pass starts** (`7785778`): view_changed() waits for the slide's finished handlers to
-  return and for nothing to animate; a pass is built from paged reads in slices of about 2 ms,
+  return and for nothing to animate; a pass is built from paged reads in slices of about 1 ms
+  (2 ms in the third run; made smaller after, as 2 ms steps reached 3.4-6.8 ms at 5000 books),
   holding while anything is busy; `open_check.LocationIndex` replaces commonpath per book and
   location (same results, checked against 3000 random location sets).
 - **Multi-file titles** (`1a74b54`): only files that could be read decide; FILE_RULES 4.
@@ -16,6 +17,10 @@ Branch `feature/book-identity`.
   still, close after 0.3 s or 4 s. Sliding and blurring within the off / off-again variation,
   so the passes are **connected** (`f5f8e01`, one revertable commit). An open Stats panel has
   a 40 ms gap in its still phase with or without the check (not looked into).
+- **Full suite after connecting:** the 5000-book launch-pass scenario counted 26 changed
+  instead of 600, because the passes now checked those books first at its control slide; the
+  scenario now keeps the passes out. The step-time unit test's 10 ms bound failed once (13.8 ms
+  in a loaded run); it now holds the median under 3 ms and the longest under 25 ms.
 
 ## Session Summary — 2026-12-24 Session 4 — round G: whole-book lock, multi-file titles, tag years, the frame-gap re-run
 

@@ -1508,6 +1508,9 @@ def main():
             mw = start()
             cc = mw.change_check
             cc._launch_done = True                      # started by hand below
+            # The launch pass alone: the passes over what is visible (connected in round H)
+            # would check the changed books first, at the control slide below.
+            cc.start_passes = lambda: None
             # A slower drive than this scratch disk: 1 ms a folder (5 s for 5000), so the
             # slide below falls inside the check, not only inside the re-reads.
             delay = float(os.environ.get("CHECK_SCALE_DELAY_MS", "1")) / 1000

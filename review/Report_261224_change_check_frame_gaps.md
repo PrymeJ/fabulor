@@ -141,9 +141,12 @@ measured separately.
 
 After four changes: the pause covers the blur (`3b92236`); view_changed() waits for the
 slide's finished handlers to return and then for nothing to animate; a pass is built in
-slices of about 2 ms from paged reads, holding while anything is busy; and a prefix-based
-location lookup replaces the per-book commonpath (`7785778`; offscreen at 5000 books, 17
-steps of at most 3.0 ms, median 2.4 ms). The connection was in the working tree. Raw data:
+slices of about 2 ms from 100-row paged reads, holding while anything is busy; and a
+prefix-based location lookup replaces the per-book commonpath (`7785778`). The connection was
+in the working tree. After the run the slices were made smaller (1 ms, 50-row pages), since
+2 ms steps reached 3.4-6.8 ms at 5000 books over 15 runs: now 1.4 ms median, 2.6 ms p99, the
+longest per run 2.3-3.0 ms with two at 4.1 and 4.6 ms (offscreen, pure Python, so close to
+live). Smaller steps can only shorten the gaps measured here. Raw data:
 `review/Data_261225_change_check_slide_phases.json`.
 
 Slides only (switches were clean in the second run), blur on (frosty), Stats opened and

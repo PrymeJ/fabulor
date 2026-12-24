@@ -20,7 +20,7 @@ book" (2026-10-20, with its 2026-11-18 and 2026-12-22 sub-items).
    checked while the window is minimised. A book also gets one check, at the front, when it
    loads or its Book Detail opens. **Connected in round H** (`f5f8e01`, revertable): the
    pause also covers the blur, a view change waits until the slide's handlers have returned
-   and nothing animates, and a pass is built in slices of about 2 ms. Measured in
+   and nothing animates, and a pass is built in slices of about 1 ms. Measured in
    `review/Report_261224_change_check_frame_gaps.md` ("Third run").
 3. **Rescan** runs the same check on demand, plus new and missing books. **Right-click on
    Rescan** runs today's full re-read ("Full scan"). No hint, popup, tooltip or saved setting
