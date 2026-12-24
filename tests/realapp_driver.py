@@ -1057,6 +1057,50 @@ def main():
             out["samples"] = len(samples)
             out["advanced_s"] = round((samples[-1][1] or 0) - (samples[0][1] or 0), 1)
             mw.close()
+        elif kind == "reread_closed":
+            # Round F item 3 (Pryme, 2026-12-24): a check that finds nothing does nothing on
+            # the main thread, and a re-read with the Library closed updates only that row:
+            # no full refresh, no state pass, no restyle.
+            from mutagen.id3 import ID3, TIT2
+            a = make_book("RA - Loaded", 1, 30)
+            b = make_book("RB - Other", 1, 30)
+            ScannerWorker(str(db.db_path)).run_scan()
+            save_position(a, 1.0)
+            mw = start()
+            mw.change_check._launch_done = True
+            mw.folder_watcher.stop()
+            lp = mw.library_panel
+            calls = {"refresh": 0, "state": 0, "restyle": 0, "found": 0, "rows": 0}
+
+            def count(obj, name, key):
+                real = getattr(obj, name)
+
+                def wrapped(*x, **k):
+                    calls[key] += 1
+                    return real(*x, **k)
+                setattr(obj, name, wrapped)
+            count(lp, "refresh", "refresh")
+            count(mw.library_controller, "apply_current_state", "state")
+            count(mw.content_container, "setStyleSheet", "restyle")
+            count(lp, "_apply_pending_changes", "rows")
+            mw.change_check.found_changed.connect(lambda *_: calls.__setitem__(
+                "found", calls["found"] + 1))
+            settle(1.0)
+            mw.change_check.check_book(b)
+            mw.change_check.check_book(a)
+            settle(3.0)
+            out["nothing"] = dict(calls)
+            tags = ID3()
+            tags.add(TIT2(encoding=3, text="B New"))
+            tags.save(os.path.join(b, "01.mp3"))
+            settle(1.0)                                 # past COPYING_RECENT_S
+            mw.change_check.check_book(b)
+            out["reread"] = wait_until(lambda: db.get_book(b).title == "B New", 20)
+            settle(3.0)
+            out["changed"] = dict(calls)
+            shown = [x for x in lp._book_model._books if x.path == b]
+            out["row_title"] = shown[0].title if shown else None
+            mw.close()
         elif kind == "detail_reread":
             # Fix 2 (Pryme, 2026-12-23): Book Detail open on a book that isn't loaded shows
             # its new title once its re-read lands, and leaves a field being edited alone.

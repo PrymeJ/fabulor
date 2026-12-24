@@ -3794,10 +3794,20 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             QTimer.singleShot(200, self._refresh_when_settled)
             return
         self._settled_refresh_pending = False
-        if self.library_panel.take_pending_changes() or changes:
-            self.library_panel.refresh(force=True)
+        leftover = self.library_panel.take_pending_changes()
+        membership = bool(changes) and any(changes.get(k) for k in
+                                           ("relinked", "inserted", "flagged", "unflagged"))
         if changes:
             self._refresh_hidden_lists()
+        if not (membership or leftover):
+            # Only re-read books (round F item 3): update just their rows in the closed
+            # Library. The loaded book was updated by _on_loaded_book_reread, and the
+            # library's state can't have changed, so no full refresh and no state pass
+            # (which restyles content_container through _set_bg_suppressed).
+            if changes:
+                self.library_panel.apply_rereads_closed(changes.get("reread", ()))
+            return
+        self.library_panel.refresh(force=True)
         self.library_controller.apply_current_state()
 
     def _refresh_hidden_lists(self):

@@ -422,6 +422,16 @@ def test_a_book_retagged_while_playing_is_re_read_without_a_gap(tmp_path_factory
     assert r["max_stall_s"] < 0.5 and r["advanced_s"] > 2
 
 
+def test_a_check_finding_nothing_does_nothing_and_a_closed_library_updates_one_row(
+        tmp_path_factory):
+    r = _run("check_reread_closed", tmp_path_factory)
+    assert r["nothing"] == {"refresh": 0, "state": 0, "restyle": 0, "found": 0, "rows": 0}, r
+    assert r["reread"] and r["row_title"] == "B New", r
+    c = r["changed"]
+    assert c["refresh"] == 0 and c["state"] == 0 and c["restyle"] == 0, c
+    assert c["rows"] == 1, c
+
+
 def test_the_change_check_leaves_an_unreachable_locations_books_alone(tmp_path_factory):
     r = _run("check_unreachable", tmp_path_factory)
     assert r["a_reread"]

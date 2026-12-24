@@ -1711,6 +1711,15 @@ class LibraryPanel(QFrame):
             self._pending_poll_state = None
             self._pending_poll.start()
 
+    def apply_rereads_closed(self, paths) -> None:
+        """Re-read books while the Library is closed: update just their rows now, row by row
+        as the open Library does, so its next slide-in shows them current without a full
+        refresh (round F item 3)."""
+        if self.isVisible() or not paths:
+            return
+        self.queue_scan_changes({"reread": list(paths)})
+        self._apply_pending_changes()
+
     def take_pending_changes(self) -> bool:
         """Drop changes that never got applied (the Library closed first); True if there
         were any, so the caller refreshes the closed list the usual way."""
