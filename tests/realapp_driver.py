@@ -1386,6 +1386,59 @@ def main():
             out["y_thumb_untouched"] = os.stat(y_thumb).st_mtime_ns == y_mtime
             out["y_colour"] = colour_of(_cover_cache.get(y_id))
             mw.close()
+        elif kind == "visible_passes":
+            # Round F item 2 (Pryme, 2026-12-24): whatever is visible keeps itself up to date.
+            # Main window only: just the loaded book. Book Detail open: its book first, an
+            # edit made while it stays open shows, cover kept. Library open: every book.
+            from fabulor.library import change_check as cc_mod
+            cc_mod.PASS_GAP_S = 3.0                    # shorter than the real 10 s
+            freshness.COPYING_RECENT_S = 60.0          # the real rule: edits settle first
+            a = make_book("PA - Loaded", 1, 30)
+            b = make_book("PB - Second", 1, 30)
+            set_tags(os.path.join(a, "01.mp3"), title="A Title", cover="red")
+            set_tags(os.path.join(b, "01.mp3"), title="B Title", cover="blue")
+            ScannerWorker(str(db.db_path)).run_scan()
+            save_position(a, 1.0)
+            mw = start()
+            mw.folder_watcher.stop()                    # only the passes
+            check = mw.change_check
+            out["passes_on"] = wait_until(lambda: check._passes_on, 20)
+            out["loaded_is_a"] = mw.current_file == a
+            out["main_scope"] = mw._visible_for_check()
+            settle(1.0)
+
+            def timed(cond, limit):
+                t0 = time.monotonic()
+                ok = wait_until(cond, limit)
+                return ok, round(time.monotonic() - t0, 1)
+            # Main window only: B (not loaded) is left alone, A (loaded) is re-read.
+            set_tags(os.path.join(b, "01.mp3"), title="B Main")
+            set_tags(os.path.join(a, "01.mp3"), title="A Main")
+            out["a_main"] = timed(lambda: db.get_book(a).title == "A Main", 15)
+            settle(4.0)
+            out["b_untouched"] = db.get_book(b).title == "B Title"
+            # Book Detail on B: re-read at once, then an edit while it stays open shows.
+            panel, pm = mw.book_detail_panel, mw.panel_manager
+            pm.open_book_detail({"path": b}, tab="stats", context="library")
+            out["detail_open"] = timed(lambda: panel._title_label.text() == "B Main", 15)
+            out["detail_scope"] = mw._visible_for_check()
+            settle(1.0)
+            set_tags(os.path.join(b, "01.mp3"), title="B Live")
+            out["detail_live"] = timed(lambda: panel._title_label.text() == "B Live", 15)
+            settle(0.5)
+            out["detail_cover"] = colour_of(panel._cover_label.pixmap())
+            pm._close_book_detail_flow()
+            wait_until(lambda: not panel.isVisible(), 5)
+            out["closed_scope"] = mw._visible_for_check()
+            # Library open: a book that isn't loaded is re-read.
+            mw.panel_manager._open_library_flow()
+            wait_until(lambda: mw.library_panel.isVisible()
+                       and not mw.library_panel._is_animating, 5)
+            out["library_scope"] = mw._visible_for_check()
+            settle(1.0)
+            set_tags(os.path.join(b, "01.mp3"), title="B Library")
+            out["library_live"] = timed(lambda: db.get_book(b).title == "B Library", 15)
+            mw.close()
         elif kind == "tooltip_banner":
             # Fix 4 (Pryme, 2026-12-24): the "Cancel scan" tooltip stays on top of the
             # banner through a Full scan's progress messages (each one raised the banner

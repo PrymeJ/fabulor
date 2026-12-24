@@ -2188,6 +2188,12 @@ class PanelManager:
                      f"duration={self.library_panel_animation.duration()}ms")
         self.library_panel_animation.start()
 
+    def _check_what_shows(self):
+        """A panel has slid in: the change check covers what now shows (round F item 2)."""
+        check = getattr(self.main_window, "change_check", None)
+        if check is not None:
+            check.view_changed()
+
     def _on_library_shown(self):
         logger.debug(f"[STUTTER-TRACE] t={time.perf_counter():.6f} _on_library_shown: "
                      f"library_panel_animation FINISHED")
@@ -2208,6 +2214,7 @@ class PanelManager:
         self.library_panel.refresh()
         logger.debug(f"[STUTTER-TRACE] t={time.perf_counter():.6f} _on_library_shown: "
                      f"refresh() returned")
+        self._check_what_shows()
 
         def _settle_and_teardown_proxy():
             self.library_panel._list_view.viewport().update()
@@ -2755,6 +2762,7 @@ class PanelManager:
             # visual_area blur starts HERE (not at panel-open) so it matches the
             # transport bar's timing — see _start_visual_area_blur.
             self._start_visual_area_blur(self.stats_panel)
+            self._check_what_shows()
 
         self.stats_panel_animation.finished.connect(_on_stats_slide_finished)
         self.stats_panel_animation.start()
@@ -3015,6 +3023,7 @@ class PanelManager:
             # visual_area blur starts HERE (not at panel-open) so it matches the
             # transport bar's timing — see _start_visual_area_blur.
             self._start_visual_area_blur(self.tags_panel)
+            self._check_what_shows()
 
         self.tags_panel_animation.finished.connect(_on_tags_slide_finished)
         self.tags_panel_animation.start()
@@ -3182,6 +3191,7 @@ class PanelManager:
             self._apply_transport_bar_blur_full(self.book_detail_panel)
             if _BOOKDETAIL_PROFILE_ENABLED:
                 self._stop_bookdetail_profile()
+            self._check_what_shows()
 
         # Blur starts at slide-FINISHED, matching every other panel — see
         # _start_visual_area_blur's TIMING IS LOAD-BEARING note.

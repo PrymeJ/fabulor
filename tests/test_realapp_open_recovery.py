@@ -706,6 +706,22 @@ def test_a_replaced_cover_reaches_the_library_open_closed_and_after_a_full_scan(
     assert r["y_thumb_untouched"] and r["y_colour"] == "red"
 
 
+def test_whatever_is_visible_keeps_itself_up_to_date(tmp_path_factory):
+    r = _run("check_visible_passes", tmp_path_factory, stall_s=150)
+    assert r["passes_on"] and r["loaded_is_a"], r
+    assert r["main_scope"][0] == "one" and r["main_scope"][1].endswith("PA - Loaded"), r
+    assert r["a_main"][0], ("the loaded book is re-read", r)
+    assert r["b_untouched"], "main window only: a book that isn't loaded is left alone"
+    assert r["detail_scope"][0] == "all" and r["detail_scope"][1].endswith("PB - Second"), r
+    assert r["detail_open"][0] and r["detail_open"][1] <= 5.0, r
+    # one pass gap (3 s here) plus the 2 s settle, with room for the drain
+    assert r["detail_live"][0] and r["detail_live"][1] <= 9.0, r
+    assert r["detail_cover"] == "blue", r
+    assert r["closed_scope"][0] == "one", r
+    assert r["library_scope"][0] == "all", r
+    assert r["library_live"][0] and r["library_live"][1] <= 9.0, r
+
+
 def test_the_cancel_scan_tooltip_stays_above_the_banner(tmp_path_factory):
     r = _run("check_tooltip_banner", tmp_path_factory, stall_s=120)
     assert r["progress_samples"] >= 5 and r["texts"] >= 3, r

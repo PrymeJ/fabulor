@@ -673,7 +673,8 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         self.change_check = ChangeCheck(
             self.db, self.scanner, ScannerWorker.AUDIO_EXTS,
             busy=self._change_check_should_wait, playing_path=lambda: self.current_file,
-            locations=self.db.get_scan_locations, parent=self)
+            locations=self.db.get_scan_locations, parent=self,
+            visible=self._visible_for_check)
         self._check_quiet_since = None
         self.library_controller.attach_change_check(self.change_check)
         # Right-click on Rescan: a Full scan (Plan_261223 section 2; README only, no hint).
@@ -3956,6 +3957,21 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         if new_state == QAbstractAnimation.State.Running:
             self.change_check.pause_if_busy()
 
+    def _visible_for_check(self):
+        """What the change check's passes cover (round F item 2: whatever is visible keeps
+        itself up to date). None while minimised; ("all", Book Detail's book) while Book
+        Detail is open; ("all", the loaded book) while the Library, Stats or Tags is open;
+        else ("one", the loaded book)."""
+        if not self.isVisible() or self.isMinimized():
+            return None
+        bd = self.book_detail_panel
+        if bd.isVisible() and getattr(bd, "_book_path", None):
+            return ("all", bd._book_path)
+        if (self.library_panel.isVisible() or self.stats_panel.isVisible()
+                or self.tags_panel.isVisible()):
+            return ("all", self.current_file)
+        return ("one", self.current_file)
+
     def _arm_change_check(self):
         self._wire_change_check_pauses()
         self._check_quiet_since = None
@@ -3974,6 +3990,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             self._check_quiet_since = now
         elif now - self._check_quiet_since >= _CHANGE_CHECK_QUIET_S:
             self.change_check.start_launch_pass()
+            self.change_check.start_passes()
             return
         QTimer.singleShot(200, self._maybe_start_change_check)
 
