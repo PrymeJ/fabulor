@@ -19,8 +19,10 @@ Branch `feature/book-identity`.
   a 40 ms gap in its still phase with or without the check (not looked into).
 - **Full suite after connecting:** the 5000-book launch-pass scenario counted 26 changed
   instead of 600, because the passes now checked those books first at its control slide; the
-  scenario now keeps the passes out. The step-time unit test's 10 ms bound failed once (13.8 ms
-  in a loaded run); it now holds the median under 3 ms and the longest under 25 ms.
+  scenario now keeps the passes out. The step-time unit test failed twice on wall time in loaded runs
+  (a 13.8 ms step; then a 3.1 ms median, against 1.4 ms alone); it now compares each step with
+  building the whole pass at once in the same process (about 32 ms: median step under a
+  tenth, longest under a third).
 
 ## Session Summary — 2026-12-24 Session 4 — round G: whole-book lock, multi-file titles, tag years, the frame-gap re-run
 
