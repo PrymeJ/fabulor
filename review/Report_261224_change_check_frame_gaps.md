@@ -15,8 +15,10 @@ actions, and a theme-off switch right after a theme-on action restyles the windo
 391 / 407 ms without and 421 ms with (n=14 / 9 / 20). The "on" cell simply drew more changes.
 **Slides do show the check:** the gap p95 median rose about 3 ms. Re-measured after the
 pause fix with a corrected probe (section "Second run"): switches unaffected; slides still
-worse when the passes run as the app would start them (worst gap +10-15 ms), so they stay
-unconnected.
+worse when the passes run as the app would start them (worst gap +10-15 ms), so they stayed
+unconnected. **Third run (round H), after the pause was made to cover the blur and a pass to
+start cheaply after the landing frame: slides and blurs within the normal variation; the
+passes are connected.**
 
 ## Setup
 
@@ -122,9 +124,55 @@ by 2.5 ms at most; the gap p95 rises 1.6-3.1 ms where they differ by 0.4 at most
 ran during about 64% of each slide action: Stats' slide-in ends with view_changed(), which
 starts a pass over every book.
 
-**Lead, partly measured:** the forced cell's worst gap rises only 1.6-4.5 ms, and its pass
-is started before the measured window. In the app-like cell the start happens inside it, on
-the main thread, at the moment the slide-in ends (when the panel's blur starts). Timed on the
-scratch copy (474 books, offscreen, so read as a ratio): fetching the rows takes 1.6 ms and
-building the items 6 ms, most of it finding each row's location. That is about half of the
-10-15 ms, and would be about 80 ms at 5000 books. The rest is not explained.
+**Lead (corrected in round H):** the forced cell's worst gap rose only 1.6-4.5 ms, and its
+pass was started before the measured window. In the app-like cell the start happened inside
+it, on the main thread, at the moment the slide-in ends (when the panel's blur starts). Timed
+on the scratch copy (474 books, offscreen, so read as a ratio): fetching the rows took 1.6 ms
+and building the items 6 ms, most of it finding each row's location: about half of the
+10-15 ms. This section first said the rest was not explained. Pryme found it: the pause did
+not cover the blur. `_change_check_should_wait` used `_ui_busy()`, whose panel check
+(`is_any_panel_animating()`) leaves `blur_animation` out, so the checker thread ran through
+the whole blur-in that starts as the slide lands. A real-app test confirms it: with the
+blur on and the checker kept busy, 51 folders were checked during the blur without the fix,
+none with it. Both causes were fixed together before the third run, so their shares were not
+measured separately.
+
+## Third run (2026-12-25, round H)
+
+After four changes: the pause covers the blur (`3b92236`); view_changed() waits for the
+slide's finished handlers to return and then for nothing to animate; a pass is built in
+slices of about 2 ms from paged reads, holding while anything is busy; and a prefix-based
+location lookup replaces the per-book commonpath (`7785778`; offscreen at 5000 books, 17
+steps of at most 3.0 ms, median 2.4 ms). The connection was in the working tree. Raw data:
+`review/Data_261225_change_check_slide_phases.json`.
+
+Slides only (switches were clean in the second run), blur on (frosty), Stats opened and
+closed. Every 5 ms tick gap is put in a phase, the busier of its two ends: sliding,
+blurring (the blur alone), or still. Two variants: close 0.3 s after the slide-in (as
+before), or stay open 4 s so that a pass really starts. Cells off / off-again / on, 30 each,
+shuffled; 180 slides. The scratch library's files were unchanged afterwards.
+
+Median worst gap and median gap p95 per phase, as differences from "off" (ms):
+
+| stay, phase | off worst | off-again | **on** | off gap p95 | off-again | **on** |
+|---|---|---|---|---|---|---|
+| short, sliding | 40.7 | -0.7 | -0.8 | 12.9 | -0.3 | +0.4 |
+| short, blurring | 29.6 | +0.9 | +0.0 | 25.8 | -0.8 | -0.4 |
+| short, still | 5.8 | +0.0 | +0.5 | 5.6 | +0.0 | +0.0 |
+| long, sliding | 41.7 | +3.0 | -1.1 | 15.1 | -1.4 | -0.7 |
+| long, blurring | 39.6 | +0.9 | -1.5 | 30.7 | -0.8 | -1.3 |
+| long, still | 42.5 | -2.4 | -2.9 | 6.0 | -0.0 | -0.0 |
+
+**Sliding and blurring: within the off / off-again variation in both variants, so the
+passes are connected** (`f5f8e01`, one commit, revertable).
+
+**Still:** in the long variant the checker started 14,217 folders, almost all in the still
+phase (about 2.8 s per slide), and the still phase looks the same with and without it. Its
+worst gap is about 40 ms in every cell, off included: something else in an open Stats panel
+causes it, not the check (not looked into). In the short variant the still phase is only the
+0.3 s after closing; the "on" cell's worst there was at most 18.8 ms against 6.9 / 9.1 ms
+without, over 30 actions.
+
+Three folder checks, out of 14,247, started on a tick marked blurring. The real-app test
+allows a folder that had already passed the pause flag when the blur began (within 5 ms);
+whether these three were that was not checked.
