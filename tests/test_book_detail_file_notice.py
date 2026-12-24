@@ -199,12 +199,15 @@ def test_use_takes_every_differing_field_and_only_their_locks(qapp, tmp_path):
     values.update({'title': LONG_FILE, 'year': '1978'})
     bdp.notify_file_details('/x/book')
     _settle(qapp)
-    used = []
-    bdp.file_details_used.connect(lambda p, d: used.append((p, d)))
+    saved = []
+    bdp.metadata_saved.connect(lambda *a: saved.append(a))
     bdp._file_notice.use_button.click()
-    assert used == [('/x/book', {'title': LONG_FILE, 'year': '1978'})]
     assert bdp._title_label.text() == LONG_FILE and bdp._year_label.text() == '1978'
     assert bdp._locks == {'title': False, 'author': True, 'narrator': False, 'year': False}
+    book = bdp.db.get_book_dict('/x/book')
+    assert (book['title'], book['author'], book['year']) == (LONG_FILE, 'Douglas Adams', 1978)
+    assert bdp.db.get_metadata_locks('/x/book') == bdp._locks
+    assert saved and saved[0][1:] == (LONG_FILE, 'Douglas Adams', 'Simon Jones', 1978)
     _settle(qapp)
     assert not bdp._file_notice.isVisible()
     mw.close()
@@ -317,4 +320,29 @@ def test_changed_fields_keep_their_colour_and_get_a_bar_in_the_cover_gap(qapp, t
         assert img.pixelColor(r.x(), r.y() + r.height() // 2).rgb() == accent.rgb()
     bdp._file_notice.keep_button.click()
     assert header.bar_rects() == []
+    mw.close()
+
+
+def test_a_reread_while_open_updates_the_notice_from_the_database_with_the_fade(qapp, tmp_path):
+    mw, bdp, _values = _panel(qapp, tmp_path)
+    bdp.file_details_provider = bdp.db.get_file_notice          # the app's own provider
+    db = bdp.db
+    data = {'path': '/x/book', 'folder_name_raw': 'A - T', 'title': LONG,
+            'author': 'Douglas Adams', 'narrator': 'Simon Jones', 'duration': 3600.0,
+            'progress': None, 'cover_path': None, 'year': 1985, 'file_title': LONG,
+            'file_author': 'Douglas Adams', 'file_narrator': 'Simon Jones', 'file_year': 1985}
+    db.upsert_book(data)                                         # the tags as last read
+    db.set_metadata_locks('/x/book', title=True, author=False, narrator=False, year=False)
+    db.upsert_book({**data, 'title': LONG_FILE, 'file_title': LONG_FILE})   # a re-read
+    bdp.on_book_reread('/x/book')
+    assert bdp._notice_fade is not None and bdp._file_values == {'title': LONG_FILE}
+    _settle(qapp)
+    assert bdp._file_notice.isVisible()
+    bdp._file_notice.keep_button.click()
+    assert db.get_file_notice('/x/book') == {}
+    db.upsert_book({**data, 'title': LONG_FILE, 'file_title': LONG_FILE})   # same tags
+    bdp.on_book_reread('/x/book')
+    _settle(qapp)
+    assert not bdp._file_notice.isVisible()
+    assert db.get_book_dict('/x/book')['title'] == LONG
     mw.close()

@@ -335,8 +335,6 @@ class BookDetailPanel(QWidget):
     audio_settings_changed = Signal()  # this book's EQ/balance mode or values changed (EQ tab)
     play_requested = Signal(str)  # play overlay clicked — book_path
     # The file-details notice: "Use file's" (book_path, {field: value}) and "Keep mine".
-    file_details_used = Signal(str, dict)
-    file_details_kept = Signal(str)
 
     def __init__(self, db, config, parent=None):
         super().__init__(parent)
@@ -680,9 +678,9 @@ class BookDetailPanel(QWidget):
         self._file_notice.use_clicked.connect(self._on_file_notice_use)
         self._file_notice.keep_clicked.connect(self._on_file_notice_keep)
         layout.addWidget(self._tag_slot)
-        # Where a book's file values come from: a callable(book_path) -> {field: value} or
-        # None. The preview (tools/preview_file_notice.py) supplies one; the database later.
-        self.file_details_provider = None
+        # Where a book's notice comes from: a callable(book_path) -> {field: the file's
+        # value}, by default the database's tag_notice bits and file_* values.
+        self.file_details_provider = getattr(self.db, 'get_file_notice', None)
         self._file_values = {}          # field -> the file's value, for the notice's fields
         self._notice_on = False
         self._file_shown = False        # the header shows the file's version
@@ -1663,8 +1661,7 @@ class BookDetailPanel(QWidget):
                                 'cover_path': book.cover_path, 'duration': book.duration})
         self._sync_header_from_fields()
         self._reload_header_cover()
-        if self._file_values:
-            self._sync_file_notice(animate=self.isVisible())
+        self._refresh_file_notice()
 
     # --- The file-details notice (review/Plan_261224_locked_field_notice.md) ----------------
 
@@ -1684,16 +1681,24 @@ class BookDetailPanel(QWidget):
         """The book's file values for the notice ({field: value}, None or {} for none). With
         ``animate``, the notice and the tags cross-fade; otherwise it is simply there or not.
         Newer values replace older ones, also while the file's version is showing."""
-        self._file_values = {f: str(v) for f, v in (values or {}).items()
+        values = values if isinstance(values, dict) else {}
+        self._file_values = {f: str(v) for f, v in values.items()
                              if f in self._FILE_FIELDS and v not in (None, '')}
         self._sync_file_notice(animate)
 
     def notify_file_details(self, path: str) -> None:
         """New file values for ``path`` (a re-read): asked of file_details_provider, and shown
         with a fade if this panel is open on that book."""
-        if not self._book_path or path != self._book_path or self.file_details_provider is None:
+        if not self._book_path or path != self._book_path:
             return
-        self.set_file_details(self.file_details_provider(path), animate=self.isVisible())
+        self._refresh_file_notice()
+
+    def _refresh_file_notice(self) -> None:
+        """The notice as the provider has it now, faded in or out if the panel is open."""
+        provider = getattr(self, 'file_details_provider', None)
+        if provider is None or not self._book_path:
+            return
+        self.set_file_details(provider(self._book_path), animate=self.isVisible())
 
     def _sync_file_notice(self, animate) -> None:
         if not self._differing_file_values():
@@ -1838,7 +1843,8 @@ class BookDetailPanel(QWidget):
         self._apply_file_view()
 
     def _on_file_notice_use(self) -> None:
-        """Every differing field takes the file's value; only those fields' locks go."""
+        """Every differing field takes the file's value and is saved; only those fields'
+        locks go; the notice is cleared."""
         if self._editing:
             self._exit_edit_mode(save=False)
         diff = self._differing_file_values()
@@ -1846,20 +1852,28 @@ class BookDetailPanel(QWidget):
         for f, v in diff.items():
             self._book_data[f] = parse_year(v) if f == 'year' else v
             self._locks[f] = False
+        d = self._book_data
+        year = d.get('year')
+        title, author = d.get('title') or '', d.get('author') or ''
+        narrator = d.get('narrator') or ''
+        if self.db.update_book_metadata(path, title, author, narrator,
+                                        str(year) if year is not None else ''):
+            self.db.set_metadata_locks(path, **self._locks)
+            self.db.clear_tag_notice(path)
+            self.metadata_saved.emit(d.get('id'), title, author, narrator, parse_year(year))
         self._file_values = {}
         self._sync_header_from_fields()
         self._sync_file_notice(animate=True)
         if self._meta_state == _MetaActionState.LOCKED and not any(self._locks.values()):
             self._set_meta_state(_MetaActionState.HIDDEN)
-        self.file_details_used.emit(path, diff)
 
     def _on_file_notice_keep(self) -> None:
+        """Pryme's values stay; no notice until a tag changes again."""
         if self._editing:
             self._exit_edit_mode(save=False)
-        path = self._book_path
+        self.db.clear_tag_notice(self._book_path)
         self._file_values = {}
         self._sync_file_notice(animate=True)
-        self.file_details_kept.emit(path)
 
     def _reload_header_cover(self) -> None:
         """The header cover resolved as load_book does: the book's active cover (a custom
@@ -2199,6 +2213,8 @@ class BookDetailPanel(QWidget):
             for key in self._locks:
                 self._locks[key] = False
             self.db.set_metadata_locks(self._book_path, **self._locks)
+            self.db.settle_tag_notice(self._book_path)
+            self._refresh_file_notice()
             self._set_meta_state(_MetaActionState.UNLOCKED)
 
     def _toggle_duration(self):
@@ -2882,8 +2898,10 @@ class BookDetailPanel(QWidget):
         # for the panel unconditionally; harmless no-op if focus was already elsewhere.
         self.setFocus(Qt.FocusReason.OtherFocusReason)
         # An edit that made a field equal to the file's value drops it from the notice.
-        if getattr(self, '_file_values', None):
-            self._sync_file_notice(animate=self.isVisible())
+        if getattr(self, '_file_values', None) is not None:
+            # A save may have dropped fields from the notice (settle_tag_notice), and a
+            # re-read may have changed it while a field was being edited.
+            self._refresh_file_notice()
 
     def _on_inline_save(self):
         self._exit_edit_mode(save=True)
@@ -2902,6 +2920,7 @@ class BookDetailPanel(QWidget):
         year_int = parse_year(year_str)
         if self.db.update_book_metadata(self._book_path, title, author, narrator, year_str):
             self.db.set_metadata_locks(self._book_path, **self._locks)
+            self.db.settle_tag_notice(self._book_path)
             self._book_data.update({
                 'title': title, 'author': author, 'narrator': narrator, 'year': year_int
             })

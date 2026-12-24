@@ -33,6 +33,38 @@ def parse_year(value) -> "int | None":
     return year if YEAR_MIN <= year <= YEAR_MAX else None
 
 
+
+# The file-details notice's fields and their bits in books.tag_notice (Plan_261224 section 5).
+FILE_NOTICE_BITS = {"title": 1, "author": 2, "narrator": 4, "year": 8}
+
+
+def _tag_notice_case(field, bit, text):
+    """One field's bit after a read, from the old row (books.*) and the new tag
+    (excluded.file_*): none unless the field is locked; kept as it was when the tag is
+    absent; cleared when the tag now equals the locked value; set when the tag differs
+    from the tag at the last read (which must be known); else kept as it was."""
+    if text:
+        new = f"NULLIF(excluded.file_{field}, '')"
+        mine = f"TRIM(COALESCE(books.{field}, ''))"
+    else:
+        new = f"excluded.file_{field}"
+        mine = f"books.{field}"
+    return (f"(CASE WHEN NOT books.{field}_locked THEN 0 "
+            f"WHEN {new} IS NULL THEN (books.tag_notice & {bit}) "
+            f"WHEN {new} = {mine} THEN 0 "
+            f"WHEN books.file_{field} IS NOT NULL AND {new} <> books.file_{field} THEN {bit} "
+            f"ELSE (books.tag_notice & {bit}) END)")
+
+
+# Shared by upsert_book and upsert_books_batch, which must stay identical (CLAUDE.md).
+_UPSERT_FILE_NOTICE_SET = (
+    "file_title=COALESCE(NULLIF(excluded.file_title, ''), books.file_title),\n"
+    "                file_author=COALESCE(NULLIF(excluded.file_author, ''), books.file_author),\n"
+    "                file_narrator=COALESCE(NULLIF(excluded.file_narrator, ''), books.file_narrator),\n"
+    "                file_year=COALESCE(excluded.file_year, books.file_year),\n"
+    "                tag_notice=" + " | ".join(
+        _tag_notice_case(f, b, f != "year") for f, b in FILE_NOTICE_BITS.items()) + ",")
+
 class LibraryDB:
     """Handles all SQLite database operations for the audiobook library."""
     
@@ -282,6 +314,18 @@ class LibraryDB:
             if "content_shape" not in col_names:
                 conn.execute("ALTER TABLE books ADD COLUMN content_shape TEXT")
 
+            # The file-details notice (review/Plan_261224_locked_field_notice.md section 5):
+            # what the tags said at the last read (never the folder-name fallback), and the
+            # locked fields whose tags changed since, as bits (FILE_NOTICE_BITS). Added empty:
+            # a NULL file value means "nothing to compare with", so no book already in the
+            # library gets a notice from the update.
+            for col, kind in (("file_title", "TEXT"), ("file_author", "TEXT"),
+                              ("file_narrator", "TEXT"), ("file_year", "INTEGER")):
+                if col not in col_names:
+                    conn.execute(f"ALTER TABLE books ADD COLUMN {col} {kind}")
+            if "tag_notice" not in col_names:
+                conn.execute("ALTER TABLE books ADD COLUMN tag_notice INTEGER NOT NULL DEFAULT 0")
+
             # st_dev / fs_id: which filesystem a location was on at its last walk
             # that found folders. An EMPTY location counts as reachable only if
             # either value still matches (spec 3.1); fs_id 0 means "no information".
@@ -405,6 +449,11 @@ class LibraryDB:
             # files couldn't all be read (scanner.stored_sig).
             "content_sig": book_data.get("content_sig"),
             "content_shape": book_data.get("content_shape"),
+            # The tags alone, never the folder-name fallback (None: no tag read).
+            "file_title": book_data.get("file_title"),
+            "file_author": book_data.get("file_author"),
+            "file_narrator": book_data.get("file_narrator"),
+            "file_year": book_data.get("file_year"),
         }
 
         cleaned = {
@@ -414,8 +463,8 @@ class LibraryDB:
         # COALESCE(:progress, 0) ensures new records start at 0 if no progress is supplied.
         # COALESCE(excluded.progress, books.progress) ensures updates don't overwrite saved progress with NULL.
         query = """
-            INSERT INTO books (path, folder_name_raw, title, author, narrator, duration, progress, cover_path, year, content_sig, content_shape)
-            VALUES (:path, :folder_name_raw, :title, :author, :narrator, :duration, COALESCE(:progress, 0), :cover_path, :year, :content_sig, :content_shape)
+            INSERT INTO books (path, folder_name_raw, title, author, narrator, duration, progress, cover_path, year, content_sig, content_shape, file_title, file_author, file_narrator, file_year)
+            VALUES (:path, :folder_name_raw, :title, :author, :narrator, :duration, COALESCE(:progress, 0), :cover_path, :year, :content_sig, :content_shape, NULLIF(:file_title, ''), NULLIF(:file_author, ''), NULLIF(:file_narrator, ''), :file_year)
             ON CONFLICT(path) DO UPDATE SET
                 folder_name_raw=COALESCE(excluded.folder_name_raw, books.folder_name_raw),
                 title=CASE WHEN books.title_locked THEN books.title ELSE excluded.title END,
@@ -427,10 +476,11 @@ class LibraryDB:
                 year=CASE WHEN books.year_locked THEN books.year ELSE COALESCE(excluded.year, books.year) END,
                 content_sig=COALESCE(excluded.content_sig, books.content_sig),
                 content_shape=COALESCE(excluded.content_shape, books.content_shape),
+                {file_notice}
                 is_deleted=0,
                 is_excluded=CASE WHEN books.is_excluded THEN 1 ELSE 0 END,
                 is_missing=0
-        """
+        """.replace("{file_notice}", _UPSERT_FILE_NOTICE_SET)
         with self._get_conn() as conn:
             conn.execute(query, cleaned)
 
@@ -440,8 +490,8 @@ class LibraryDB:
         if not book_data_list:
             return
         query = """
-            INSERT INTO books (path, folder_name_raw, title, author, narrator, duration, progress, cover_path, year, content_sig, content_shape)
-            VALUES (:path, :folder_name_raw, :title, :author, :narrator, :duration, COALESCE(:progress, 0), :cover_path, :year, :content_sig, :content_shape)
+            INSERT INTO books (path, folder_name_raw, title, author, narrator, duration, progress, cover_path, year, content_sig, content_shape, file_title, file_author, file_narrator, file_year)
+            VALUES (:path, :folder_name_raw, :title, :author, :narrator, :duration, COALESCE(:progress, 0), :cover_path, :year, :content_sig, :content_shape, NULLIF(:file_title, ''), NULLIF(:file_author, ''), NULLIF(:file_narrator, ''), :file_year)
             ON CONFLICT(path) DO UPDATE SET
                 folder_name_raw=COALESCE(excluded.folder_name_raw, books.folder_name_raw),
                 title=CASE WHEN books.title_locked THEN books.title ELSE excluded.title END,
@@ -453,10 +503,11 @@ class LibraryDB:
                 year=CASE WHEN books.year_locked THEN books.year ELSE COALESCE(excluded.year, books.year) END,
                 content_sig=COALESCE(excluded.content_sig, books.content_sig),
                 content_shape=COALESCE(excluded.content_shape, books.content_shape),
+                {file_notice}
                 is_deleted=0,
                 is_excluded=CASE WHEN books.is_excluded THEN 1 ELSE 0 END,
                 is_missing=0
-        """
+        """.replace("{file_notice}", _UPSERT_FILE_NOTICE_SET)
         cleaned_list = [
             {k: (v.strip() if isinstance(v, str) else v) for k, v in {
                 "path": d.get("path"), "folder_name_raw": d.get("folder_name_raw"),
@@ -465,6 +516,8 @@ class LibraryDB:
                 "progress": d.get("progress"), "cover_path": d.get("cover_path"),
                 "year": d.get("year"), "content_sig": d.get("content_sig"),
                 "content_shape": d.get("content_shape"),
+                "file_title": d.get("file_title"), "file_author": d.get("file_author"),
+                "file_narrator": d.get("file_narrator"), "file_year": d.get("file_year"),
             }.items()}
             for d in book_data_list
         ]
@@ -853,6 +906,40 @@ class LibraryDB:
                 WHERE path=?""",
                 (int(title), int(author), int(narrator), int(year), book_path)
             )
+
+    def get_file_notice(self, book_path: str) -> dict:
+        """{field: the file's value} for the fields whose notice bit is set (Plan_261224
+        section 5), {} if none. Year as text, as Book Detail shows it."""
+        with self._get_conn() as conn:
+            row = conn.execute(
+                "SELECT tag_notice, file_title, file_author, file_narrator, file_year "
+                "FROM books WHERE path=?", (book_path,)).fetchone()
+        if row is None or not row['tag_notice']:
+            return {}
+        out = {}
+        for field, bit in FILE_NOTICE_BITS.items():
+            value = row[f'file_{field}']
+            if row['tag_notice'] & bit and value is not None:
+                out[field] = str(value)
+        return out
+
+    def clear_tag_notice(self, book_path: str) -> None:
+        """No notice for this book until a tag changes again ("Keep mine", and after "Use
+        file's"). The file values stay: the next read with the same tags raises nothing."""
+        with self._get_conn() as conn:
+            conn.execute("UPDATE books SET tag_notice = 0 WHERE path=?", (book_path,))
+
+    def settle_tag_notice(self, book_path: str) -> None:
+        """After Pryme saves a field or changes a lock: a field that is no longer locked, or
+        whose value now equals the file's, drops out of the notice (Plan_261224 section 5)."""
+        drops = []
+        for field, bit in FILE_NOTICE_BITS.items():
+            mine = "year" if field == "year" else f"TRIM(COALESCE({field}, ''))"
+            drops.append(f"(CASE WHEN NOT {field}_locked OR {mine} = file_{field} "
+                         f"THEN {bit} ELSE 0 END)")
+        with self._get_conn() as conn:
+            conn.execute(f"UPDATE books SET tag_notice = tag_notice & ~({' | '.join(drops)}) "
+                         "WHERE path=? AND tag_notice <> 0", (book_path,))
 
     def get_metadata_locks(self, book_path: str) -> dict:
         """Returns current lock states for a book. Defaults to all False if not found."""

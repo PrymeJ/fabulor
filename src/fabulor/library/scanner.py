@@ -1526,6 +1526,10 @@ class ScannerWorker(QObject):
             "title": title, "author": author,
             "narrator": narrator, "duration": duration, "cover_path": cover_path,
             "year": tag_year,
+            # What the tags said, for the file-details notice (Plan_261224 section 5): the
+            # tags alone, never the folder-name fallback above.
+            "file_title": tag_title, "file_author": tag_author,
+            "file_narrator": narrator or None, "file_year": tag_year,
             # Marked when a file couldn't be read (stored_sig): the book doesn't look
             # readable, yet isn't re-read at every check while its files stay the same.
             # "" (not None) if there is no fingerprint, so the stored value is cleared.
