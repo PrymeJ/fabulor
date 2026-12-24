@@ -76,7 +76,7 @@ def _positions(bdp):
         'duration': bdp._duration_label, 'strip': bdp._tag_display_label,
         'tabs': bdp.tabs, 'tab_bar': bdp.tabs.tabBar(),
         'notice': n, 'notice_text': n.text_label, 'toggle': n.toggle_link,
-        'use': n.use_link, 'keep': n.keep_link,
+        'use': n.use_button, 'keep': n.keep_button,
     }
     return {k: rect(w) for k, w in widgets.items()}
 
@@ -107,7 +107,7 @@ def test_nothing_moves_in_any_state(qapp, tmp_path, tags):
     states["file's"] = _positions(bdp)
     bdp._file_notice.toggle_link.clicked.emit()
     states['mine, comparing'] = _positions(bdp)
-    bdp._file_notice.keep_link.clicked.emit()
+    bdp._file_notice.keep_button.click()
     qapp.processEvents()
     states['fading out'] = _positions(bdp)
     _settle(qapp)
@@ -118,20 +118,29 @@ def test_nothing_moves_in_any_state(qapp, tmp_path, tags):
     mw.close()
 
 
-def test_the_links_fit_at_the_normal_size_and_keep_their_slots(qapp, tmp_path):
+def test_the_link_and_buttons_fit_at_the_normal_size_within_38_px(qapp, tmp_path):
     mw, bdp, values = _panel(qapp, tmp_path)
     values.update({'title': LONG_FILE})
     bdp.notify_file_details('/x/book')
     _settle(qapp)
     n = bdp._file_notice
-    links = (n.toggle_link, n.use_link, n.keep_link)
-    assert {lnk.font().pixelSize() for lnk in links} == {12}
-    ends = [(lnk.x(), lnk.x() + lnk.width()) for lnk in links]
-    assert ends[0][1] < ends[1][0] and ends[1][1] < ends[2][0], "the links overlap"
-    assert ends[2][1] <= n.width() - 10
-    for lnk in links:
-        fm = QFontMetrics(lnk.font())
-        assert all(fm.horizontalAdvance(t) <= lnk.width() for t in lnk._texts)
+    parts = (n.text_label, n.toggle_link, n.use_button, n.keep_button)
+    assert {w.font().pixelSize() for w in parts} == {12}
+    fm = QFontMetrics(n.text_label.font())
+    left = max(fm.horizontalAdvance(t) for t in (file_notice.TEXT_HIDDEN,
+                                                    file_notice.TEXT_SHOWN))
+    assert n.text_label.x() + left < n.use_button.x(), "row 1 runs into the buttons"
+    assert n.toggle_link.x() + n.toggle_link.width() < n.use_button.x()
+    assert n.use_button.x() + n.use_button.width() < n.keep_button.x()
+    assert n.keep_button.x() + n.keep_button.width() <= n.width() - 10
+    for b in (n.use_button, n.keep_button):
+        bfm = QFontMetrics(b.font())
+        assert bfm.horizontalAdvance(b.text()) + 2 * file_notice.BUTTON_PAD <= b.width()
+        assert b.height() == 22
+        assert b.y() >= 0 and b.y() + b.height() <= n.height() == 38
+        assert abs((b.y() + b.height() / 2) - n.height() / 2) <= 0.5, "not centred"
+    lfm = QFontMetrics(n.toggle_link.font())
+    assert all(lfm.horizontalAdvance(t) <= n.toggle_link.width() for t in n.toggle_link._texts)
     mw.close()
 
 
@@ -192,7 +201,7 @@ def test_use_takes_every_differing_field_and_only_their_locks(qapp, tmp_path):
     _settle(qapp)
     used = []
     bdp.file_details_used.connect(lambda p, d: used.append((p, d)))
-    bdp._file_notice.use_link.clicked.emit()
+    bdp._file_notice.use_button.click()
     assert used == [('/x/book', {'title': LONG_FILE, 'year': '1978'})]
     assert bdp._title_label.text() == LONG_FILE and bdp._year_label.text() == '1978'
     assert bdp._locks == {'title': False, 'author': True, 'narrator': False, 'year': False}
@@ -251,7 +260,7 @@ def _assert_notice_in_the_strips_place(bdp):
     p = n.mapTo(bdp, QPoint(0, 0))
     assert (p.x(), p.y(), n.width(), n.height()) == (0, top, bdp.width(), 38)
     assert p.y() + n.height() <= bottom
-    for child in (n.text_label, n.toggle_link, n.use_link, n.keep_link):
+    for child in (n.text_label, n.toggle_link, n.use_button, n.keep_button):
         g = child.geometry()
         assert g.x() >= 10 and g.y() >= 0, child
         assert g.x() + g.width() <= n.width() - 10 and g.y() + g.height() <= n.height()

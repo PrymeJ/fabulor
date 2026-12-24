@@ -6365,6 +6365,20 @@ def get_stats_stylesheet(theme_name="default"):
             color: {t['accent_light']};
             font-size: 12px;
         }}
+        QPushButton#file_notice_btn {{
+            color: {t['accent_light']};
+            background-color: rgba({_hex_to_rgb(t['accent_light'])}, 0.16);
+            border: none;
+            border-radius: 4px;
+            font-size: 12px;
+            padding: 0px;
+        }}
+        QPushButton#file_notice_btn:hover {{
+            background-color: rgba({_hex_to_rgb(t['accent_light'])}, 0.28);
+        }}
+        QPushButton#file_notice_btn:pressed {{
+            background-color: rgba({_hex_to_rgb(t['accent_light'])}, 0.36);
+        }}
         QLabel#stats_book_title_finished {{
             color: {finished_color};
         }}
