@@ -15,14 +15,20 @@ the longest gap is kept, and the action's gaps' 95th percentile. Actions:
           slide out, the book to load and the flow animation to end, plus 0.5 s.
   slide   open Stats and close it again.
 
-Cells: action x book kind (multi-file, M4B) x cover theme (on, off) x check (off, off-again,
-on). "off-again" is a second, independent batch without the check: the difference between
-the two batches without it is the normal variation between runs, which the check's
-difference is compared with. Cells run interleaved in a shuffled order, so drift over the
-run (another program, thermal) falls on every cell alike.
+Second run (round G item 4): the cover theme setting is not shuffled with the rest, since
+changing it restyles the window and that cost lands on whichever action comes next. The run
+is four theme blocks (off, on, on, off), each starting with one unmeasured switch after the
+setting changes. Inside a block, actions x book kind (multi-file, M4B) x check are shuffled:
 
-"on": the passes are connected (start_passes), and a pass over every book is started right
-before each action, so the action overlaps a running pass: the worst case, not the average.
+  off, off-again  the passes off, two independent batches: their difference is the normal
+                  variation between runs, which the check's difference is compared with.
+  on              the passes as the app runs them: start_passes() (the timer), and the
+                  panels' view_changed() once a slide-in ends. Whether a pass overlaps an
+                  action is left to the app; each action records how much it did.
+  forced          as "on", plus a pass over every book started right before the action
+                  (unless one is already running): the worst case, kept as its own cell.
+
+This needs the passes connected in the tree (MainWindow._visible_for_check).
 
 Safety: book folders are never written. Deletes outside the scratch folder are refused (a
 relink deletes the old thumbnail at the path the database holds, which in the copy is the
@@ -157,35 +163,47 @@ def main():
     pm, lp = mw.panel_manager, mw.library_panel
     connected = hasattr(mw, "_visible_for_check")
 
+    if not connected:
+        sys.exit("the passes are not connected in this tree; nothing to compare")
+
+    # Each tick records whether a pass is running, so an action's overlap can be read back.
     ticks = []
     tick = QTimer()
     tick.setInterval(5)
-    tick.timeout.connect(lambda: ticks.append(time.perf_counter()))
+    tick.timeout.connect(lambda: ticks.append((time.perf_counter(), bool(cc._pass_paths))))
     tick.start()
 
     def gaps(t0, t1):
-        ts = [x for x in ticks if t0 <= x <= t1]
-        g = [(b - a) * 1000 for a, b in zip(ts, ts[1:])]
+        ts = [x for x in ticks if t0 <= x[0] <= t1]
+        g = sorted((b[0] - a[0]) * 1000 for a, b in zip(ts, ts[1:]))
+        overlap = sum(1 for x in ts if x[1]) / len(ts) if ts else 0.0
         if not g:
-            return 0.0, 0.0
-        g.sort()
-        return round(g[-1], 1), round(g[int(0.95 * (len(g) - 1))], 1)
+            return 0.0, 0.0, 0.0
+        return round(g[-1], 1), round(g[int(0.95 * (len(g) - 1))], 1), round(overlap, 2)
 
     def idle():
         return wait_until(lambda: not pm.is_any_panel_animating() and not lp._ui_busy()
                           and not mw._switch.is_active, 20)
 
-    def set_check(on):
-        if on:
-            cc._passes_on = False
-            cc.start_passes()
+    def set_check(mode):
+        """off / off-again: the passes are off and nothing of theirs is still running.
+        on / forced: the passes run as the app runs them; turning them on from off starts
+        the timer (PASS_GAP_S), and the panels call view_changed() after a slide-in."""
+        if mode in ("on", "forced"):
+            if not cc._passes_on:
+                cc.start_passes()
         else:
             cc._passes_on = False
             cc._pass_timer.stop()
+            wait_until(lambda: not cc._pass_paths and not cc.is_active(), 60)
+            cc._pass_paths = set()
+            cc._pass_scope = None
 
     def kick_pass():
-        """A pass over every book running as the action starts (the worst case)."""
-        cc._pass_paths = set()
+        """A pass over every book running as the action starts (the worst case). Not
+        started when one is already running (a slide-in's view_changed() may have)."""
+        if cc._pass_paths:
+            return
         cc._pass_timer.stop()
         rows_ = db.get_fingerprint_rows()
         items = cc._make_items(rows_, None)
@@ -194,7 +212,7 @@ def main():
         cc._pass_scope = "all"
         cc._submit(items)
 
-    def switch(target):
+    def switch(target, kick=False):
         pm._open_library_flow()
         wait_until(lambda: lp.isVisible() and not lp._is_animating, 5)
         settle(0.3)
@@ -208,7 +226,7 @@ def main():
         settle(0.5)
         return t0, time.perf_counter()
 
-    def slide():
+    def slide(kick=False):
         if kick:
             kick_pass()
         t0 = time.perf_counter()
@@ -220,47 +238,59 @@ def main():
         settle(0.3)
         return t0, time.perf_counter()
 
-    cells = [(a, k, th, ch) for a in ("switch", "slide") for k in ("multi", "m4b")
-             for th in ("on", "off") for ch in ("off", "off-again", "on")]
-    if not connected:
-        cells = [c for c in cells if c[3] != "on"]
-    schedule = [c for c in cells for _ in range(REPS)]
-    rng.shuffle(schedule)
-    results = {"|".join(c): [] for c in cells}
+    def next_book(kind):
+        loaded[kind] = (loaded[kind] + 1) % len(pools[kind])
+        return pools[kind][loaded[kind]]
+
+    # Theme blocks in the order off, on, on, off (drift over the run falls on both settings
+    # alike), half the repetitions in each. Inside a block the check cells are shuffled.
+    checks = ("off", "off-again", "on", "forced")
+    cells = [(a, k, ch) for a in ("switch", "slide") for k in ("multi", "m4b") for ch in checks]
+    blocks = ["off", "on", "on", "off"]
+    per_block = max(1, REPS // 2)
+    results = {f"{a}|{k}|{th}|{ch}": [] for th in ("on", "off") for a, k, ch in cells}
     loaded = {k: 0 for k in pools}
-    print(f"[probe] {len(schedule)} actions, connected={connected}", flush=True)
-    for n, (action, kind, theme, check) in enumerate(schedule, 1):
-        # Read by apply_cover_theme at each load; set_cover_art_mode isn't called, since
-        # it would restyle the window at once, outside the measured action.
+    total = len(blocks) * len(cells) * per_block
+    print(f"[probe] {total} actions in {len(blocks)} theme blocks", flush=True)
+    n = 0
+    for b, theme in enumerate(blocks):
+        # Read by apply_cover_theme at each load; then one unmeasured switch, so the
+        # restyle the change brings is out of the way before the block's first action.
         mw.config.set_cover_art_theme_mode("with_pool" if theme == "on" else "off")
-        set_check(check == "on")
-        kick = check == "on"
+        set_check("off")
         idle()
-        if action == "slide" and kind and mw.current_file not in pools[kind]:
-            # The loaded book is of the cell's kind (loading it is not measured).
-            loaded[kind] = (loaded[kind] + 1) % len(pools[kind])
-            kick, k0 = False, kick
-            switch(pools[kind][loaded[kind]])
-            kick = k0
+        switch(next_book("multi"))
+        idle()
+        settle(1.0)
+        schedule = [c for c in cells for _ in range(per_block)]
+        rng.shuffle(schedule)
+        for action, kind, check in schedule:
+            n += 1
+            set_check(check)
             idle()
-            settle(0.5)
-        if action == "switch":
-            loaded[kind] = (loaded[kind] + 1) % len(pools[kind])
-            t0, t1 = switch(pools[kind][loaded[kind]])
-        else:
-            t0, t1 = slide()
-        worst, p95 = gaps(t0, t1)
-        results["|".join((action, kind, theme, check))].append(
-            {"worst_ms": worst, "p95_ms": p95, "t": round(t0, 3)})
-        if n % 10 == 0:
-            print(f"[probe] {n}/{len(schedule)}", flush=True)
-        ticks[:] = [x for x in ticks if x > time.perf_counter() - 30]
-    set_check(False)
+            if action == "slide" and mw.current_file not in pools[kind]:
+                # The loaded book is of the cell's kind (loading it is not measured).
+                switch(next_book(kind))
+                idle()
+                settle(0.5)
+            pass_at_start = bool(cc._pass_paths)
+            if action == "switch":
+                t0, t1 = switch(next_book(kind), kick=check == "forced")
+            else:
+                t0, t1 = slide(kick=check == "forced")
+            worst, p95, overlap = gaps(t0, t1)
+            results[f"{action}|{kind}|{theme}|{check}"].append(
+                {"worst_ms": worst, "p95_ms": p95, "overlap": overlap,
+                 "pass_at_start": pass_at_start, "block": b, "t": round(t0, 3)})
+            if n % 10 == 0:
+                print(f"[probe] {n}/{total}", flush=True)
+            ticks[:] = [x for x in ticks if x[0] > time.perf_counter() - 30]
+    set_check("off")
     after = listing(roots)
     changed = [p for p in set(before) | set(after) if before.get(p) != after.get(p)]
     with open(OUT, "w") as fh:
         json.dump({"results": results, "pools": pools, "library_unchanged": not changed,
-                   "changed_files": changed[:20], "reps": REPS, "connected": connected},
+                   "changed_files": changed[:20], "reps": REPS, "blocks": blocks},
                   fh, indent=1)
     print(f"[probe] done; library files unchanged: {not changed}", flush=True)
     mw.close()
@@ -268,15 +298,33 @@ def main():
 
 def summary(path):
     data = json.load(open(path))
-    print(f"{'cell':34} {'n':>3} {'worst max':>9} {'worst p95':>9} {'worst med':>9} "
-          f"{'gap p95 med':>11}")
-    for cell, rs in data["results"].items():
+    res = data["results"]
+    print(f"library files unchanged: {data.get('library_unchanged')}")
+    print(f"{'cell':30} {'n':>3} {'worst med':>9} {'worst p95':>9} {'worst max':>9} "
+          f"{'gap p95 med':>11} {'overlap':>7} {'pass@t0':>7}")
+    for cell, rs in res.items():
+        if not rs:
+            continue
         w = sorted(r["worst_ms"] for r in rs)
         p = sorted(r["p95_ms"] for r in rs)
-        if not w:
-            continue
-        print(f"{cell:34} {len(w):3} {w[-1]:9.1f} {w[int(0.95 * (len(w) - 1))]:9.1f} "
-              f"{statistics.median(w):9.1f} {statistics.median(p):11.1f}")
+        ov = statistics.mean(r.get("overlap", 0) for r in rs)
+        at0 = statistics.mean(1 if r.get("pass_at_start") else 0 for r in rs)
+        print(f"{cell:30} {len(w):3} {statistics.median(w):9.1f} "
+              f"{w[int(0.95 * (len(w) - 1))]:9.1f} {w[-1]:9.1f} {statistics.median(p):11.1f} "
+              f"{ov:7.2f} {at0:7.2f}")
+    # Each check cell against "off", next to the off-again difference (the normal variation).
+    print()
+    print(f"{'action|kind|theme':22} {'metric':10} {'off':>6} {'again-off':>9} "
+          f"{'on-off':>7} {'forced-off':>10}")
+    groups = sorted({c.rsplit("|", 1)[0] for c in res})
+    for g in groups:
+        for metric, key in (("worst med", "worst_ms"), ("gap p95", "p95_ms")):
+            med = {}
+            for ch in ("off", "off-again", "on", "forced"):
+                rs = res.get(f"{g}|{ch}", [])
+                med[ch] = statistics.median(r[key] for r in rs) if rs else float("nan")
+            print(f"{g:22} {metric:10} {med['off']:6.1f} {med['off-again'] - med['off']:+9.1f} "
+                  f"{med['on'] - med['off']:+7.1f} {med['forced'] - med['off']:+10.1f}")
 
 
 if __name__ == "__main__":

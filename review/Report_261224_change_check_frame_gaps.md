@@ -5,8 +5,18 @@ live on Pryme's machine (Wayland, on screen). Raw data:
 `review/Data_261224_change_check_frame_gaps.json` (book paths removed). Tool:
 `tools/change_check_frame_probe.sh` / `.py`.
 
-**Verdict: the passes are not connected.** Round F item 3's rule: if the check makes book
-switches or panel slides worse than the normal variation between runs, don't connect it.
+**Verdict (corrected 2026-12-24, round G): the 392 ms was an artefact of the probe, not the
+check.** The first version of this report read it as the passes slowing multi-file switches and
+kept them unconnected. Pryme split the data by whether the cover-theme setting changed since
+the previous action (re-checked here, same numbers): the probe shuffled theme on/off between
+actions, and a theme-off switch right after a theme-on action restyles the window (about
+400 ms). With the setting unchanged, multi-file theme-off switches have a median worst gap of
+33 / 28 ms without the check (n=16 / 21) and 30 ms with it (n=10); with it just changed,
+391 / 407 ms without and 421 ms with (n=14 / 9 / 20). The "on" cell simply drew more changes.
+**Slides do show the check:** the gap p95 median rose about 3 ms. Re-measured after the
+pause fix with a corrected probe (section "Second run"): switches unaffected; slides still
+worse when the passes run as the app would start them (worst gap +10-15 ms), so they stay
+unconnected.
 
 ## Setup
 
@@ -55,25 +65,66 @@ switches or panel slides worse than the normal variation between runs, don't con
 
 ## What it shows
 
-- **Multi-file switches, cover theme off:** the median worst gap goes from 33-39 ms to 392 ms
-  with the passes. Without them, about one switch in 20 already has a gap of that size (the
-  p95 column), so the passes turn an occasional freeze into the usual case.
+- **Book switches:** no effect of the check once the theme-setting changes are taken out (see
+  the verdict). Every cell's worst gap is dominated by whether the previous action left the
+  cover theme in the other state.
 - **Panel slides:** the gap p95 median rises by about 3 ms in all four cells (11.6-11.8 to
   14.4-15.2), while the two batches without the check differ by 0.2 ms at most. Small, but
   consistent and outside the variation.
-- **M4B switches** change little (worst median 38.5/49.5 → 53.5 with the theme off). With the
-  cover theme on, every switch already has a gap of about 400 ms (the cover theme's restyle),
-  which hides any difference.
 
-## Cause: not found
+## Cause of the slide cost (first run's reading)
 
-The passes found no changed books during the 720 actions (no `[CHECK]` re-read lines in the
-probe's log), so re-reads aren't the cost. Leads, none checked:
-- the checker thread learns it should pause only at its next 100 ms drain tick
-  (`ChangeCheck._tick` sets `checker.set_paused`), so it keeps stat-ing folders into the
-  start of a switch;
-- 392 ms is close to the cost of a full window restyle (about 436 ms live, CLAUDE.md), which
-  would mean something restyles during a multi-file switch when the passes run.
+The passes found no changed books during the 720 actions (no `[CHECK]` re-read lines). The
+lead was the checker thread running during the slide: it learned it should pause only at its
+next 100 ms drain tick (`ChangeCheck._tick`). That was fixed (`ChangeCheck.pause_if_busy`,
+commit `0f95238`), and the second run below still shows a slide cost, so this was not the
+whole cause.
 
-The probe starts a pass just before each action, so these are worst cases; how often a real
-switch lands in a running pass was not measured.
+## Second run (2026-12-24/25, round G)
+
+After the pause fix, with the connection (`c49a6fc`) in the working tree. Probe redesigned
+(`tools/change_check_frame_probe.py`, `--summary` prints both tables): the cover-theme
+setting runs in four blocks (off, on, on, off), each starting with one unmeasured switch, so
+no measured action pays for a theme change. Inside a block, action x book kind x check are
+shuffled, 15 per block, so 30 per cell. Checks: off and off-again (passes off), **on** (as
+the app runs them: start_passes() and the timer, view_changed() when the Library, Stats, Tags
+or Book Detail has slid in), and **forced** (as on, plus a pass over every book started just
+before the action, outside the measured window). 960 actions, about 65 minutes. Raw data:
+`review/Data_261225_change_check_frame_gaps.json` (book paths removed).
+
+One disturbance: The Golden Notebook's .m4b and cover changed on disk at 23:22, mid-run, at
+a time Fabricator was open; Fabulor writes nothing into book folders. The scratch copy's row
+shows it was re-read, so one or two actions included a re-read.
+
+Median worst gap and median gap p95, as differences from the "off" batch (ms):
+
+| action, kind, theme | off worst | off-again | **on** | forced | off gap p95 | off-again | **on** | forced |
+|---|---|---|---|---|---|---|---|---|
+| switch, multi, off | 35.6 | -2.5 | +1.0 | -0.9 | 6.7 | -0.1 | -0.2 | -0.1 |
+| switch, m4b, off | 39.1 | +1.8 | -1.8 | -1.2 | 5.9 | +0.2 | +0.3 | +0.5 |
+| switch, multi, on | 440.6 | +57.1 | -7.4 | +22.4 | 8.1 | -0.1 | +0.0 | -0.6 |
+| switch, m4b, on | 537.4 | -6.1 | -30.6 | -12.5 | 7.2 | +0.4 | +0.5 | +0.0 |
+| slide, multi, off | 32.0 | +0.3 | **+15.2** | +2.7 | 12.1 | -0.3 | **+3.1** | +3.0 |
+| slide, m4b, off | 33.1 | -1.4 | **+13.4** | +2.5 | 12.5 | -0.2 | **+2.8** | +3.4 |
+| slide, multi, on | 34.6 | -2.5 | **+10.4** | +1.6 | 12.3 | +0.1 | **+1.6** | +2.7 |
+| slide, m4b, on | 31.5 | +0.1 | **+14.6** | +4.5 | 12.1 | -0.4 | **+2.8** | +2.8 |
+
+With the cover theme on, every switch has a gap of 440-540 ms (the cover theme's restyle at
+each load), in every check cell alike.
+
+**Switches: no effect.** Every check cell is within the off / off-again variation. In the
+app-like cell a pass overlapped a switch rarely (6-8% of its ticks for multi-file, 0-3% for
+M4B).
+
+**Slides: the app-like cell is worse, so the passes stay unconnected** (round G item 5's
+rule). The median worst gap rises 10-15 ms in all four cells where off and off-again differ
+by 2.5 ms at most; the gap p95 rises 1.6-3.1 ms where they differ by 0.4 at most. A pass
+ran during about 64% of each slide action: Stats' slide-in ends with view_changed(), which
+starts a pass over every book.
+
+**Lead, partly measured:** the forced cell's worst gap rises only 1.6-4.5 ms, and its pass
+is started before the measured window. In the app-like cell the start happens inside it, on
+the main thread, at the moment the slide-in ends (when the panel's blur starts). Timed on the
+scratch copy (474 books, offscreen, so read as a ratio): fetching the rows takes 1.6 ms and
+building the items 6 ms, most of it finding each row's location. That is about half of the
+10-15 ms, and would be about 80 ms at 5000 books. The rest is not explained.
