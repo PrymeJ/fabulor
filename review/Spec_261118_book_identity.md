@@ -421,7 +421,14 @@ folder's audio and image files, written at extraction. It covers exactly what ex
 the folder's own files, one level (`_extract_metadata` uses `book_dir.iterdir()`; `CD1/`-style
 subfolders are not read today). If extraction ever recurses, the names become paths relative to the
 book folder. Relative names, so a move on the same filesystem leaves the fingerprint unchanged (a
-copy that resets mtimes reads as changed, which only costs a re-read). Not used for identity.
+copy that resets mtimes reads as changed, which only costs a re-read).
+
+**Used for identity since 2026-12-24** (**Pryme**; supersedes "not used for identity"): before
+the matching rule of section 3, a new folder whose readable fingerprint is identical to that of
+exactly one gone row, and that row's to exactly one new folder, is the same book (`relink.py`,
+`fingerprint_pairs`). No length or name check. Ambiguous fingerprints and everything left over
+go through section 3 as before; a row whose folder still exists is never a candidate. Section
+3.2 argued only against *requiring* a fingerprint, which this doesn't.
 
 The change-aware scan step uses it to skip unchanged folders in Phase 2. It is also what the two
 "changed outside the app" items need: a changed fingerprint means re-read tags and evict the

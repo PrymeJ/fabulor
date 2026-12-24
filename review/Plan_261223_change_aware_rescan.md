@@ -12,8 +12,16 @@ book" (2026-10-20, with its 2026-11-18 and 2026-12-22 sub-items).
 1. **At launch**, once everything has loaded and settled, compare every book's folder with its
    stored fingerprint and re-read only the changed ones. This replaces the one-day rule:
    `compare_recent`, `_changed_recent` and `get_recently_added_book_paths` go.
-2. **When a book loads or its Book Detail opens**, check that one folder, off the main thread.
-   Book Detail checks on every opening, at most once per book every 30 s (**Pryme**).
+2. **Whatever is visible keeps itself up to date** (**Pryme**, 2026-12-24; replaces the
+   earlier single-book rules). While the Library, Stats, Tags or Book Detail is open, every
+   book is checked: once after the panel's slide, then in repeated passes, the book in Book
+   Detail first. With only the main window showing, just the loaded book is. The next pass
+   starts 10 s after the last one ended, or 50 times that pass's length if longer. Nothing is
+   checked while the window is minimised. A book also gets one check, at the front, when it
+   loads or its Book Detail opens. **Built (`ChangeCheck.start_passes`/`view_changed`) but not
+   connected:** the live frame measurement found it slows multi-file book switches
+   (`review/Report_261224_change_check_frame_gaps.md`); until that is fixed, only the launch
+   pass, the check on load and on Book Detail opening, the watcher and Rescan run.
 3. **Rescan** runs the same check on demand, plus new and missing books. **Right-click on
    Rescan** runs today's full re-read ("Full scan"). No hint, popup, tooltip or saved setting
    for it (**Pryme**): the Rescan banner's "Full scan" link replaces the hint, and the README
@@ -46,19 +54,19 @@ scanner's `QThread`:
 
 ### What happens to a changed book
 
-- **Still being written** (**Pryme**): a temporary file in the folder (`is_temporary_name`,
-  touched within 10 minutes), or its newest mtime or ctime under a minute old. It goes to the
-  watcher's re-check (two snapshots 5 s apart, then a re-read), as `changed_recent` books do
-  today.
+- **Recently touched** (**Pryme**): a temporary file in the folder (`is_temporary_name`,
+  touched within 10 minutes), or its newest mtime or ctime under a minute old. It gets the
+  2 s settle (`settle_recent`, two snapshots): held still with no temporary file, it is
+  re-read; still changing, the next pass tries it again.
 - **Anything else is re-read, in batches** (**Pryme**: 500 retagged books must not become one
   scan with 500 re-reads). A main-thread `RereadQueue` hands the scanner 20 books at a time,
   each batch its own small scan and commit (`reread={path: REREAD_NOW}`), and only when the
   scanner has nothing running or queued. A request that arrives meanwhile (a failed-open
   retry, the watcher) is queued behind the running batch and runs before the next one, so it
   waits for at most one batch.
-- **No re-check after a batch re-read** (**Pryme**): the 30 s re-check window is only for books
-  that may still be copying. A batch's request carries `reread_settled` (its paths), and the
-  watcher doesn't start a re-check for those. `merge_small_requests` unions it.
+- **The watcher's 10-minute re-check is only for books that arrived**: books the scan
+  inserted, and re-read books whose folder the watcher saw arrive. A re-read after a tag edit
+  never starts it.
 
 ### Order, and giving way
 
@@ -81,12 +89,14 @@ scanner's `QThread`:
 - **When it starts at launch:** after the launch small scan has finished, the window is shown,
   the restore flow is done, and 3 s have passed with no animation. It runs once per launch.
 
-### A single book: on load and on Book Detail
+### The passes over what is visible
 
-The same fingerprint, one folder, at the front of the checker's work list. If it changed, the
-book goes the way above. A load is never delayed: the book opens from its stored rows, and if
-its files changed, the existing `files_changed` path reloads it after the re-read. At most one
-check per book every 30 s (**Pryme**: on every Book Detail opening, with that limit).
+The same fingerprint, through the same thread. The book loaded (or the one in Book Detail)
+goes to the front. A load is never delayed: the book opens from its stored rows, and if its
+files changed, the existing `files_changed` path reloads it after the re-read. A pass that
+finds nothing does nothing on the main thread but drain its results: no signal, no refresh,
+no restyle. A pass due during an animation, a book load or a full scan waits (retried every
+500 ms).
 
 ## 2. Rescan: the same check, plus new and missing books
 
@@ -97,7 +107,7 @@ Rescan (left-click) becomes a small scan with `check_all=True`:
 - **Every known book's fingerprint under the scanned locations is compared**, in the scan's
   thread. A changed folder is re-read at once (through the `RereadQueue`, at its front, in
   batches of 20) unless it has a temporary file or its newest mtime or ctime is under a minute
-  old; those go to the watcher's re-check (**Pryme**).
+  old; those get the 2 s settle first (**Pryme**).
 - The banner shows the result once the scan and its batches are done.
 - Rescan with folders selected in Settings checks only those locations, as today.
 
@@ -289,11 +299,10 @@ Step 6 is not built.
 
 - **Rescan and fresh edits:** `is_copying`'s 60 s rule was wrong for a Rescan (people edit a
   tag and press Rescan at once). A Rescan snapshots recently touched folders twice, 2 s apart
-  (`settle_recent`); held still with no temporary file means changed and re-read now, left
-  unsettled for the watcher. The launch pass and single-book check keep the 60 s rule.
+  (`settle_recent`); held still with no temporary file means changed and re-read now. The
+  passes over what is visible use the same settle (section 1).
 - **Book Detail:** shows a re-read for whichever book it holds, keeps its cover (resolved from
-  the active cover), and polls its book every 3 s while open (`ChangeCheck.watch_open`), with
-  the same 2 s settle; an edit shows in about 3.5 s offscreen.
+  the active cover), and its book goes first in every pass while it is open (section 1).
 - **Covers:** thumbnails are written only when their bytes differ; re-read books with a new
   thumbnail go through `covers_changed` and are reloaded in place, Library open or closed,
   after small and Full scans; Stats and Tags follow from the shared cache.

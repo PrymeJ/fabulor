@@ -28,9 +28,18 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
   When adding a new tripwire, add its tag here.
 
 ### Change check fixes of 2026-12-23/24: live tests pending (Pryme, next session)
+- [2026-12-24] **The passes over what is visible are built but not connected** (round F
+  item 2): the live frame measurement (`review/Report_261224_change_check_frame_gaps.md`)
+  found multi-file book switches with the cover theme off went from a 33-39 ms median worst
+  frame gap to 392 ms with them running, and panel slides' gap p95 rose about 3 ms. The
+  passes found no changed books in that run, so re-reads aren't the cost; cause not found.
+  Unchecked leads: the checker learns to pause only at its next 100 ms drain tick; 392 ms is
+  close to a full window restyle. The connection is commit `c49a6fc` on the local branch
+  `book-identity-passes-connection` (not pushed). Meanwhile Book Detail no longer updates
+  while it stays open: the 3 s poll went with item 2.
 - [2026-12-24] Seven fixes from Pryme's live checks are pushed but not yet live-tested (see
   SESSION.md 2026-12-24 Session 1): Rescan right after an edit says "1 changed"; Book Detail
-  shows re-reads, keeps its cover and updates every 3 s while open; a replaced cover reaches
+  shows re-reads and keeps its cover; a replaced cover reaches
   the Library closed, open and after a Full scan; the loaded book's row waits for the pointer;
   the "Cancel scan" tooltip stays above the banner through a Full scan (checked offscreen
   only).

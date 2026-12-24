@@ -1,3 +1,30 @@
+## Session Summary — 2026-12-24 Session 3 — round F: notice locks, passes (not connected), fingerprint relink
+
+Branch `feature/book-identity`.
+
+- **Library search** (`ef423ff`): `[LIBRARY-ROWS]`'s model step grew from 1-2 ms to 30-42 ms
+  because Pryme's config keeps the search `test`, and every Library update re-ran the
+  per-character diacritic matcher over 470 books × 3 fields. A plain query now takes one
+  substring test on a cached fold (offscreen, as a ratio: about 17 ms → 2-3 ms per update).
+- **The notice and the lock** (`be84255`): the lock and the notice vanished after an author
+  edit because the save icon turns into the lock icon in the same spot. A double-click's second
+  click on save, or a click after typing a field back to its original, unlocked every field,
+  and the notice went with it. Reproduced before the fix. While a notice waits, the lock is
+  dimmed and ignored (click and K); an edit of the noticed field answers it for that field;
+  `[META-LOCKS]` logs every lock and notice change with its trigger.
+- **Fingerprint relink** (`8aa3597`): before the duration-and-name rule, an identical readable
+  fingerprint unique both ways is the same book. The spec argued only against requiring a
+  fingerprint; section 8 updated.
+- **Passes over what is visible** (`08866f2`): built, with the 30 s
+  limit, the 3 s Book Detail poll and `reread_settled` removed, and the watcher's 10-minute
+  re-check kept only for books that arrived. **Not connected:** the live measurement
+  (`review/Report_261224_change_check_frame_gaps.md`) found multi-file switches with the cover
+  theme off going from 33-39 ms to 392 ms median worst gap. The connection is `c49a6fc` on
+  local branch `book-identity-passes-connection`. Until it lands, Book Detail doesn't update
+  while it stays open.
+- **Closed Library** (`fb319e8`): only re-read books now update their own rows; no full
+  refresh, no state pass (which restyled `content_container`).
+
 ## Session Summary — 2026-12-24 Session 2 — missing locations, and the file-details notice
 
 Branch `feature/book-identity`.

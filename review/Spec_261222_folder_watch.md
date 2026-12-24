@@ -675,7 +675,9 @@ file under a temporary name would look finished. `content_sig` stays what it is,
   mark. **No readable audio:** stays out. The full Rescan is unchanged and still inserts such a
   folder as today (question 3).
 - **The re-check (correction 3):** every book inserted by any scan (the watcher's, the launch
-  scan, a Rescan, the scan after adding a location) is re-checked for **10 minutes**, restarted
+  scan, a Rescan, the scan after adding a location), and a re-read book whose folder the
+  watcher saw arrive, is re-checked for **10 minutes** (since 2026-12-24 a re-read for any
+  other reason, such as a tag edit, never starts it), restarted
   whenever its folder changes: its folder is snapshotted every 30 s (polled, not watched: it's a
   known folder now). If it changed and then holds still (the same two-snapshot rule), the book
   is re-read: tags, duration and `book_files` rebuilt, same id, its saved position converted
