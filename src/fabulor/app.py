@@ -2548,6 +2548,9 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             # when take_chapter_target() later lifts the gate on the still-hidden slider.
             self.chapter_progress_slider.value() if self._chapter_ui_active else None,
         )
+        check = getattr(self, "change_check", None)
+        if check is not None:
+            check.pause_if_busy()             # a book load: hold the change check now
         self.current_chapter_label.setText("")
         self.progress_slider.set_markers([])
         self.chapter_list_widget.clear()
@@ -3447,6 +3450,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         self._write_position(book_id, pos, allow_zero=restart)
         self._reload_pending = {"book_id": book_id, "playing": playing,
                                 "seek_target": seek_target}
+        self.change_check.pause_if_busy()
         logger.warning(f"[OPEN-RELOAD] book_id={book_id} path={path!r} pos={pos:.1f} "
                        f"playing={playing}")
         self._on_book_selected_from_library(path, reload=True, start_paused=not playing)
@@ -3925,7 +3929,30 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
                     or self._reload_pending is not None
                     or self.scanner.is_full_scan_running())
 
+    def _wire_change_check_pauses(self):
+        """Pause the change check the moment any animation it waits for starts (round G
+        item 4). The flow animation is made inside animate_to; it only runs during a book
+        switch or reload, which pause it at their own start."""
+        if getattr(self, "_check_pauses_wired", False):
+            return
+        self._check_pauses_wired = True
+        pm = self.panel_manager
+        anims = [pm.sidebar_animation, pm.library_panel_animation,
+                 pm.settings_panel_animation, pm.speed_panel_animation,
+                 pm.sleep_panel_animation, pm.sprint_panel_animation,
+                 pm.stats_panel_animation, pm.tags_panel_animation,
+                 pm.book_detail_panel_animation, self.blur_animation,
+                 getattr(self.theme_manager, "_fade_anim", None)]
+        for anim in anims:
+            if anim is not None:
+                anim.stateChanged.connect(self._on_animation_state_for_check)
+
+    def _on_animation_state_for_check(self, new_state, _old_state=None):
+        if new_state == QAbstractAnimation.State.Running:
+            self.change_check.pause_if_busy()
+
     def _arm_change_check(self):
+        self._wire_change_check_pauses()
         self._check_quiet_since = None
         QTimer.singleShot(200, self._maybe_start_change_check)
 

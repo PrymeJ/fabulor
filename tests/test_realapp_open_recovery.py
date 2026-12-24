@@ -432,6 +432,12 @@ def test_a_check_finding_nothing_does_nothing_and_a_closed_library_updates_one_r
     assert c["rows"] == 1, c
 
 
+def test_a_slide_or_a_switch_pauses_the_change_check_at_once(tmp_path_factory):
+    r = _run("check_pause_at_once", tmp_path_factory)
+    assert r["slide"] and r["switch"], r
+    assert r["resumed"], ("the drain tick resumes it once nothing is busy", r)
+
+
 def test_the_change_check_leaves_an_unreachable_locations_books_alone(tmp_path_factory):
     r = _run("check_unreachable", tmp_path_factory)
     assert r["a_reread"]

@@ -407,3 +407,21 @@ def test_a_book_still_changing_after_the_settle_waits_for_the_next_pass(app, set
     assert sc.calls == [] and f"{LOC}/A" not in cc.rereads
     assert cc._pass_timer.isActive()
     cc.stop()
+
+
+def test_pause_if_busy_holds_the_thread_at_once_and_only_pauses(app):
+    """Round G item 4: an animation or a load pauses the thread the moment it starts, not
+    at the next drain tick; pause_if_busy never resumes it (the tick does)."""
+    busy = [False]
+    cc, db, sc, w, ch, t = _cc([_row("a")], busy=lambda: busy[0])
+    ch.paused = None
+    cc.pause_if_busy()
+    assert ch.paused is None, "not busy: nothing changes"
+    busy[0] = True
+    cc.pause_if_busy()
+    assert ch.paused is True
+    busy[0] = False
+    cc.pause_if_busy()
+    assert ch.paused is True, "only the drain tick resumes"
+    cc._tick()
+    assert ch.paused is False

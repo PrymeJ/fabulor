@@ -139,6 +139,16 @@ class ChangeCheck(QObject):
         if rows:
             self._submit(self._make_items(rows, None), front=True)
 
+    def pause_if_busy(self):
+        """An animation or a book load has just begun: hold the thread before its next
+        folder now, not at the next drain tick, up to DRAIN_MS later (round G item 4: the
+        thread competing for the interpreter lock during a slide cost about 3 ms of frame
+        gap). Only pauses; the drain tick resumes it once nothing is busy."""
+        if not self._stopped and self._busy():
+            self.checker.set_paused(True)
+            if not self._timer.isActive():
+                self._timer.start()            # so the tick resumes it, work or not
+
     # --- the passes over what is visible --------------------------------------------------
 
     def start_passes(self):
@@ -292,7 +302,8 @@ class ChangeCheck(QObject):
     def _tick(self):
         if self._stopped:
             return
-        self.checker.set_paused(bool(self._busy()) or self._visible() is None)
+        busy = bool(self._busy())
+        self.checker.set_paused(busy or self._visible() is None)
         self._update_playing_dev()
         shifted, changed_now, copying = [], [], []
         answered = []
@@ -352,7 +363,7 @@ class ChangeCheck(QObject):
         if self._was_rereading and not rereading:
             self.rereads_idle.emit()
         self._was_rereading = rereading
-        if (not rereading and not self._items and not self._open_tags
+        if (not busy and not rereading and not self._items and not self._open_tags
                 and not self._settling and not self._probing
                 and self.checker.pending() == 0):
             self._timer.stop()

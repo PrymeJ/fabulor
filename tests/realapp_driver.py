@@ -1057,6 +1057,43 @@ def main():
             out["samples"] = len(samples)
             out["advanced_s"] = round((samples[-1][1] or 0) - (samples[0][1] or 0), 1)
             mw.close()
+        elif kind == "pause_at_once":
+            # Round G item 4: a panel slide or a book switch pauses the change check's thread
+            # the moment it starts, before the event loop runs again.
+            a = make_book("PA - Loaded", 1, 30)
+            b = make_book("PB - Next", 1, 30)
+            ScannerWorker(str(db.db_path)).run_scan()
+            save_position(a, 1.0)
+            mw = start()
+            mw.change_check._launch_done = True
+            wait_until(lambda: getattr(mw, "_check_pauses_wired", False), 20)
+            settle(1.0)
+            go = mw.change_check.checker._go
+            pm, lp = mw.panel_manager, mw.library_panel
+            go.set()
+            pm._open_stats_flow()
+            out["slide"] = not go.is_set()
+            wait_until(lambda: not pm.is_any_panel_animating(), 5)
+            pm.hide_all_panels()
+            wait_until(lambda: not pm.is_any_panel_visible()
+                       and not pm.is_any_panel_animating(), 5)
+            settle(0.5)
+            pm._open_library_flow()
+            wait_until(lambda: lp.isVisible() and not lp._is_animating, 5)
+            settle(0.5)
+            go.set()
+            lp.book_selected.emit(b)
+            out["switch"] = not go.is_set()
+            wait_until(lambda: mw.current_file == b and not mw._switch.is_active, 15)
+            settle(1.0)
+            out["resumed"] = go.is_set()
+            out["why"] = {"busy": mw._change_check_should_wait(),
+                          "ui": lp._ui_busy(), "switch": mw._switch.is_active,
+                          "reload": mw._reload_pending is not None,
+                          "loaded": mw.current_file == b,
+                          "timer": mw.change_check._timer.isActive(),
+                          "visible": mw.change_check._visible()}
+            mw.close()
         elif kind == "reread_closed":
             # Round F item 3 (Pryme, 2026-12-24): a check that finds nothing does nothing on
             # the main thread, and a re-read with the Library closed updates only that row:
