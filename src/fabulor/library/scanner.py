@@ -1284,6 +1284,10 @@ class ScannerWorker(QObject):
         book_files = []
         cumulative_start_ms = 0
         stopped = False
+        # Every file's title and album tags, for a multi-file book's title (None: no tag,
+        # or the file couldn't be read).
+        file_titles = [None] * len(audio_files)
+        file_albums = [None] * len(audio_files)
         for idx, af in enumerate(audio_files):
             if not self._running.is_set():
                 stopped = True
@@ -1341,6 +1345,10 @@ class ScannerWorker(QObject):
                         "duration or be added to book_files",
                         af, m, m is None)
 
+                if m is not None and getattr(m, 'tags', None):
+                    file_titles[idx] = _tag_text(m.tags, ('\xa9nam', 'TIT2'))
+                    file_albums[idx] = _tag_text(m.tags, ('\xa9alb', 'TALB'))
+
                 # Eagerly grab narrator from tags of the first track
                 if idx == 0 and hasattr(m, 'tags') and m.tags:
                     # Check common narrator tags (m4b/mp3)
@@ -1391,6 +1399,9 @@ class ScannerWorker(QObject):
                     "not contribute to the book's duration or be added to book_files", af)
                 all_read = False
                 continue
+
+        if len(audio_files) > 1:
+            tag_title = multi_file_title(file_titles, file_albums)
 
         if stopped:
             # The scan was stopped before every file was read. Write nothing for this book,
@@ -1536,6 +1547,33 @@ class ScannerWorker(QObject):
             # The thumbnail's bytes changed (or it is new): cached pictures must be reloaded.
             "cover_changed": cover_changed,
         }
+
+def _tag_text(tags, keys):
+    """The first of ``keys`` present in ``tags`` as text (MP4 lists, ID3 frames), stripped;
+    None if absent or empty."""
+    for key in keys:
+        if key in tags:
+            val = tags[key]
+            if isinstance(val, (list, tuple)):
+                val = val[0] if val else None
+            text = str(val).strip() if val is not None else ""
+            return text or None
+    return None
+
+
+def multi_file_title(titles, albums):
+    """A multi-file book's title tag (Pryme, round G, 2026-12-24): the title every file
+    has, if they all have the same one; else the album tag, if every file that has one
+    agrees; else None (the folder name is used). A single-file book doesn't come here."""
+    if titles and all(titles) and len(set(titles)) == 1:
+        return titles[0]
+    if not any(titles):
+        return None                        # no title tag at all: "otherwise", the folder
+    named = {a for a in albums if a}
+    if len(named) == 1:
+        return named.pop()
+    return None
+
 
 class LibraryScanner(QObject):
     """Runs one scan at a time on a worker thread: the full scan (start) or the small scan

@@ -40,7 +40,7 @@ FILE_NOTICE_BITS = {"title": 1, "author": 2, "narrator": 4, "year": 8}
 # Which reading rules produced a book's file_* values (books.file_rules). 0: not read since
 # those columns were added. A read under newer rules stores its values silently the first
 # time, so a value that differs only because the rules changed raises no notice (round G).
-FILE_RULES = 1
+FILE_RULES = 2                 # 2: multi-file titles from all files' tags (round G)
 
 
 def _tag_notice_case(field, bit, text):
