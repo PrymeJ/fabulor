@@ -1,4 +1,5 @@
 # THEME_ANIM_TODO: LibraryPanel, BookDelegate
+import functools
 import logging
 import random
 import re
@@ -267,13 +268,40 @@ def _diacritic_char_matches(query_char: str, field_char: str) -> bool:
     return folded_query == _fold_char(field_char)
 
 
+_NO_SINGLE_FOLD = "\uffff"
+
+
+@functools.lru_cache(maxsize=8192)
+def _single_char_folds(field: str) -> str:
+    """`field` with each character replaced by its fold when that fold is one character, else
+    by a sentinel no plain query character equals. Same length as `field`."""
+    out = []
+    for c in field:
+        f = _fold_char(c)
+        out.append(f if len(f) == 1 else _NO_SINGLE_FOLD)
+    return "".join(out)
+
+
+@functools.lru_cache(maxsize=1024)
+def _is_plain_query(query: str) -> bool:
+    """True if every character of `query` is its own fold (no accent, no ligature)."""
+    return _NO_SINGLE_FOLD not in query and all(_fold_char(c) == c for c in query)
+
+
 def _diacritic_aware_find(query: str, field: str) -> bool:
     """True if `query` occurs as a substring of `field` under the asymmetric per-character
     rule in _diacritic_char_matches — checked at every possible alignment, same shape as a
     plain `in` substring test but character-rule-aware instead of exact-equality-only.
-    Empty query matches anything (mirrors `"" in s == True`)."""
+    Empty query matches anything (mirrors `"" in s == True`).
+
+    Fast path for a query of plain characters (the usual case): a plain query character
+    matches a field character exactly when the field character's fold is that one
+    character, so the rule becomes a plain `in` on the cached folded field. It took 30-40 ms
+    per Library update over 470 books with a persisted search, 2026-12-24."""
     if not query:
         return True
+    if _is_plain_query(query):
+        return query in _single_char_folds(field)
     qlen, flen = len(query), len(field)
     if qlen > flen:
         return False
@@ -285,6 +313,8 @@ def _diacritic_aware_find(query: str, field: str) -> bool:
 
 def _diacritic_aware_startswith(query: str, field: str) -> bool:
     """Prefix-only variant of _diacritic_aware_find, for the '_title-prefix' operator."""
+    if _is_plain_query(query):
+        return _single_char_folds(field).startswith(query)
     if len(query) > len(field):
         return False
     return all(_diacritic_char_matches(query[i], field[i]) for i in range(len(query)))
