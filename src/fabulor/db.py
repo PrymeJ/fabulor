@@ -40,8 +40,9 @@ FILE_NOTICE_BITS = {"title": 1, "author": 2, "narrator": 4, "year": 8}
 # Which reading rules produced a book's file_* values (books.file_rules). 0: not read since
 # those columns were added. A read under newer rules stores its values silently the first
 # time, so a value that differs only because the rules changed raises no notice (round G).
-FILE_RULES = 3                 # 2: multi-file titles from all files' tags; 3: tag
-                               # years 1000-2100, was 1800-2030 (round G)
+FILE_RULES = 4                 # 2: multi-file titles from all files' tags; 3: tag
+                               # years 1000-2100, was 1800-2030 (round G); 4: a file
+                               # that can't be read has no say in the title (round H)
 
 
 def _tag_notice_case(field, bit, text):

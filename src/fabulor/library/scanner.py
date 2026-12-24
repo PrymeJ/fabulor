@@ -1286,10 +1286,11 @@ class ScannerWorker(QObject):
         book_files = []
         cumulative_start_ms = 0
         stopped = False
-        # Every file's title and album tags, for a multi-file book's title (None: no tag,
-        # or the file couldn't be read).
+        # Every file's title and album tags, for a multi-file book's title (None: no tag),
+        # and whether the file could be read at all: one that couldn't has no say (round H).
         file_titles = [None] * len(audio_files)
         file_albums = [None] * len(audio_files)
+        file_read = [False] * len(audio_files)
         for idx, af in enumerate(audio_files):
             if not self._running.is_set():
                 stopped = True
@@ -1347,6 +1348,8 @@ class ScannerWorker(QObject):
                         "duration or be added to book_files",
                         af, m, m is None)
 
+                if m is not None:
+                    file_read[idx] = True
                 if m is not None and getattr(m, 'tags', None):
                     file_titles[idx] = _tag_text(m.tags, ('\xa9nam', 'TIT2'))
                     file_albums[idx] = _tag_text(m.tags, ('\xa9alb', 'TALB'))
@@ -1403,7 +1406,9 @@ class ScannerWorker(QObject):
                 continue
 
         if len(audio_files) > 1:
-            tag_title = multi_file_title(file_titles, file_albums)
+            read = [i for i, ok in enumerate(file_read) if ok]
+            tag_title = multi_file_title([file_titles[i] for i in read],
+                                         [file_albums[i] for i in read])
 
         if stopped:
             # The scan was stopped before every file was read. Write nothing for this book,
@@ -1569,7 +1574,8 @@ def _tag_text(tags, keys):
 def multi_file_title(titles, albums):
     """A multi-file book's title tag (Pryme, round G, 2026-12-24): the title every file
     has, if they all have the same one; else the album tag, if every file that has one
-    agrees; else None (the folder name is used). A single-file book doesn't come here."""
+    agrees; else None (the folder name is used). A single-file book doesn't come here. Only
+    the files that could be read are passed (round H): a damaged file is not "no tag"."""
     if titles and all(titles) and len(set(titles)) == 1:
         return titles[0]
     if not any(titles):

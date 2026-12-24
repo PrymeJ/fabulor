@@ -121,3 +121,21 @@ def test_a_title_that_appears_only_because_of_the_new_rule_is_silent(lib):
     _scan(db, force=True)
     assert db.get_file_notice(path) == {}
     assert db.get_book_dict(path)["title"] == "My Title"
+
+
+def test_a_file_that_cannot_be_read_has_no_say(lib):
+    """Round H item 5: a damaged file is not "no title tag", so it doesn't turn a shared
+    title into the album name."""
+    import mutagen
+    root, db = lib
+    book = make(str(root / f"{A} - Damaged"),
+                [{"title": "Same", "album": "Alb", "author": A}, {"title": "Same", "album": "Alb"}])
+    bad = os.path.join(book, "03.mp3")
+    with open(bad, "wb") as fh:
+        fh.write(b"\x00" * 64)
+    try:
+        assert mutagen.File(bad) is None
+    except Exception:
+        pass                                   # unreadable either way
+    _scan(db)
+    assert db.get_book(book).title == "Same"
