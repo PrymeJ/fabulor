@@ -130,6 +130,51 @@ the wording and buttons, no accent colour on the changed text and a bar instead,
 measured contrast; then sections 4 and 5 are built and the notice is fed from the database.
 The preview script keeps working, now on real notices raised by the scanner.
 
+### Round 2, as built
+
+- **Place:** `BookDetailPanel._tag_slot`, a `QStackedLayout` in StackAll mode holding the
+  strip and the notice; `_lay_out_tag_slot` runs both layouts from the slot's own rect, which
+  the panel's layout sets even while hidden. Tests read the geometry with no `grab()`, at the
+  first opening after launch with a notice waiting and with one arriving later; the old code
+  fails them at (0, 0, 640, 38).
+- **Widths** in Open Sans Condensed at 12 px: row 1 119 px ("Your edits differ from the
+  file"), the link 48 px, the buttons 59 and 67 px (bold text + 8 px each side) with 6 px between,
+  in 280 px. Nothing was shortened. The buttons are 22 px high, centred in the 38 px.
+- **The buttons** look like the app's other buttons (accent, accent_light hovered,
+  accent_dark pressed, bold), measured as below.
+- **The bar:** `_HeaderWidget` paints 2 px bars, centred in the 12 px cover-to-fields gap, the
+  field's height less 2 px top and bottom; positions read at paint time.
+- **Colours:** `themes.file_notice_colors`, measured on bg_main (WCAG 2 contrast). Needed a
+  colour other than the usual, of 62 themes:
+  - row 1 (text at 80%, 4.5:1), 6: Alzabo, Dorian Gray, Hear Me Roar, Méséglise, Shai-Hulud,
+    Waknuk;
+  - the link (accent_light, 4.5:1), 16: Alzabo, Blood Meridian, Castle Dracula, Darlington
+    Hall, Gormenghast, Hear Me Roar, Not the Only Fruit, Plum Island, Rivendell, Shade of the
+    Evening, Shai-Hulud, Shrike, Sitting in the Wing Chair, Solaris, The Color Purple, The
+    Overlook. (accent_light is under 3:1 in 7 of them, Pryme's count.)
+  - the button fill at rest or hovered (accent / accent_light, 3:1), 18: those of the bar
+    below plus Hear Me Roar, Rivendell, The Overlook. A pressed accent_dark under 3:1 (44
+    themes) uses the rest fill instead of a lightened dark;
+  - the button text (button_text_for_accent's, 4.5:1 on each fill), 15: Alzabo, Blindsight,
+    Blood Meridian, Castle Dracula, Crimson Guard, Darlington Hall, Elphaba, Fire and Blood,
+    Plum Island, Rivendell, Shade of the Evening, Sitting in the Wing Chair, The Color
+    Purple, The Overlook, Winterfell;
+  - the bar (accent, 3:1), 15: Alzabo, Blood Meridian, Castle Dracula, Darlington Hall,
+    Elphaba, Gormenghast, Not the Only Fruit, Phlegethon, Plum Island, Shade of the Evening,
+    Shrike, Sitting in the Wing Chair, Solaris, The Color Purple, Winterfell.
+  The fallback keeps the hue, moving toward the theme's text (then black or white).
+  `tests/test_file_notice_contrast.py` goes through every theme and cover-art themes built from
+  60 solid colours.
+- **Database:** the five columns; `db._UPSERT_FILE_NOTICE_SET`, one SQL fragment both upserts
+  use; `get_file_notice`, `clear_tag_notice`, `settle_tag_notice`. Book Detail's provider is
+  `db.get_file_notice`; "Use file's" saves with `update_book_metadata`/`set_metadata_locks`
+  and emits `metadata_saved` (the Library row updates as after an inline edit). A re-read
+  while the panel is open, and the end of an edit, ask the database again (with the fade).
+  `tests/test_file_notice_db.py`: real tagged MP3s through the real scanner; the `main`
+  branch's code (`git archive`) opens the migrated library and re-reads a book.
+- **The preview** now raises real notices: tags equal to Pryme's values, locks, tags
+  rewritten, a Full scan.
+
 ## The preview, as built (2026-12-24, first version; partly superseded by round 2)
 
 Look only, no database or scanner change: `ui/file_notice.py` (the notice and its links),

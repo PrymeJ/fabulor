@@ -742,6 +742,7 @@ Consequences of this shared fact, each independently load-bearing:
 1. **DO NOT pass `0.0` as `progress`** to `upsert_book` or `upsert_books_batch`. The scanner does not know a book's saved playback position. Pass `None` if progress is unknown. The `COALESCE(NULLIF(excluded.progress, 0.0), books.progress)` in both upserts is a safety net against accidental `0.0` — it is not a contract that callers can rely on. Passing `0.0` would overwrite saved progress on any future DB engine that handles `NULLIF` differently.
 2. **DO NOT keep `upsert_book` and `upsert_books_batch` out of sync.** Any schema or ON CONFLICT guard change in one MUST be applied to the other. Skipping this sync causes silent data loss on rescans.
 3. **DO NOT remove the `CASE WHEN books.X_locked` guards** from either upsert's ON CONFLICT clause. They must survive any future refactor. (The guard reads `books.title` on the locked branch and `excluded.title` on the unlocked branch.)
+   The same clause also works out the file-details notice (2026-12-24, `review/Plan_261224_locked_field_notice.md` section 5): `file_*` keep the tag values (never the folder-name fallback) and `tag_notice` gets a bit per locked field whose tag changed. That SQL is one fragment, `db._UPSERT_FILE_NOTICE_SET`, that both upserts splice in: change it there, never in one query. A NULL stored file value must never raise a bit, or every existing library gets notices at its first Full scan after the update (`tests/test_file_notice_db.py` fails if that condition goes).
 4. **DO NOT remove the lock guard from `reparse_library`.** `reparse_library(pattern)` re-splits every book's `title`/`author` from `folder_name_raw` when the Library tab's naming-pattern button is clicked. Its `UPDATE` MUST keep the `CASE WHEN title_locked THEN title ELSE ? END` / `CASE WHEN author_locked THEN author ELSE ? END` guards (added 2026-06-27) — without them a naming-pattern click silently clobbers user-edited, locked title/author for the WHOLE library (it was the one write path that ignored locks; every other path — both upserts — guards them). `folder_name_raw` still re-stores unconditionally (it is the raw source string, not user-editable metadata). Param order is `(new_title, new_author, raw, id)`; the CASE WHEN handles preservation. `tests/test_reparse_library.py` pins this (both-locked preserved, title-only, author-only) — keep it green.
 
 ---
@@ -1919,7 +1920,7 @@ src/fabulor/
     ├── scrollbar_jump.py     # ScrollBarJumpFilter — app-wide right-click-gutter-to-jump; suppresses the native scrollbar context menu
     ├── sidebar_hotspot.py    # SidebarHotspot — invisible 15x15 hover-intent zone, second sidebar-open method alongside right-click
     ├── app_tooltip.py        # AppTooltip — every main-window tooltip, drawn in-window (not a QToolTip popup); own hover delay, blur-grab guard
-    ├── file_notice.py        # FileNotice — Book Detail's file-details notice in the tag strip's place (Plan_261224_locked_field_notice.md); look only so far
+    ├── file_notice.py        # FileNotice — Book Detail's file-details notice, sharing a stacked slot with the tag strip (Plan_261224_locked_field_notice.md); fed from books.tag_notice/file_*
     └── text_context_menu.py  # Right-click Cut/Copy/Paste/Delete context menu for metadata and tag fields
 ```
 

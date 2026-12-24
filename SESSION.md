@@ -1,3 +1,28 @@
+## Session Summary — 2026-12-24 Session 2 — missing locations, and the file-details notice
+
+Branch `feature/book-identity`.
+
+- **The change check never finished with a location missing** (`83aad02`): skipped books are
+  reported, and a missing location is probed every 10 s and its books checked when it returns.
+  Real-app scenario `check_location_returns`.
+- **Step 6, the locked-field notice:** planned (`review/Plan_261224_locked_field_notice.md`),
+  then Pryme's design replaced the layout and a look-only preview was built
+  (`tools/preview_file_notice.py`, scratch library only). After Pryme tried it (switching and
+  fades approved), round 2:
+  - the notice sat at (0, 0, 640, 38) over the title on the first opening after launch: it
+    followed the hidden tag strip's Move/Resize events, which Qt holds back. Now one stacked
+    slot holds both; tests read geometry with no `grab()`, which had hidden it;
+  - new wording, "Use file's"/"Keep mine" as real buttons; changed fields marked by a 2 px bar
+    in the cover gap instead of accent text;
+  - colours by measured contrast in every theme and cover-art themes (fallback lists in the
+    plan);
+  - the database part: five `books` columns, the notice worked out in both upserts through one
+    shared SQL fragment, Book Detail fed from it. Tests on real tagged MP3s, including the
+    `main` branch's code opening the migrated library.
+- A VS Code crash left an old session running; its leftover `git stash pop` and mine applied an
+  unrelated August stash to two files, undone with `git checkout HEAD --` (the stashes are
+  intact).
+
 ## Session Summary — 2026-12-24 Session 1 — fixes from Pryme's live checks of the change check
 
 Branch `feature/book-identity`, all pushed. Covers two rounds of fixes found in the real app:
