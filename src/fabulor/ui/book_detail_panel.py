@@ -187,6 +187,51 @@ class _TagChip(QWidget):
         self.style().polish(self)
 
 
+class _HeaderWidget(QWidget):
+    """Book Detail's header. While the file-details notice is there, paints a 2 px bar beside
+    each field whose file value differs, in the gap between the cover and the fields
+    (review/Plan_261224_locked_field_notice.md): drawn here, outside the fields, so nothing
+    moves. Positions are read at paint time, after layout."""
+
+    BAR_WIDTH = 2
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.cover = None
+        self.bar_fields = []        # field widgets to mark
+        self.bar_color = QColor()
+
+    def set_bars(self, fields, color) -> None:
+        if list(fields) == self.bar_fields and QColor(color) == self.bar_color:
+            return
+        self.bar_fields, self.bar_color = list(fields), QColor(color)
+        self.update()
+
+    def bar_rects(self) -> list:
+        """One rect per marked field: centred in the cover-to-fields gap, the field's height."""
+        if self.cover is None:
+            return []
+        gap_left = self.cover.geometry().x() + self.cover.geometry().width()
+        rects = []
+        for w in self.bar_fields:
+            if not w.isVisibleTo(self):
+                continue
+            top_left = w.mapTo(self, QPoint(0, 0))
+            x = gap_left + (top_left.x() - gap_left - self.BAR_WIDTH) // 2
+            rects.append(QRect(x, top_left.y() + 2, self.BAR_WIDTH, w.height() - 4))
+        return rects
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        rects = self.bar_rects()
+        if not rects:
+            return
+        p = QPainter(self)
+        for r in rects:
+            p.fillRect(r, self.bar_color)
+        p.end()
+
+
 class _CoverPlayOverlay(QWidget):
     """Play button over Book Detail's header cover, shown on hover. Offered only in the
     Stats/Tags context for a book that isn't loaded or archived (see set_offered). Disc and
@@ -362,8 +407,9 @@ class BookDetailPanel(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
-        header = QWidget()
+        header = _HeaderWidget()
         header.setObjectName("book_detail_header")
+        self._header = header
         header_layout = QHBoxLayout(header)
         header_layout.setContentsMargins(10, 10, 10, 4)
         header_layout.setSpacing(12)
@@ -389,6 +435,7 @@ class BookDetailPanel(QWidget):
         # unconditionally, removing the redistribution Qt would otherwise do on ANY later pass —
         # this is the general fix, not a one-off nudge for this specific book's aspect ratio.
         header_layout.addWidget(self._cover_label, 0, Qt.AlignmentFlag.AlignTop)
+        header.cover = self._cover_label
         self._play_overlay = _CoverPlayOverlay(self._cover_label)
         self._play_overlay.clicked.connect(self._on_play_clicked)
         self._play_offered = False
@@ -1696,13 +1743,16 @@ class BookDetailPanel(QWidget):
 
     def _apply_file_view(self) -> None:
         diff = self._differing_file_values()
-        accent = QColor(self._theme.get("accent", "#888888"))
+        # Changed fields keep their normal text colour in both versions; a bar beside each
+        # marks them for as long as the notice is there.
+        self._header.set_bars([self._file_field(f) for f in self._FILE_FIELDS if f in diff],
+                              QColor(self._theme.get("accent", "#888888")))
         for f in self._FILE_FIELDS:
             w = self._file_field(f)
             start = (self._compare_start(w, w.text(), diff[f])
                      if f in diff and self._comparing else 0)
             if f in diff and self._file_shown:
-                w.set_shown(diff[f], accent, start)
+                w.set_shown(diff[f], None, start)
                 w.setToolTip(diff[f] if start else "")
             else:
                 w.set_shown(None, None, start)

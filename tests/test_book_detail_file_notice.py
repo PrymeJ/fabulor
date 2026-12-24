@@ -289,3 +289,32 @@ def test_a_notice_arriving_after_the_first_opening_is_in_place(qapp, tmp_path):
     _settle(qapp)
     _assert_notice_in_the_strips_place(bdp)
     mw.close()
+
+
+def test_changed_fields_keep_their_colour_and_get_a_bar_in_the_cover_gap(qapp, tmp_path):
+    mw, bdp, values = _panel(qapp, tmp_path)
+    header = bdp._header
+    assert header.bar_rects() == []
+    values.update({'title': LONG_FILE, 'year': '1978'})
+    bdp.notify_file_details('/x/book')
+    _settle(qapp)
+    for shown in (False, True):                       # mine, then the file's
+        if shown:
+            bdp._file_notice.toggle_link.clicked.emit()
+        rects = header.bar_rects()
+        assert len(rects) == 2
+        cover = bdp._cover_label
+        gap = (cover.x() + cover.width(), bdp._title_label.mapTo(header, QPoint(0, 0)).x())
+        for r, field in zip(rects, (bdp._title_label, bdp._year_label)):
+            assert r.width() == 2 and gap[0] < r.x() and r.x() + r.width() < gap[1]
+            top = field.mapTo(header, QPoint(0, 0)).y()
+            assert top <= r.y() and r.y() + r.height() <= top + field.height()
+        for f in (bdp._title_label, bdp._year_label):
+            assert f._shown_color is None, "the text keeps its normal colour"
+        img = header.grab().toImage()
+        accent = bdp._header.bar_color
+        r = rects[0]
+        assert img.pixelColor(r.x(), r.y() + r.height() // 2).rgb() == accent.rgb()
+    bdp._file_notice.keep_button.click()
+    assert header.bar_rects() == []
+    mw.close()
