@@ -347,6 +347,8 @@ class BookDetailPanel(QWidget):
         self._locks: dict = {'title': False, 'author': False, 'narrator': False, 'year': False}
         self._duration_show_adjusted: bool = False
         self._editing: bool = False
+        self._reread_during_edit = False        # a re-read came in during this edit
+        self._edit_file_values = {}             # the file values when the edit began
         self._is_archived: bool = False
         self._is_excluded: bool = False  # drives the ghost icon specifically
         self._is_missing: bool = False   # drives the gravestone icon (is_missing OR is_deleted)
@@ -1651,19 +1653,33 @@ class BookDetailPanel(QWidget):
 
     def on_book_reread(self, path: str) -> None:
         """A scan re-read this book's files (Plan_261223 section 5): show its new title,
-        author, narrator, year and header cover. Left alone while a field is being edited,
-        so a re-read never replaces what Pryme is typing."""
-        if not self._book_path or self._book_path != path or self._editing:
+        author, narrator, year, header cover and duration. While a field is being edited the
+        four fields are left alone, so a re-read never replaces what Pryme is typing; it is
+        remembered, and applied on Esc or taken into the save (round I item 1). The cover
+        and duration don't touch the fields, so they show at once either way."""
+        if not self._book_path or self._book_path != path:
             return
         book = self.db.get_book(path)
         if book is None:
             return
+        self._apply_reread_extras(book)
+        if self._editing:
+            self._reread_during_edit = True
+            return
         self._book_data.update({'title': book.title or '', 'author': book.author or '',
-                                'narrator': book.narrator or '', 'year': book.year,
-                                'cover_path': book.cover_path, 'duration': book.duration})
+                                'narrator': book.narrator or '', 'year': book.year})
         self._sync_header_from_fields()
-        self._reload_header_cover()
         self._refresh_file_notice(trigger="re-read")
+
+    def _apply_reread_extras(self, book) -> None:
+        """A re-read's cover and duration: the header cover, the duration label and the
+        Stats tab's Remaining and furthest-position bar."""
+        old_duration = self._book_data.get('duration')
+        self._book_data.update({'cover_path': book.cover_path, 'duration': book.duration})
+        self._reload_header_cover()
+        if book.duration != old_duration:
+            self._update_duration_label()
+            self._refresh_stats(rebuild_history=False)
 
     # --- The file-details notice (review/Plan_261224_locked_field_notice.md) ----------------
 
@@ -2839,6 +2855,11 @@ class BookDetailPanel(QWidget):
             self._reset_file_view()
         self._editing = True
         self._pre_edit_meta_state = self._meta_state
+        # What the file said when editing began, and whether a re-read came in since: a
+        # save then takes the unedited fields from the database and raises the notice for an
+        # edited field the file changed meanwhile (round I item 1).
+        self._edit_file_values = self.db.get_file_values(self._book_path)
+        self._reread_during_edit = False
         self._orig_title    = self._title_label.text()
         self._orig_author   = self._author_label.text()
         self._orig_narrator = self._narrator_label.text()
@@ -2920,6 +2941,9 @@ class BookDetailPanel(QWidget):
             self._sync_header_from_fields()
             if self._pre_edit_meta_state is not None:
                 self._set_meta_state(self._pre_edit_meta_state)
+            if getattr(self, '_reread_during_edit', False):
+                self._reread_during_edit = False
+                self.on_book_reread(self._book_path)     # what arrived while editing
         # setReadOnly(True) does NOT clear Qt focus — whichever field was being edited can
         # still hold real focus after this, leaving MainWindow's dispatcher gate open to
         # global shortcuts instead of this panel's own keyPressEvent (same class of bug fixed
@@ -2936,38 +2960,61 @@ class BookDetailPanel(QWidget):
         self._exit_edit_mode(save=True)
 
     def _commit_inline_save(self):
-        title    = self._title_label.text().strip()
-        author   = self._author_label.text().strip()
-        narrator = self._narrator_label.text().strip()
-        year_str = self._year_label.text().strip()
-
-        changed = [f for f, new, old in (('title', title, self._orig_title),
-                                         ('author', author, self._orig_author),
-                                         ('narrator', narrator, self._orig_narrator),
-                                         ('year', year_str, self._orig_year)) if new != old]
+        typed = {'title': self._title_label.text().strip(),
+                 'author': self._author_label.text().strip(),
+                 'narrator': self._narrator_label.text().strip(),
+                 'year': self._year_label.text().strip()}
+        orig = {'title': self._orig_title, 'author': self._orig_author,
+                'narrator': self._orig_narrator, 'year': self._orig_year}
+        changed = [f for f in typed if typed[f] != orig[f]]
         if changed:
             # Any saved change locks the whole book (Pryme, round G): title, author,
             # narrator and year together, so no field keeps following the file.
             for f in self._locks:
                 self._locks[f] = True
 
-        year_int = parse_year(year_str)
+        # Only the fields Pryme changed are his; the others are taken from the database as
+        # it is now, so a re-read that came in during the edit isn't written over (round I).
+        book = self.db.get_book(self._book_path)
+        if book is not None:
+            now = {'title': book.title or '', 'author': book.author or '',
+                   'narrator': book.narrator or '',
+                   'year': str(book.year) if book.year is not None else ''}
+        else:
+            now = typed
+        values = {f: typed[f] if f in changed else now[f] for f in typed}
+        # Fields whose file value changed while he was editing them: his text wins, and the
+        # notice offers the file's value. A notice he could see when he started editing a
+        # field is answered by the edit, as before.
+        before = getattr(self, '_edit_file_values', None) or {}
+        file_now = self.db.get_file_values(self._book_path)
+        moved = {f for f in typed if file_now.get(f) != before.get(f)}
+        answered = [f for f in changed if f not in moved]
+        offered = [f for f in changed if f in moved and file_now.get(f) is not None
+                   and str(file_now[f]) != values[f]]
+
+        year_int = parse_year(values['year'])
         self._last_save_at = time.monotonic()
-        if self.db.update_book_metadata(self._book_path, title, author, narrator, year_str):
+        if self.db.update_book_metadata(self._book_path, values['title'], values['author'],
+                                        values['narrator'], values['year']):
             self.db.set_metadata_locks(self._book_path, any(self._locks.values()))
-            # Editing a field the notice is about answers it for that field: Pryme's text
-            # stays, locked, and the field leaves the notice. Other fields keep waiting.
-            self.db.clear_tag_notice_fields(self._book_path, changed)
+            self.db.clear_tag_notice_fields(self._book_path, answered)
+            self.db.raise_tag_notice_fields(self._book_path, offered)
             self.db.settle_tag_notice(self._book_path)
-            self._log_meta(f"saved an edit of {', '.join(changed) or 'nothing'}")
+            self._log_meta(f"saved an edit of {', '.join(changed) or 'nothing'}"
+                           + (f"; the file changed {', '.join(offered)} meanwhile"
+                              if offered else ""))
             self._book_data.update({
-                'title': title, 'author': author, 'narrator': narrator, 'year': year_int
+                'title': values['title'], 'author': values['author'],
+                'narrator': values['narrator'], 'year': year_int
             })
-            self.metadata_saved.emit(self._book_data.get('id'), title, author, narrator, year_int)
+            self.metadata_saved.emit(self._book_data.get('id'), values['title'],
+                                     values['author'], values['narrator'], year_int)
             if any(self._locks.values()):
                 self._set_meta_state(_MetaActionState.LOCKED)
             else:
                 self._set_meta_state(_MetaActionState.HIDDEN)
+        self._reread_during_edit = False
         self._sync_header_from_fields()
 
     def _on_close_clicked(self):

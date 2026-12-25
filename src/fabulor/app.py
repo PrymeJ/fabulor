@@ -3765,7 +3765,8 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
     def _on_detail_book_reread(self, path):
         """A book open in Book Detail, not the loaded one, was re-read: its header shows the
         new values (the loaded book goes through _on_loaded_book_reread). Waits while an
-        animation runs; the panel itself leaves a field being edited alone."""
+        animation runs; during an inline edit the panel keeps the fields as typed and applies
+        the re-read on Esc or takes it into the save (round I)."""
         if not self.book_detail_panel.isVisible() or self.book_detail_panel._book_path != path:
             return
         if self.library_panel._ui_busy():

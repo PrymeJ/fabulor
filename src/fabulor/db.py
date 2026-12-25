@@ -954,6 +954,27 @@ class LibraryDB:
                 out[field] = str(value)
         return out
 
+    def get_file_values(self, book_path: str) -> dict:
+        """{field: the file's value as last read} for all four fields, None where the read
+        found no tag (or the book isn't there). Year as an int."""
+        with self._get_conn() as conn:
+            row = conn.execute(
+                "SELECT file_title, file_author, file_narrator, file_year FROM books "
+                "WHERE path=?", (book_path,)).fetchone()
+        return {f: (row[f'file_{f}'] if row else None) for f in FILE_NOTICE_BITS}
+
+    def raise_tag_notice_fields(self, book_path: str, fields) -> None:
+        """The notice for these fields: Pryme saved his own text in a field whose file value
+        changed while he was editing it (round I item 1). His text stays; the file's waits."""
+        mask = 0
+        for f in fields:
+            mask |= FILE_NOTICE_BITS.get(f, 0)
+        if not mask:
+            return
+        with self._get_conn() as conn:
+            conn.execute("UPDATE books SET tag_notice = tag_notice | ? WHERE path=?",
+                         (mask, book_path))
+
     def clear_tag_notice(self, book_path: str) -> None:
         """No notice for this book until a tag changes again ("Keep mine", and after "Use
         file's"). The file values stay: the next read with the same tags raises nothing."""

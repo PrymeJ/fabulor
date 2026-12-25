@@ -115,6 +115,14 @@ are cleared. "Use file's" saves the differing fields, keeps the book locked and 
 notice; "Keep mine" clears the notice and nothing else. The `file_*` values stay, so the next
 read with the same tags raises nothing, and a further change raises it again.
 
+**A re-read during an inline edit** (round I, 2026-12-25): the fields being typed are never
+replaced. Esc shows the re-read. A save writes only the fields Pryme changed and takes the
+others from the database as it is then, and locks the book. A field whose file value changed
+while he was editing it keeps his text and gets the notice with the file's value (raised, not
+answered: he couldn't have seen it); a notice already showing when the edit began is answered
+by editing that field, as before. The cover and duration of a re-read show at once, editing or
+not.
+
 What this means in practice: books the older build re-reads don't get their file values
 updated. The next read in the new build then sees every tag change since its own last read,
 and offers it: the right outcome. Notices set by the new build are ignored by the older one
