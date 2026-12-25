@@ -26,8 +26,7 @@ watching IN_CLOSE_WRITE, IN_MOVED_TO, IN_MOVED_FROM and IN_DELETE. Every case wa
 Adding a watch costs about 0.07 ms a folder on DriveD (Pryme's 477 folders: 34 ms).
 
 Unplanned confirmation: during the slide measurement (section 5) a real book on DriveD was
-rewritten at 22:05:29-30 (its `.m4b` and `.jpg`; the writer wasn't checked: no Fabulor code
-writes audio or covers, and the test's writes are checked to stay in its scratch folder).
+rewritten at 22:05:29-30 (its `.m4b` and `.jpg`): Pryme saving it, he confirmed afterwards.
 Pryme's running Fabulor, restarted by `entr` onto this tree at 21:40, reported the folder at
 22:05:30.55 and re-read it at 22:05:32.72.
 

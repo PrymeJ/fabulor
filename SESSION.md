@@ -15,10 +15,14 @@ Branch `feature/book-identity`. Report: `review/Report_261225_book_watch.md`.
   passes off: 2.4-2.9 s every case, any size. On a copy of Pryme's library with 31 copied books
   on DriveD (`tools/watch_latency.sh`): 2.4-3.4 s, 30 books at once 5.5 s.
 - **Slides** (4 s variant, 30 per cell): not worse.
-- During the slide run a real book's `.m4b` and `.jpg` changed at 22:05 (writer not checked; no
-  Fabulor code writes them). Pryme's running Fabulor, restarted by `entr` onto this tree, saw it
-  0.3 s after the write and re-read it 2.2 s later.
-- Scratch copies stay in `/mnt/DriveD/fabulor_probe_scratch` (3.2 GB) until Pryme says.
+- During the slide run Pryme saved a real book (Death in Spring, `.m4b` and `.jpg`, 22:05).
+  His running Fabulor, restarted by `entr` onto this tree, saw it 0.3 s after the write and
+  re-read it 2.2 s later.
+- The DriveD scratch copies (`/mnt/DriveD/fabulor_probe_scratch`, 3.2 GB) were deleted at
+  Pryme's word, after checking it was a real folder with no links inside.
+- Full suite from the start, after the two old-rule tests were updated: 1599 passed, 2
+  skipped (the completer-popup test, which can't show a popup here, and the 5000-book scale
+  measurement, which runs only with FABULOR_SCALE).
 
 ## Session Summary — 2026-12-25 Session 2 — round I: re-read during an edit, merge preparation
 
