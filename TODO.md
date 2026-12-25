@@ -28,6 +28,15 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
   When adding a new tripwire, add its tag here.
 
 ### Change check fixes of 2026-12-23/24: live tests pending (Pryme, next session)
+- [2026-12-25] **Merge `feature/book-identity` into `main`: prepared, not done.** Report:
+  `review/Report_261225_merge_to_main.md` (release notes, every data change, trials on copies
+  of the library, going back to `main`, the trial merge). Pryme's call after the live checks
+  below; `--no-ff` or fast-forward both work. After going back to `main` and returning, a Full
+  scan is needed to restore three multi-file titles `main` rewrites (report section 4).
+- [2026-12-25] Round I item 1, a re-read during an inline edit (`94c401f`): live-check Esc
+  (header shows the file's new title), saving another field (file's change kept, book locked,
+  no notice), and saving the same field the file changed (your text, notice with the file's
+  value).
 - [2026-12-25] **The passes over what is visible are connected** (round H, `f5f8e01`,
   revertable): live-check that an open Library, Stats, Tags or Book Detail picks up a tag
   changed on disk within about 10 s (Book Detail's book first), that nothing is checked during
@@ -680,88 +689,9 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
   that position (`/a/Book_1/%` matches `/a/BookX1/...`). Rare in practice. Fix: `substr(path, 1,
   len) = prefix` or `LIKE ... ESCAPE`. Found while writing the book-identity spec, whose own new SQL
   avoids `LIKE` (spec 4.4).
-- [2026-09-17, SEQUENCED behind the ID refactor 2026-09-18] POSSIBLE BUG, needs repro: changing a
-  book's cover image file outside the app is not reflected in the library after a rescan — only
-  after a full app restart. Suggests the cover cache (`_cover_cache`/`_sized_cover_cache`, see
-  CLAUDE.md's cover-caching rules) isn't being invalidated on a rescan-detected cover change, only
-  ever read fresh at process start. Needs a live repro (change a cover file, rescan, observe) before
-  diagnosing further. **Deliberately deferred until after the content-hash book-identity refactor
-  (see the folder-move item below) lands, Pryme's own call, 2026-09-18: the cache is keyed by
-  `book_id`, and any fix here needs to reliably tell "same book, cover file changed" apart from
-  "different book, coincidentally same path" — exactly the identity ambiguity the ID refactor
-  exists to resolve. Fixing this first risks either a narrow patch that gets thrown away once the
-  refactor lands, or accidentally reinforcing more path-keyed logic that then has to be unwound.**
-- [2026-09-17, ESCALATED to BLOCKING 2026-09-18, IN PROGRESS 2026-11-18 on `feature/book-identity`]
-  **Design: [review/Spec_261118_book_identity.md](review/Spec_261118_book_identity.md).** Correction
-  from the 2026-11-18 repro: history is not deleted but detached onto the old, now-hidden row; the
-  fix keeps the integer `books.id` and relinks the row's path instead of content-hash re-keying.
-  Original entry: BUG: moving a book's folder to a different path is
-  not picked up by the scanner — the book has to be manually deleted from the library and rescanned
-  from the new location. **Confirmed live by Pryme (2026-09-18): tags and listening sessions do NOT
-  survive that manual delete-and-rescan — real data loss on an ordinary user action (reorganizing
-  folders), not just an inconvenience.** Planned fix direction (Pryme's own call, 2026-09-18): move
-  the library's identity model from path-keyed to an ID based on a content hash, so a book is
-  recognized as the same book after a folder move/rename regardless of its current path. This is a
-  large refactor — path is currently the identity key threaded through `books`/`book_tags`/
-  `listening_sessions`/`book_events`/`book_covers`/`book_files`, the scanner's `known_paths` dedup,
-  every soft-delete flag (`is_deleted`/`is_excluded`/`is_missing`), and the stats queries' `book_id`
-  vs. `book_path` dual-write pattern (see CLAUDE.md's "DO NOT join `book_events` directly..." and
-  the soft-delete-flags section) — touches most of `db.py` and `library/scanner.py`. Needs its own
-  dedicated design/implementation session, not a quick patch. **Reminder for whoever picks this up:
-  the "cover image changed outside the app" item directly above this one was deliberately sequenced
-  to follow this refactor rather than being fixed independently — once book identity survives a
-  path change, revisit that item as a natural, much simpler follow-up.** **Also read the
-  2026-10-20 entry directly below before designing the ID:** it is the inverse of this bug, and
-  it constrains what the content hash may cover. **The refactor must also produce the per-book
-  freshness check ("has this book's content changed?"), not only identity** — the change-aware
-  scan entry below depends on it and should not grow its own.
-- [2026-10-20, DOCUMENT ONLY — no fix until the identity design is settled, Pryme's call] BUG:
-  metadata changed inside an M4B outside the app is not always picked up. Pryme's live case: he
-  recreated several M4Bs with a corrected narrator tag, folder and file names unchanged. Deleted the
-  old folders, rescanned, put the new folders (same names) back — the app still showed the old
-  narrator. Pryme's read: the DB already holds that folder path's metadata and doesn't care what's
-  inside the files. **This is the inverse of the folder-move bug above, and the same root:** path is
-  identity, so moved content looks like a new book (history lost), and changed content at an
-  unchanged path looks like the same, unchanged book (new metadata ignored).
-  - **Verified in code (2026-10-20, read only, no repro run):** a non-force scan skips every path
-    already in the DB, whatever its flags (`scanner.py:121`, `known_paths` from the unfenced
-    `get_all_book_paths()`) — tags are never re-read for a known path. Adding a scan location runs
-    a NON-force scan (`library_controller.py:89`/`:124`); only the Rescan button forces
-    (`:134`/`:136`). A forced rescan does re-read tags, but the upsert keeps the old narrator when
-    `narrator_locked` is set (any earlier in-app edit of that field locks it) or when the new tag is
-    empty (`COALESCE(NULLIF(excluded.narrator, ''), books.narrator)`, `db.py:355`/`:377`; title/
-    author/year have the same lock guard).
-  - **Not verified:** which kind of scan Pryme's sequence actually ran at each step, whether those
-    books had a locked narrator, and whether the edited tag is one the scanner's narrator priority
-    chain reads at all. Any of the three alone would explain it; a repro with the log open would
-    tell them apart.
-  - Same cache question as the cover item above: even when the DB row does update, check whether
-    anything already in memory (library model, Book Detail) shows the stale value until restart.
-  - **Design input for the identity refactor:** a content hash fixes the folder move only if it
-    survives the edits a user legitimately makes. If the hash covers the whole file, re-tagging or
-    re-muxing an M4B changes it and the book would read as NEW — losing its history the same way a
-    folder move does today. So the refactor has to answer two questions, not one: "is this the same
-    book?" (identity — needs something stable across moves AND re-tags) and "has this book's content
-    changed?" (freshness — e.g. file size + mtime per file, to decide when to re-read tags without a
-    full forced rescan). It also has to decide what a re-read does to locked fields: today a lock
-    silently wins over the file, which is right for a user's in-app edit but wrong if the user
-    fixed the tag in the file on purpose. The scan-design discussion that started here now has its
-    own entry below ("Change-aware scanning + a Full scan affordance").
 - [2026-12-23, after 2026-12-30] **Delete `fabulorenv-conda/`** (the old conda venv, kept for
   rollback) if the system-Python venv has caused no problems by then: `rm -rf fabulorenv-conda`.
   Pryme's call; the rebuild itself is in TODO_ARCHIVE.md.
-- [2026-12-22, DEPENDS ON the identity refactor] Notice moved book folders without a Rescan: a
-  failed-open retry, a small scan at launch, then a watch on the scan locations.
-  **Design: [review/Spec_261222_folder_watch.md](review/Spec_261222_folder_watch.md)** (revised
-  after review the same day). Why: a relink only happens at a scan, so renaming the playing book's
-  folder without a Rescan fails at its next file open (Doctor Zhivago at a VT boundary, The God
-  Engines on a long MP3 seek, live 2026-12-22), and a moved last-played book needs Rescan +
-  relaunch. Scope (Pryme): watch the location paths only, not inside book folders (Qt's directory
-  watch doesn't see tag edits). Order: write `content_sig` at extraction (no backfill), split
-  `run_scan`, failed-open retry + "let it play" for a deleted playing book (also on Rescan), launch
-  small scan with last-book restore, then the watcher. Blocked on Pryme's live check that a deleted
-  file keeps playing through the FUSE NTFS mount (before the retry step). Replaces the earlier
-  "folder watch ditched" decision (CLAUDE_CHAT_INDEX.md).
 - [2026-12-22] BUG, confirmed in code, not yet seen live: listening after a Restart isn't recorded
   until the next pause and play. The Restart branch of `toggle_play_pause` closes the session and
   reloads the book playing (`load_book(start_paused=False)` + `ungate_play`), but nothing on that
@@ -782,87 +712,6 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
   scan now finishes, reporting "Scan failed." on an unexpected exception). Full support would store
   such paths as `os.fsencode` bytes, touching every path column. Rare on a drive written from
   Linux; more likely with files copied from old Windows/FAT media.
-- [2026-12-22] Low priority, not a playback bug: stale `book_files` rows. They are rewritten only
-  when a folder still has more than one audio file (`scanner.py`, `len(audio_files) > 1 and
-  book_files`), so a two-file book reduced to one keeps a row for the lost file (and a multi-file
-  book whose files all lose their duration keeps stale rows). Playback is unaffected:
-  `_resolve_playlist` returns a lone audio file before reading `book_files` (Pryme checked a two-file
-  book reduced to one). Fix when convenient: delete the book's rows when the extraction produces
-  none.
-- [2026-10-20, DEPENDS ON the identity refactor above — kept separate on purpose] Change-aware
-  scanning + a "Full scan" affordance. Not a release blocker on its own (speed/UX, no data loss),
-  but it builds on the freshness check the refactor must produce, so design the two in the same
-  session and ship them as two steps: identity + freshness first, then this. Split rather than
-  merged into the Blocking item so Blocking reflects only the data-loss risk, and so the
-  refactor (already most of `db.py` + the scanner, in a regression-prone area) doesn't also
-  carry UI work.
-  **The problem (Pryme, 2026-10-20 — open, not decided).** Pryme's problem with
-  today's scanner: the Rescan button re-extracts EVERY book, so a 3000-book library waits for
-  3000+1 to add one book — but scanning only new folders isn't right either, since a user may
-  genuinely want everything re-read. Two buttons (soft "changes only" + full) were considered and
-  disliked: overkill for a regular user, who won't know which does what. A startup soft-scan
-  existed earlier and was removed — it hitched the flow animation, and it was never a real
-  answer anyway (changes made while the app stays open went unseen until a manual scan).
-  **Claude's proposal (unmeasured):** one Scan button that is change-aware. Every scan already
-  walks every folder (Phase 1, a directory listing); the cost is Phase 2, which opens every audio
-  file (mutagen, cover extraction, thumbnails). With a per-book freshness fingerprint stored at
-  extraction time (file list + size + mtime per file), Phase 2 runs only for new folders and
-  folders whose fingerprint changed; missing-folder detection (a set difference, cheap) runs on
-  every scan instead of force-only. That makes the one button both fast and correct, so the user
-  never has to choose. A full re-read stays available as a repair tool, not a peer of Scan — e.g.
-  a "Full scan" (name and placement settled below — the "Rebuild library" wording first floated
-  here was rejected), somewhere out of the everyday path. Must be
-  measured at 3000-5000 books (CLAUDE.md scale rule) before trusting "the walk is cheap" —
-  especially on a USB drive or network mount, where per-folder listing is not free. Caveat the
-  fingerprint can't see: a tag edited in place with mtime preserved (some taggers can do this);
-  the repair tool covers that.
-  - **Full-scan affordance (Pryme + Claude, 2026-10-20 — direction agreed, details open).** The
-    Library settings tab has no room for another row (confirmed by Pryme's screenshot — the tab is
-    full down to the Excluded Books section). Agreed shape: **two ways in, one for those in the
-    know.** (1) Discoverable: after every scan, the status banner (the "Library updated: N books."
-    strip) reports what changed — e.g. "2 added · 1 removed" — and offers a differently styled
-    "Full scan" call to action on its right. It shows after a no-change scan too, which is exactly
-    when someone expected a change and didn't get one. Precedent: the banner already carries an
-    inline action (the EOF revert button). (2) Direct: right-click on Rescan opens a one-item
-    "Full scan" menu — hidden, but fine as a shortcut once the banner path exists, and it covers
-    wanting a full scan without sitting through the quick one first. Rejected: a split-button
-    sliver on Rescan (cramped in a 300px row, and puts a slow rare action one mis-click from the
-    everyday one); a hover popup (Pryme isn't a fan).
-    - **Naming:** NOT "Rebuild library" (implies starting over, i.e. excluded books coming back)
-      and NOT "Re-read all books" (in an audiobook app it reads as telling the listener to
-      re-listen — Pryme's catch). Working name: "Full scan".
-    - **Excluded books stay excluded** under a full scan — Pryme's call, and it's what today's
-      forced Rescan already does (`is_excluded` is sticky through upserts; only the Excluded Books
-      popup restores). Full scan = today's forced Rescan semantics, nothing more.
-    - **Unchecked:** whether the banner fits a counts message plus an action at 300px wide, and
-      how long it stays visible after a scan. Pryme still weighing whether the two-step banner
-      path is too cumbersome.
-    - **SUPERSEDED 2026-11-18 (Pryme):** no Full scan button on the post-scan banner (running a
-      quick scan first to reach it is odd). Right-click on Rescan runs a Full scan directly, no
-      menu. Discoverability: a one-time hint popup explaining the right-click, with a Dismiss link;
-      once dismissed it never shows again. The banner may still report counts. Not designed
-      further yet.
-  - **Fingerprint checks at the moments that matter (Pryme, 2026-12-22).** Moved here from the
-    folder-watch spec when watching inside book folders was dropped (Qt's directory watch doesn't
-    see tag edits). Compare a book's `content_sig` with its folder and re-read it only if it
-    changed: when Book Detail opens or the book loads (one folder, off the main thread), and on
-    Rescan for the whole library. Catches edits made while Fabulor was closed too. Gap: the
-    Library list can show an old title or cover until one of those runs. A background check at
-    launch only if measured cheap on the real drive.
-    - **Measured and planned 2026-12-23** (`review/Report_261223_fingerprint_check_cost.md`,
-      `review/Plan_261223_change_aware_rescan.md`): checking all 474
-      folders takes 0.16 s warm on Pryme's drive, 0.504 s cold, and 0.3 s for 5000 synthetic
-      books. Approved with changes 2026-12-23; steps 1-5 and 7 built, step 6 (the locked-field
-      notice) is its own round. Plan: a launch-time check of every book on its
-      own thread outside the scanner (replaces the one-day `compare_recent`), Rescan as the same
-      check plus new and missing books with counts, right-click for a Full scan, `"!"`-marked
-      fingerprints for unreadable books, a second time-shift-proof fingerprint for FAT/exFAT, the
-      loaded book's labels and cover updated after a re-read, and the locked-field notice.
-  - **A changed file tag vs a locked field (Pryme, 2026-12-22; record only, don't build yet).** The
-    lock wins. Book Detail shows the file's value with a one-click accept, but only when that value
-    has changed since it was last read, not whenever it differs from the locked one. Needs the
-    last-read file value stored per field. Accept takes the file's value and removes the lock.
-    Dismiss hides the notice until the file's value changes again.
 - [2026-09-17] TEST, minor: add a deliberately corrupted image file as a book's cover and confirm
   the app handles it gracefully (no crash, some sane fallback) rather than assuming it does. Not a
   known bug — a gap in test coverage to close.
@@ -888,6 +737,12 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
   source of truth for this feature.
 
 ### Not-yet-decided small features (batch logged 2026-09-17)
+- [2026-12-25] A screen for `book_copy_candidates` (identity spec section 7: deferred Book
+  Detail merge tab). The scan records a new book that may be an earlier copy's successor (same
+  title, different length, or two old books matching) and nothing shows it yet. Seen in the
+  merge trial: a case-only rename of A Girl Is a Half-formed Thing on a library upgraded from
+  `main` matched two old rows (one already missing) and became a new book, history staying on
+  the old row (report section 3.2). In daily use the fingerprint rule decides such renames.
 - [2026-09-17] Custom mouse pointers — feature, visual, minor. No design yet.
   - [2026-11-16] Tooltip clearance must follow the pointer's size. The in-window tooltip
     (`ui/app_tooltip.py`) sits a fixed `_BELOW_CURSOR = 20` px below the cursor hotspot (or

@@ -1,3 +1,27 @@
+## Session Summary — 2026-12-25 Session 2 — round I: re-read during an edit, merge preparation
+
+Branch `feature/book-identity`.
+
+- **A re-read during an inline edit was dropped** (`94c401f`, Pryme's two reproductions):
+  `on_book_reread` returned while editing and nothing applied it later. Now the panel
+  remembers it: Esc applies it; a save writes only the fields Pryme changed and takes the rest
+  from the database as it is now, then locks and refreshes the header. If the file changed the
+  field being saved, his text wins and the notice shows the file's value. The typed text is
+  never replaced; the cover and duration update during the edit. New
+  `db.get_file_values`/`raise_tag_notice_fields`; 8 tests, 5 of them fail on the old panel.
+- **Merge prepared, not merged:** `review/Report_261225_merge_to_main.md`. Trials with
+  `tools/merge_trial.sh` on copies (scratch HOME/XDG, deletes outside refused, book folders
+  listed unchanged): today's library + Full scan changed one value, The Broom of the System's
+  year (unlocked by Pryme at 01:07; the file says 2010). The 2026-11-18 backup upgraded with
+  all 940 per-book keys converted to identical values, no position, session, finished date or
+  tag lost; `main`'s own Full scan of the same backup, as a control, would have duplicated 19
+  moved books. `main` opens the result and loses per-book speed/EQ/balance, the launch book
+  and three multi-file titles (stay until a Full scan after returning; checked). Trial merge:
+  no conflicts; full suite 1582 passed, 2 skipped.
+- TODO: the closed identity, watch, change-aware scan, cover and stale-rows entries moved to
+  TODO_ARCHIVE.md; new entries for the merge decision, round I's live check and a
+  `book_copy_candidates` screen. README and CLAUDE.md's What's Built brought up to date.
+
 ## Session Summary — 2026-12-25 Session 1 — round H: the passes connected
 
 Branch `feature/book-identity`.
