@@ -217,6 +217,10 @@ def main():
         return t0, time.perf_counter()
 
     stays = {"short": 0.3, "long": 4.0}
+    # PROBE_STAYS=long: only the 4 s variant (round J).
+    only = os.environ.get("PROBE_STAYS")
+    if only:
+        stays = {k: v for k, v in stays.items() if k in only.split(",")}
     cells = [(v, ch) for v in stays for ch in ("off", "off-again", "on")]
     schedule = [c for c in cells for _ in range(REPS)]
     rng = random.Random(SEED)

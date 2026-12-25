@@ -1,3 +1,25 @@
+## Session Summary — 2026-12-25 Session 3 — round J: the book-folder watch
+
+Branch `feature/book-identity`. Report: `review/Report_261225_book_watch.md`.
+
+- **Probe first:** inotify (ctypes) on `/mnt/DriveD` (NTFS over FUSE) reported a temp file renamed
+  over, an in-place mutagen save, a cover rewritten or renamed over, Fabricator's save sequence
+  run on a copy, a deleted file and a 10 s write (at its end), all within 0.12 s.
+- **Built:** `library/book_watch.py` (`BookWatcher`, `WatchBackend`, `InotifyBackend`): every
+  book folder watched on its own thread; events go to `ChangeCheck.check_books()`; resyncs after
+  scans, location changes and a location found again; overflow or refused watches check every
+  book once. `PASS_FACTOR` 50 -> 5, counting only time spent checking (`checking_time()` on the
+  checker). Bug found by its unit test: the thread read no events while adding watches was
+  paused; now it keeps reading, and unpausing wakes it.
+- **Tests:** `tests/test_book_watch.py` (13), `tests/test_realapp_watch.py` at 20/500/5000 books,
+  passes off: 2.4-2.9 s every case, any size. On a copy of Pryme's library with 31 copied books
+  on DriveD (`tools/watch_latency.sh`): 2.4-3.4 s, 30 books at once 5.5 s.
+- **Slides** (4 s variant, 30 per cell): not worse.
+- During the slide run a real book's `.m4b` and `.jpg` changed at 22:05 (writer not checked; no
+  Fabulor code writes them). Pryme's running Fabulor, restarted by `entr` onto this tree, saw it
+  0.3 s after the write and re-read it 2.2 s later.
+- Scratch copies stay in `/mnt/DriveD/fabulor_probe_scratch` (3.2 GB) until Pryme says.
+
 ## Session Summary — 2026-12-25 Session 2 — round I: re-read during an edit, merge preparation
 
 Branch `feature/book-identity`.

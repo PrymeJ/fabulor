@@ -37,10 +37,16 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
   (header shows the file's new title), saving another field (file's change kept, book locked,
   no notice), and saving the same field the file changed (your text, notice with the file's
   value).
-- [2026-12-25] **The passes over what is visible are connected** (round H, `f5f8e01`,
-  revertable): live-check that an open Library, Stats, Tags or Book Detail picks up a tag
-  changed on disk within about 10 s (Book Detail's book first), that nothing is checked during
-  a slide or its blur, and that slides look as before.
+- [2026-12-25] **Round J, the book-folder watch** (`review/Report_261225_book_watch.md`): every
+  book folder is watched (inotify); a changed book is re-read within about 2.5-3 s whatever is
+  on screen (tested to 5000 books, passes off). Live-check: retag a book in Fabricator with
+  Book Detail open on it (unlocked, then locked: the notice), with the Library open, and with
+  everything closed; and that slides look as before. The passes (round H, `f5f8e01`) stay as
+  the safety net, now at 5 x their checking time.
+- [2026-12-25] Round J leftovers: no Windows backend yet (only the passes there); a network
+  drive edited from another computer is seen only by the passes (up to about 25 s at 5000
+  books on a slow drive, report section 6); 30 real books changed at once took 5.5 s of the
+  6 s (re-reads go 20 a batch; a larger or parallel batch would add margin).
 - [2026-12-24] Seven fixes from Pryme's live checks are pushed but not yet live-tested (see
   SESSION.md 2026-12-24 Session 1): Rescan right after an edit says "1 changed"; Book Detail
   shows re-reads and keeps its cover; a replaced cover reaches

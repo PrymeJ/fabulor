@@ -51,9 +51,10 @@ And a player should be worth looking at. Each named theme is tuned by hand, the 
   generated cover with their title and author.
 * **Library hygiene**: exclude books you don't want to see, and books whose folders disappear are
   detected on rescan. Listening history survives either way.
-* **Keeps itself up to date.** At launch, every book's files are checked for changes and
-  the changed ones re-read; a book is checked again when it loads, and the books on screen are
-  checked while the Library, Stats, Tags or a book's details are open. A locked book keeps your
+* **Keeps itself up to date.** Every book's folder is watched: when a tag editor saves a book,
+  it is re-read within a few seconds, wherever you are in the app. At launch every book's
+  files are checked for changes made while it was closed, and the books on screen are checked
+  again now and then as a safety net (for network drives). A locked book keeps your
   values and shows a changed file value as a notice. New folders are picked up as
   they appear, and a moved or renamed book keeps its place and history.
 * **Quick rescans.** Rescan adds new books, finds missing and moved ones, and re-reads only the
