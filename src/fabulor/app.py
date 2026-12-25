@@ -677,6 +677,17 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             visible=self._visible_for_check)
         self._check_quiet_since = None
         self.library_controller.attach_change_check(self.change_check)
+        # The book-folder watch (round J): a file changed in any book's folder sends that
+        # book to the change check within seconds. Started with the change check; the set
+        # of watches is resynced after anything that can change the library's folders.
+        from .library.book_watch import BookWatcher, make_backend
+        self.book_watcher = BookWatcher(make_backend(), self._book_watch_paths, parent=self)
+        self.book_watcher.changed.connect(self.change_check.check_books)
+        self.book_watcher.lost.connect(self.change_check.check_all)
+        self.change_check.watcher = self.book_watcher
+        self.change_check.location_back.connect(self.book_watcher.resync)
+        self.scanner.small_scan_finished.connect(lambda *_a: self.book_watcher.resync())
+        self.scanner.finished.connect(lambda *_a: self.book_watcher.resync())
         # Right-click on Rescan: a Full scan (Plan_261223 section 2; README only, no hint).
         self.refresh_library_btn.setContextMenuPolicy(Qt.CustomContextMenu)
         self.refresh_library_btn.customContextMenuRequested.connect(
@@ -3992,6 +4003,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         elif now - self._check_quiet_since >= _CHANGE_CHECK_QUIET_S:
             self.change_check.start_launch_pass()
             self.change_check.start_passes()
+            self.book_watcher.start()
             return
         QTimer.singleShot(200, self._maybe_start_change_check)
 
@@ -4003,9 +4015,16 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         self._watch_started = True
         self.folder_watcher.start(self.db.get_scan_locations(), held=held)
 
+    def _book_watch_paths(self):
+        """Every book folder to watch (on the watch's thread): the books the change check
+        checks (not deleted, not missing), under a current location."""
+        locs = self.db.get_scan_locations()
+        return [r["path"] for r in self.db.get_fingerprint_rows(locations=locs)]
+
     def _sync_watch_locations(self):
         """Settings added or removed a location: watch the new roots, drop the old. A new
         one isn't scanned by the watcher: the controller's full scan covers it."""
+        self.book_watcher.resync()
         if not self._watch_started:
             return
         locs = set(self.db.get_scan_locations())
@@ -8534,6 +8553,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         # The change check's thread: cancel and join for up to 1 s; if a dead drive holds
         # it longer, quit anyway (a daemon whose results are never read).
         self.change_check.stop(1.0)
+        self.book_watcher.stop(0.5)
         # The watcher's snapshot tasks share the pool: stop it first, so no new one starts
         # after the wait (a pool thread still running Python at exit can crash it).
         self.folder_watcher.stop()

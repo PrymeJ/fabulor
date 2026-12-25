@@ -20,6 +20,10 @@ class Checker:
     def __init__(self):
         self.submitted, self.results, self.paused, self.dev = [], [], None, None
         self.probes = []
+        self.checking = 0.0
+
+    def checking_time(self):
+        return self.checking
 
     def probe_locations(self, probes):
         self.probes.append([p.loc for p in probes])
@@ -326,22 +330,26 @@ def test_an_open_panel_checks_every_book_book_detail_first(app):
     cc.stop()
 
 
-def test_the_next_pass_waits_10_s_or_50_times_the_last_one(app):
+def test_the_next_pass_waits_10_s_or_5_times_its_checking_time(app):
+    """Round J: only the time spent checking folders counts, not pauses or waits."""
     state = [("all", None)]
     cc, db, sc, w, ch, t = _cc([_row("A"), _row("B")], visible=_visible(state))
     cc.start_passes()
     cc._start_pass()
     _built(cc)
-    t[0] = 0.05                                        # a quick pass
+    t[0] = 30.0                                        # long, mostly paused:
+    ch.checking = 0.4                                  # 0.4 s checking -> 10 s floor
     ch.results = [("unchanged", f"{LOC}/A", "h", None), ("unchanged", f"{LOC}/B", "h", None)]
     cc._tick()
     assert cc._pass_timer.interval() == PASS_GAP_S * 1000
     cc._start_pass()
     _built(cc)
-    t[0] = 1.05                                        # a 1 s pass: 50 s
+    t[0] = 34.0
+    ch.checking = 3.4                                  # 3 s more checking: 15 s
     ch.results = [("unchanged", f"{LOC}/A", "h", None), ("unchanged", f"{LOC}/B", "h", None)]
     cc._tick()
-    assert cc._pass_timer.interval() == round(PASS_FACTOR * 1.0 * 1000)
+    assert PASS_FACTOR == 5
+    assert cc._pass_timer.interval() == round(PASS_FACTOR * 3.0 * 1000)
     cc.stop()
 
 

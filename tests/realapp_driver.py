@@ -1188,8 +1188,7 @@ def main():
             tags = ID3()
             tags.add(TIT2(encoding=3, text="B New"))
             tags.save(os.path.join(b, "01.mp3"))
-            settle(1.0)                                 # past COPYING_RECENT_S
-            mw.change_check.check_book(b)
+            # Round J: the folder watch finds the save; no check_book() here.
             out["reread"] = wait_until(lambda: db.get_book(b).title == "B New", 20)
             settle(3.0)
             out["changed"] = dict(calls)
@@ -1400,7 +1399,8 @@ def main():
             ScannerWorker(str(db.db_path)).run_scan()
             save_position(a, 1.0)
             mw = start()
-            mw.folder_watcher.stop()                    # only the passes
+            mw.folder_watcher.stop()                    # only the passes (round J: the
+            mw.book_watcher.stop()                      # book watch too: the safety net)
             check = mw.change_check
             out["passes_on"] = wait_until(lambda: check._passes_on, 20)
             out["loaded_is_a"] = mw.current_file == a

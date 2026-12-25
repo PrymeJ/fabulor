@@ -150,6 +150,8 @@ class FreshnessChecker:
         self._fails = {}                # loc -> folders in a row that couldn't be listed
         self._thread = None
         self._stopped = False
+        self._checking_s = 0.0          # time spent checking folders (round J: the passes'
+                                        # gap counts this, not pauses or throttle waits)
 
     # --- the main thread ------------------------------------------------------------------
 
@@ -209,6 +211,10 @@ class FreshnessChecker:
 
     def set_playing_dev(self, dev):
         self._playing_dev = dev
+
+    def checking_time(self):
+        """Seconds spent checking folders so far (not paused, not throttled)."""
+        return self._checking_s
 
     def pending(self):
         with self._cond:
@@ -325,6 +331,7 @@ class FreshnessChecker:
                 logger.exception(f"[CHECK] {item.path!r}: check raised")
                 kind, data = "unlistable", None
             took = self._clock() - t0
+            self._checking_s += took
             if stop():
                 return
             if kind == "unlistable":

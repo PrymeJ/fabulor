@@ -6,8 +6,10 @@ One rule decides what is checked (Pryme, 2026-12-24): whatever is visible keeps 
 to date. While the Library, Stats, Tags or Book Detail is open, every book is checked: once
 when the panel has slid in (view_changed), then in repeated passes, the book in Book Detail
 first. With only the main window showing, just the loaded book is. The next pass starts
-PASS_GAP_S after the last one ended, or PASS_FACTOR times that pass's length if longer (at
-most about 2% of the time). Nothing is checked while the window is minimised. A changed
+PASS_GAP_S after the last one ended, or PASS_FACTOR times the time that pass spent checking
+folders if longer (round J). The folder watch (book_watch.py) finds changes as they happen
+and sends them to check_books(); the passes are the safety net for drives whose changes it
+can't see (network drives) and for watches the system refused. Nothing is checked while the window is minimised. A changed
 book touched in the last minute gets a Rescan's short settle (RESCAN_SETTLE_S) first; one
 still changing is tried again by the next pass. A pass that finds nothing does nothing on
 the main thread but drain its results: no signal, no refresh. Connected in round H,
@@ -34,7 +36,10 @@ logger = logging.getLogger(__name__)
 DRAIN_MS = 100
 LAUNCH_TAG = "launch"
 PASS_GAP_S = 10.0              # at least this long between the end of a pass and the next
-PASS_FACTOR = 50               # ... or this many times the last pass's length, if longer
+PASS_FACTOR = 5                # ... or this many times the time the last pass spent
+                               # checking, if longer (round J: the folder watch finds changes;
+                               # the passes are the safety net for network drives and watches
+                               # the system refused)
 BUSY_RETRY_MS = 500            # a pass due during an animation is tried again this often
 VIEW_RETRY_MS = 50             # a view change waits this often for animations to end
 BUILD_STEP_MS = 1.0            # a pass is built in steps of about this long (round H): with
@@ -42,6 +47,7 @@ BUILD_PAGE = 50                # 50-row pages, steps of 1.4 ms median, 2.6 ms p9
 BUILD_RETRY_MS = 50            # building waits this often while anything is busy
 RETURN_CHECK_MS = 10000        # a location that couldn't be reached is tried again this often
 RETURN_TAG = "returned"        # the books of a location that came back
+WATCH_LOST_TAG = "watch-lost"  # every book, after the watch overflowed or was refused
 
 
 class ChangeCheck(QObject):
@@ -53,6 +59,8 @@ class ChangeCheck(QObject):
     found_changed = Signal(list, bool)
     # The re-read queue emptied (every changed book has been re-read or handed over).
     rereads_idle = Signal()
+    # A location that couldn't be reached is back (the folder watch resyncs).
+    location_back = Signal()
 
     def __init__(self, db, scanner, audio_exts, busy, playing_path, locations,
                  parent=None, checker=None, clock=time.monotonic, visible=None):
@@ -80,6 +88,7 @@ class ChangeCheck(QObject):
         self._visible = visible or (lambda: ("one", self._playing_path()))
         self._pass_paths = set()
         self._pass_started = None
+        self._pass_checking_at = None
         self._pass_scope = None
         self._passes_on = False
         self._pass_timer = QTimer(self)
@@ -108,6 +117,7 @@ class ChangeCheck(QObject):
         self._return_timer = QTimer(self)
         self._return_timer.setInterval(RETURN_CHECK_MS)
         self._return_timer.timeout.connect(self._return_tick)
+        self.watcher = None              # the BookWatcher, paused with the checker
         scanner.small_scan_result.connect(self._on_scan_result)
         scanner.small_scan_finished.connect(self._on_scan_finished)
 
@@ -154,13 +164,35 @@ class ChangeCheck(QObject):
         if rows:
             self._submit(self._make_items(rows, None), front=True)
 
+    def check_books(self, paths):
+        """Folders the watch saw change (round J): each to the front of the queue, as
+        check_book. Paths that aren't books (not in the database) are left out."""
+        if self._stopped or not paths:
+            return
+        rows = self._db.get_fingerprint_rows(paths=list(paths))
+        if rows:
+            self._submit(self._make_items(rows, None), front=True)
+
+    def check_all(self, why):
+        """The watch may have missed events (a queue overflow, refused watches): every book
+        once, as a Rescan's check does. Not repeated while one is still running."""
+        if self._stopped or WATCH_LOST_TAG in self._open_tags:
+            return
+        n = self.check_locations(None, WATCH_LOST_TAG)
+        logger.warning(f"[CHECK] watch {why}: checking all {n} book(s)")
+
+    def _set_paused(self, busy, hidden=False):
+        self.checker.set_paused(busy or hidden)
+        if self.watcher is not None:
+            self.watcher.set_paused(busy)
+
     def pause_if_busy(self):
         """An animation or a book load has just begun: hold the thread before its next
         folder now, not at the next drain tick, up to DRAIN_MS later (round G item 4: the
         thread competing for the interpreter lock during a slide cost about 3 ms of frame
         gap). Only pauses; the drain tick resumes it once nothing is busy."""
         if not self._stopped and self._busy():
-            self.checker.set_paused(True)
+            self._set_paused(True)
             if not self._timer.isActive():
                 self._timer.start()            # so the tick resumes it, work or not
 
@@ -225,6 +257,7 @@ class ChangeCheck(QObject):
             return
         scope, first = v
         self._pass_started = self._clock()
+        self._pass_checking_at = self._checking_time()
         self._pass_scope = scope
         index = open_check.LocationIndex(self._locations())
         identity = {}
@@ -283,10 +316,15 @@ class ChangeCheck(QObject):
             self._schedule(PASS_GAP_S)
             return
         took = self._clock() - self._pass_started
+        checking = self._checking_time() - (self._pass_checking_at or 0.0)
         again_now = self._pass_scope == "all-next"
-        self._pass_started = self._pass_scope = None
-        logger.debug(f"[CHECK] pass done in {took:.3f}s")
-        self._schedule(0 if again_now else max(PASS_GAP_S, PASS_FACTOR * took))
+        self._pass_started = self._pass_checking_at = self._pass_scope = None
+        logger.debug(f"[CHECK] pass done in {took:.3f}s, {checking:.3f}s of it checking")
+        self._schedule(0 if again_now else max(PASS_GAP_S, PASS_FACTOR * checking))
+
+    def _checking_time(self):
+        get = getattr(self.checker, "checking_time", None)
+        return get() if get is not None else 0.0
 
     def check_locations(self, locations, tag):
         """Every book under ``locations`` (None: all), counted under ``tag``. Returns how
@@ -346,6 +384,7 @@ class ChangeCheck(QObject):
             self._return_timer.stop()
         if loc not in self._locations():
             return
+        self.location_back.emit()
         n = self.check_locations([loc], RETURN_TAG)
         logger.warning(f"[CHECK] location {loc!r} is back: checking its {n} book(s)")
 
@@ -372,7 +411,7 @@ class ChangeCheck(QObject):
         if self._stopped:
             return
         busy = bool(self._busy())
-        self.checker.set_paused(busy or self._visible() is None)
+        self._set_paused(busy, self._visible() is None)
         self._update_playing_dev()
         shifted, changed_now, copying = [], [], []
         answered = []
