@@ -1184,6 +1184,7 @@ isolation.
 ### Volume / transport UI
 - [2026-11-16] Play silently does nothing after the audio server restarts (lost audio stream, no warning)
 - [2026-12-21] Earbud/media-key control via MPRIS (double tap → skip, triple tap → rewind) — feature, not designed
+- [2026-12-25] Mini player: fold the window to a small strip — feature, low priority, not started
 
 ### Misc UI polish
 - [2026-07-30] In-app help section — the home for all reference material, incl. search operators
@@ -1199,6 +1200,43 @@ isolation.
 - [2026-07-14] App-start flow-animation baseline roughness (Regime A) — standalone ~70ms hitch
 
 ## Pending
+
+- **[2026-12-25] Mini player — feature, low priority, not started.** Pryme's idea: the full window
+  isn't always needed. Fold it to a strip with the transport controls, the time and a small
+  thumbnail of the playing book. Fabulator got a simpler version on 2026-12-25 and it works well
+  (its NOTES.md, "Folding the main window"; `gui/opacity.py`, `MainWindow.set_folded`).
+
+  *Agreed so far:*
+  - A separate small view of the same playback state, swapped with the full one; not the existing
+    widgets squeezed into a new shape.
+  - No title bar on the strip. A button somewhere restores the full window.
+  - It can roll down (strip at the window's bottom edge; Pryme snaps apps to the bottom) or up.
+    Which one is the user's choice. A Wayland app can't see its own position, so it can't be
+    worked out from there.
+  - On the strip the wheel does player things, not restoring. In the full window it changes the
+    volume over the cover, scrubs over the chapter progress bar, goes to the next or previous
+    chapter over the overall progress bar and changes the speed over the speed button; whichever
+    of these the strip shows should do the same there.
+
+  *Suggested, not decided:*
+  - How to fold: a double-click on the title bar with a Preferences toggle for the direction, or
+    the wheel on the title bar (down rolls down, up rolls up), which needs no toggle. Pryme likes
+    the wheel but finds it prone to mistakes.
+  - The thumbnail as the restore button, right-click on the strip doing the same.
+  - Dragging by any part that isn't a button, starting once the mouse moves (on the press, the
+    compositor takes the mouse and a double-click's second click can get lost).
+  - No close or minimize on the strip.
+
+  *How, on Wayland:* the window can't move itself, and one that shrinks keeps its top edge, so
+  really shrinking it can only roll up. Fabulator keeps the window at full size instead, paints
+  the unused part fully transparent (`WA_TranslucentBackground`, set before the first show) and
+  uses `setMask` so clicks there reach what's behind. Works for both directions. Known limit: KWin
+  still sees the full height, so a strip rolled down can't be dragged near the top of the screen.
+
+  *Likely the hard part (not looked into):* the panels slide inside the window, so each needs an
+  answer while folded (unfold first, or unreachable), and Fabulator's hook for prompts
+  (`WindowBlocked`) only sees separate modal dialogs. Also the blur and frost grabs, which may
+  assume the whole window is visible, and keyboard shortcuts that open something hidden.
 
 - **[2026-12-21] Earbud gestures and media keys via MPRIS — feature, not designed.** Pryme asked
   whether earbud gestures (double tap → skip forward, triple tap → rewind) could control Fabulor.
