@@ -6,7 +6,7 @@ from PySide6.QtWidgets import QApplication
 
 from fabulor.library import change_check as cc_mod
 from fabulor.library.change_check import (LAUNCH_TAG, PASS_FACTOR, PASS_GAP_S, RETURN_TAG,
-                                         ChangeCheck)
+                                         SETTLE_RETRY_S, ChangeCheck)
 
 LOC = "/lib"
 
@@ -420,7 +420,9 @@ def test_a_changed_book_touched_recently_settles_then_is_re_read(app, settle):
     cc.stop()
 
 
-def test_a_book_still_changing_after_the_settle_waits_for_the_next_pass(app, settle):
+def test_a_book_still_changing_after_the_settle_is_checked_again_at_once(app, settle):
+    """Round K: a second save during the settle left the book unsettled, and with only the
+    main window showing no pass came to check it again. Now it is checked again at once."""
     settle[1][0] = False
     state = [("one", f"{LOC}/A")]
     cc, db, sc, w, ch, t = _cc([_row("A")], visible=_visible(state))
@@ -430,7 +432,88 @@ def test_a_book_still_changing_after_the_settle_waits_for_the_next_pass(app, set
     cc._tick()
     _drain_settles(cc)
     assert sc.calls == [] and f"{LOC}/A" not in cc.rereads
-    assert cc._pass_timer.isActive()
+    assert ch.submitted[-1][:2] == ([f"{LOC}/A"], True)
+    assert not cc._retry_timer.isActive()
+    # Held still at the second settle: re-read.
+    settle[1][0] = True
+    ch.results = [("changed", f"{LOC}/A", True, None)]
+    cc._tick()
+    _drain_settles(cc)
+    assert list(sc.calls[-1]["reread"]) == [f"{LOC}/A"]
+    assert cc._unsettled == {}
+    cc.stop()
+
+
+def test_a_book_that_keeps_changing_is_checked_every_10_s(app, settle):
+    settle[1][0] = False
+    cc, db, sc, w, ch, t = _cc([_row("A")])
+    for n in range(3):
+        ch.results = [("changed", f"{LOC}/A", True, None)]
+        cc._tick()
+        _drain_settles(cc)
+        if n == 0:
+            assert ch.submitted[-1][0] == [f"{LOC}/A"]       # the first: at once
+            continue
+        before = len(ch.submitted)
+        assert cc._retry_timer.isActive()
+        assert cc._retry_timer.interval() == SETTLE_RETRY_S * 1000
+        t[0] += SETTLE_RETRY_S - 0.5
+        cc._retry_tick()
+        assert len(ch.submitted) == before, "not before 10 s"
+        t[0] += 0.5
+        cc._retry_tick()
+        assert ch.submitted[-1][:2] == ([f"{LOC}/A"], True)
+    assert cc._unsettled[f"{LOC}/A"] == 3
+    cc.stop()
+
+
+def test_a_book_holding_a_temp_file_is_checked_again_after_10_s(app, settle, monkeypatch):
+    settle[1][0] = False
+    monkeypatch.setattr(cc_mod, "folder_snapshot", lambda p, e: (True, "x", True))
+    cc, db, sc, w, ch, t = _cc([_row("A")])
+    ch.results = [("changed", f"{LOC}/A", True, None)]
+    cc._tick()
+    _drain_settles(cc)
+    assert ch.submitted == [] and cc._retry_timer.isActive()
+    t[0] += SETTLE_RETRY_S
+    cc._retry_tick()
+    assert ch.submitted[-1][0] == [f"{LOC}/A"]
+    cc.stop()
+
+
+def test_a_re_read_the_scanner_skipped_is_checked_again_after_10_s(app):
+    cc, db, sc, w, ch, t = _cc([_row("A")])
+    cc.reread_now([f"{LOC}/A"])
+    cc._tick()
+    assert list(sc.calls[-1]["reread"]) == [f"{LOC}/A"]
+    sc.small_scan_result.emit({"reread": [], "reread_skipped": [f"{LOC}/A"]})
+    assert cc._retry_timer.isActive()
+    t[0] += SETTLE_RETRY_S
+    cc._retry_tick()
+    assert ch.submitted[-1][0] == [f"{LOC}/A"]
+    cc.stop()
+
+
+def test_a_book_asked_for_during_its_own_re_read_is_read_again(app):
+    """Round K: the scanner fingerprints a book before reading its files, so a save that
+    lands during the read leaves it read before the save. RereadQueue.add ignored a book in
+    flight; now it is read again once its batch has answered it."""
+    cc, db, sc, w, ch, t = _cc([_row("A"), _row("B")])
+    cc.reread_now([f"{LOC}/A", f"{LOC}/B"])
+    cc._tick()
+    assert sorted(sc.calls[0]["reread"]) == [f"{LOC}/A", f"{LOC}/B"]
+    cc.reread_now([f"{LOC}/A"])                       # the save's settle ends mid-batch
+    sc.small_scan_result.emit({"reread": [f"{LOC}/A", f"{LOC}/B"], "reread_skipped": []})
+    assert f"{LOC}/A" in cc.rereads and f"{LOC}/B" not in cc.rereads
+    sc.pending = False
+    sc.small_scan_finished.emit(2, False)
+    cc._tick()
+    assert list(sc.calls[1]["reread"]) == [f"{LOC}/A"]
+    sc.small_scan_result.emit({"reread": [f"{LOC}/A"], "reread_skipped": []})
+    sc.pending = False
+    sc.small_scan_finished.emit(1, False)
+    cc._tick()
+    assert len(sc.calls) == 2 and not cc.rereads.busy(), "only once more"
     cc.stop()
 
 
@@ -519,38 +602,57 @@ def test_a_pass_whose_books_all_answered_while_building_ends_when_built(app, mon
     cc.stop()
 
 
-def test_building_a_pass_of_5000_books_takes_short_steps(app, tmp_path):
+def test_building_a_pass_of_5000_books_takes_short_steps(app, tmp_path, monkeypatch):
     """Starting and building a pass over 5000 books happens in short steps (round H item
-    3: about 3 ms; 1.4 ms median measured alone). Wall time per step depends on the machine
-    and on the process (a step's median was 3.1 ms late in a full suite run), so each step is
-    compared with building the whole pass at once in the same process."""
-    import time as _time
+    3). Counted in work, not wall time (round K: comparing times was flaky): the step's
+    clock is a fake one that moves 0.3 ms for each page read, so a step reads a fixed number
+    of pages whatever the machine, and starting the pass reads no page and never the whole
+    table."""
     from fabulor.db import LibraryDB
     real = LibraryDB(db_path=str(tmp_path / "lib.db"))
     locs = [f"/books/loc{i}" for i in range(4)]
     with real._get_conn() as c:
         c.executemany("INSERT INTO books (path, title) VALUES (?, ?)",
                       [(f"{locs[i % 4]}/Book {i:05d}", f"B{i}") for i in range(5000)])
+    now = [0.0]
+    import time as _time
+    from types import SimpleNamespace
+    monkeypatch.setattr(cc_mod, "time", SimpleNamespace(
+        perf_counter=lambda: now[0], monotonic=_time.monotonic, sleep=_time.sleep))
+    reads = {"pages": 0, "rows": 0, "whole": 0}
+
+    class CountingDB:
+        def __getattr__(self, name):
+            return getattr(real, name)
+
+        def get_fingerprint_page(self, after, limit):
+            reads["pages"] += 1
+            now[0] += 0.0003
+            rows = real.get_fingerprint_page(after, limit)
+            reads["rows"] += len(rows)
+            return rows
+
+        def get_fingerprint_rows(self, locations=None, paths=None):
+            if paths is None:
+                reads["whole"] += 1
+            return real.get_fingerprint_rows(locations=locations, paths=paths)
+
     ch = Checker()
-    cc = ChangeCheck(real, Scanner(), (".mp3",), busy=lambda: False,
+    cc = ChangeCheck(CountingDB(), Scanner(), (".mp3",), busy=lambda: False,
                      playing_path=lambda: None, locations=lambda: list(locs), checker=ch,
                      visible=lambda: ("all", f"{locs[0]}/Book 00000"))
-    t0 = _time.perf_counter()
-    cc._make_items(real.get_fingerprint_rows(), None)  # the whole pass in one go
-    whole = _time.perf_counter() - t0
     cc.start_passes()
     cc._pass_timer.stop()
-    steps = []
-    t0 = _time.perf_counter()
     cc._start_pass()
-    steps.append(_time.perf_counter() - t0)
+    steps = [dict(reads)]
     while cc._build is not None:
-        t0 = _time.perf_counter()
+        before = dict(reads)
         cc._build_step()
-        steps.append(_time.perf_counter() - t0)
+        steps.append({k: reads[k] - before[k] for k in reads})
     assert sum(len(s[0]) for s in ch.submitted) == 5000
-    ms = sorted(s * 1000 for s in steps)
-    assert len(ms) > 20, ms
-    assert ms[len(ms) // 2] < whole * 1000 / 10, (round(whole * 1000, 1), ms)
-    assert ms[-1] < whole * 1000 / 3, (round(whole * 1000, 1), ms)
+    assert steps[0]["pages"] == 0 and reads["whole"] == 0, steps[0]
+    per_step = cc_mod.BUILD_STEP_MS / 0.3            # pages in one step's budget
+    assert all(s["pages"] <= int(per_step) + 1 for s in steps[1:]), steps
+    assert all(s["rows"] <= (int(per_step) + 1) * cc_mod.BUILD_PAGE for s in steps), steps
+    assert len(steps) > 20, len(steps)
     cc.stop()

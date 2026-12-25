@@ -154,3 +154,52 @@ Report only. Measured offscreen on tmpfs (synthetic one-file books) unless marke
   rerun whole.
 - Live check by Pryme: retag a book in Fabricator with Book Detail open on it, with the Library
   open, and with everything closed (TODO.md).
+
+## 8. Round K: a second write during the settle (2026-12-26)
+
+Pryme found a second save 0.5-2 s after the first never read, at 20 and 5,000 books with the
+passes off, and the same for a tag save followed by a cover write. The second event arrived
+while the folder was settling and was dropped (`_settle_then_reread` returns early for a
+folder in `_settling`); the settle then ended unsettled, and only a pass would have checked the
+book again.
+
+Fixes:
+- **Unsettled is checked again** (`ChangeCheck._after_settle`): the first time at once
+  (`check_book`), after that every `SETTLE_RETRY_S` = 10 s while it keeps changing, and at
+  10 s from the start if the folder holds a temporary file. A held settle, or any result other
+  than "changed, touched recently", resets the count. A re-read the scanner skips
+  (`reread_skipped`: unreadable, or a temp file by then) is also checked again after 10 s; it
+  too was left to "the next pass".
+- **`RereadQueue.add` for a book in flight** was a real loss, not only a theory: the scanner
+  takes a book's fingerprint before reading its files (`scanner.py`, `_extract_metadata`), so a
+  save landing after the read and before the write stores the old tags with the old
+  fingerprint, and the settle's `reread_now` for that save was ignored. Now such a book is read
+  again once its batch has answered it.
+- **The watch starts first:** `BookWatcher.ready` comes once its first resync has ended; the
+  launch pass and the passes start then (at once if there is no backend).
+- `test_building_a_pass_of_5000_books_takes_short_steps` now counts pages read per step under
+  a fake step clock instead of comparing wall times.
+
+Real-app tests, passes off, only the main window showing (`tests/test_realapp_watch.py`,
+second test; seconds from the last write until the database has it):
+
+| case | 20 books | 5,000 books | old code, 20 books |
+|---|---|---|---|
+| second save 0.5 s later (in place / replaced) | 4.17 / 4.17 | 4.18 / 4.17 | lost / lost |
+| second save 1 s later | 3.68 / 3.67 | 3.69 / 3.68 | lost / lost |
+| second save 1.5 s later | 3.17 / 3.17 | 3.17 / 3.14 | lost / lost |
+| second save 2 s later | 2.68 / 2.58 | 2.70 / 2.67 | lost / 2.52 |
+| tags, then a cover 1 s / 1.5 s later | 3.61 / 3.17 | 3.69 / 3.15 | lost / lost |
+| a save during its own re-read (in place / replaced) | 3.59 / 3.59 | 3.60 / 3.58 | lost / lost |
+| a leftover temp file (older than 10 min) | 2.48 | 2.49 | 2.45 |
+
+The time falls as the gap grows: one settle ends unsettled, the next holds. For the save
+during a re-read, the driver holds that re-read 4 s between reading the files and writing
+them, and saves 0.5 s into the hold. A temp file still being written (fresh): 3 settles in
+25 s (about 0.4, 12.4 and 24.4 s), never read while it was there, read 14.1-14.2 s after it
+was deleted (the next 10 s retry plus its settle); the old code settled once and never read
+it. The "old code" column is the same driver with `src/` from the round J commit.
+
+A first run of these cases slept on the main thread between the two saves, which held the
+first save's event in the queue until the second: every gap measured 2.2 s. The driver now
+keeps the event loop running between saves, as a save from another program does.

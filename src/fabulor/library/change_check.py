@@ -11,7 +11,8 @@ folders if longer (round J). The folder watch (book_watch.py) finds changes as t
 and sends them to check_books(); the passes are the safety net for drives whose changes it
 can't see (network drives) and for watches the system refused. Nothing is checked while the window is minimised. A changed
 book touched in the last minute gets a Rescan's short settle (RESCAN_SETTLE_S) first; one
-still changing is tried again by the next pass. A pass that finds nothing does nothing on
+still changing is checked again until it holds still: at once the first time, then every
+SETTLE_RETRY_S while it keeps changing or holds a temporary file (round K). A pass that finds nothing does nothing on
 the main thread but drain its results: no signal, no refresh. Connected in round H,
 after the third live frame measurement found slides and blurs unchanged by them
 (review/Report_261224_change_check_frame_gaps.md, "Third run").
@@ -30,6 +31,7 @@ from PySide6.QtCore import QObject, QTimer, Signal
 from . import open_check
 from .freshness import (CheckItem, FreshnessChecker, LocationProbe, RereadQueue,
                         settle_recent)
+from .scanner import folder_snapshot
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +50,8 @@ BUILD_RETRY_MS = 50            # building waits this often while anything is bus
 RETURN_CHECK_MS = 10000        # a location that couldn't be reached is tried again this often
 RETURN_TAG = "returned"        # the books of a location that came back
 WATCH_LOST_TAG = "watch-lost"  # every book, after the watch overflowed or was refused
+SETTLE_RETRY_S = 10.0          # a folder still changing after its settle, again, or holding a
+                               # temporary file, is checked again this long after (round K)
 
 
 class ChangeCheck(QObject):
@@ -110,6 +114,14 @@ class ChangeCheck(QObject):
         self._settling = set()
         self._settled = []
         self._settled_lock = threading.Lock()
+        # Folders that didn't hold still: how many settles in a row, and when each is
+        # checked again (round K: none was checked again with only the main window showing,
+        # so a second save during the settle was never read).
+        self._unsettled = {}
+        self._retry_due = {}
+        self._retry_timer = QTimer(self)
+        self._retry_timer.setSingleShot(True)
+        self._retry_timer.timeout.connect(self._retry_tick)
         # Locations that couldn't be reached: their books were skipped, and are all checked
         # once a probe finds the location again. _probing: probes not yet answered.
         self._gone_locs = set()
@@ -343,7 +355,9 @@ class ChangeCheck(QObject):
 
     def _settle_then_reread(self, path):
         """A changed folder touched recently: snapshot it twice, RESCAN_SETTLE_S apart, on a
-        short thread; held still, it is re-read; still changing, the next pass tries again."""
+        short thread; held still, it is re-read; still changing, it is checked again
+        (_after_settle). A second event while it settles is left to this settle: a write
+        before its second snapshot makes it unsettled, so it is checked again."""
         if path in self._settling:
             return
         self._settling.add(path)
@@ -351,9 +365,57 @@ class ChangeCheck(QObject):
 
         def run():
             result = settle_recent([path], exts, stop=stop)
+            held = bool(result and result[0])
+            temp = False
+            if not held and result is not None:
+                snap = folder_snapshot(path, exts)
+                temp = bool(snap is not None and snap[2])
             with self._settled_lock:
-                self._settled.append((path, bool(result and result[0])))
+                self._settled.append((path, held, temp))
         threading.Thread(target=run, name="detail-settle", daemon=True).start()
+
+    def _after_settle(self, path, held, temp):
+        if held:
+            self._unsettled.pop(path, None)
+            logger.warning(f"[CHECK] {path!r} changed and held still: re-reading")
+            self.reread_now([path])
+            return
+        n = self._unsettled.get(path, 0) + 1
+        self._unsettled[path] = n
+        if n == 1 and not temp:
+            logger.warning(f"[CHECK] {path!r} still changing after the settle: checking again")
+            self.check_book(path)
+        else:
+            why = "holds a temporary file" if temp else f"still changing ({n} settles)"
+            logger.warning(f"[CHECK] {path!r} {why}: checking again in {SETTLE_RETRY_S:.0f}s")
+            self.check_later(path)
+
+    def check_later(self, path, seconds=SETTLE_RETRY_S):
+        """Check one book again after ``seconds`` (a folder still changing, or a re-read the
+        scanner skipped). An earlier time already set is kept."""
+        if self._stopped or not path:
+            return
+        due = self._clock() + seconds
+        self._retry_due[path] = min(due, self._retry_due.get(path, due))
+        self._arm_retry()
+
+    def _arm_retry(self):
+        if self._stopped or not self._retry_due:
+            self._retry_timer.stop()
+            return
+        wait = max(0.0, min(self._retry_due.values()) - self._clock())
+        self._retry_timer.start(int(wait * 1000))
+
+    def _retry_tick(self):
+        if self._stopped:
+            return
+        now = self._clock()
+        due = sorted(p for p, t in self._retry_due.items() if t <= now)
+        for p in due:
+            del self._retry_due[p]
+        if due:
+            self.check_books(due)
+        self._arm_retry()
 
     def _return_tick(self):
         """Try each location that couldn't be reached again, on the checker thread."""
@@ -419,6 +481,8 @@ class ChangeCheck(QObject):
             item = self._items.pop(path, None) if path is not None else None
             if path is not None and kind not in ("unreachable", "location"):
                 answered.append(path)
+            if kind in ("unchanged", "shifted", "unlistable"):
+                self._unsettled.pop(path, None)
             if kind == "unchanged":
                 if item is not None and data and data != item.stored_shape:
                     shifted.append((path, item.stored_sig, data, item.stored_sig))  # seed
@@ -429,6 +493,8 @@ class ChangeCheck(QObject):
                                 item.stored_sig if item is not None else data[0]))
             elif kind == "changed":
                 (copying if data else changed_now).append(path)
+                if not data:
+                    self._unsettled.pop(path, None)
             elif kind == "unreachable":
                 self._gone_locs.add(path)
                 if not self._return_timer.isActive() and not self._stopped:
@@ -446,11 +512,9 @@ class ChangeCheck(QObject):
             self._db.set_fingerprints(shifted)
         with self._settled_lock:
             settled, self._settled = self._settled, []
-        for path, held in settled:
+        for path, held, temp in settled:
             self._settling.discard(path)
-            if held:
-                logger.warning(f"[CHECK] {path!r} changed and held still: re-reading")
-                self.reread_now([path])
+            self._after_settle(path, held, temp)
         if changed_now:
             logger.warning(f"[CHECK] {len(changed_now)} changed book(s) to re-read")
             loaded = self._playing_path()
@@ -492,9 +556,13 @@ class ChangeCheck(QObject):
     # --- the scanner's answers --------------------------------------------------------------
 
     def _on_scan_result(self, result):
-        # A book skipped by its batch (changed again by the time it ran) is found by the
-        # next pass while it shows.
-        self.rereads.on_result(result)
+        # A book skipped by its batch (unreadable, or a temporary file in it by the time it
+        # ran) is checked again after SETTLE_RETRY_S: no pass may be coming (round K).
+        _reread, skipped = self.rereads.on_result(result)
+        for path in skipped:
+            logger.warning(f"[CHECK] {path!r}: its re-read was skipped; checking again in "
+                           f"{SETTLE_RETRY_S:.0f}s")
+            self.check_later(path)
 
     def _on_scan_finished(self, processed, cancelled):
         self.rereads.on_finished(processed, cancelled)
@@ -517,5 +585,7 @@ class ChangeCheck(QObject):
         self._view_timer.stop()
         self._build = None
         self._return_timer.stop()
+        self._retry_timer.stop()
+        self._retry_due.clear()
         self.rereads.clear()
         return self.checker.stop(timeout)

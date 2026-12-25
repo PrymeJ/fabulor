@@ -3,8 +3,10 @@ the passes turned off, so only the folder watch can find it. The REAL MainWindow
 real mpv (ao=null). Prints one line: RESULT <json> with the seconds of every case.
 
 Two modes:
-- ``synthetic N ROOT``: a scratch library of N one-file books under ROOT (HOME and the XDG
-  folders must already point into ROOT: tests/test_realapp_watch.py does that);
+- ``synthetic N ROOT [k]``: a scratch library of N one-file books under ROOT (HOME and the
+  XDG folders must already point into ROOT: tests/test_realapp_watch.py does that). With
+  ``k``, round K's cases instead of round J's (a second write while the first settles or is
+  re-read, a leftover temporary file), all with only the main window showing;
 - ``library LOC``: the database and config in the scratch HOME are a COPY of Pryme's (see
   tools/watch_latency.sh); LOC is a scratch folder holding copied book folders. LOC is added
   as a location and scanned, its books are the only ones edited (every write is checked to
@@ -31,6 +33,7 @@ AUDIO = (".mp3", ".m4b", ".m4a", ".flac")
 LIMIT_S = 6.0
 WAIT_S = 20.0                 # a case gives up after this (and fails the limit)
 SLOW_S = 10.0                 # the slow write's length
+HOLD_S = 4.0                  # round K: a re-read held between reading and writing
 
 
 def audio_files(folder):
@@ -58,6 +61,32 @@ def main():
     from fabulor.library.change_check import ChangeCheck
     ChangeCheck.start_passes = lambda self: None
     ChangeCheck.start_launch_pass = lambda self: None
+    round_k = mode == "synthetic" and sys.argv[4:5] == ["k"]
+    # Round K: settles counted per folder, and one re-read held after reading its files and
+    # before writing them (hold_reread names the folder), so a save can land in between.
+    settles = {}
+    real_settle = ChangeCheck._settle_then_reread
+
+    def counting_settle(self, path):
+        if path not in self._settling:
+            settles[path] = settles.get(path, 0) + 1
+        return real_settle(self, path)
+    ChangeCheck._settle_then_reread = counting_settle
+    import threading as _threading
+
+    from fabulor.library.scanner import ScannerWorker as _SW
+    hold_reread = {"path": None, "started": _threading.Event()}
+    real_extract = _SW._extract
+
+    def holding_extract(self, db_, book_dirs, known_paths, reread):
+        result = real_extract(self, db_, book_dirs, known_paths, reread)
+        target = hold_reread["path"]
+        if target and target in {str(d) for d in book_dirs} and target in reread:
+            hold_reread["path"] = None
+            hold_reread["started"].set()
+            time.sleep(HOLD_S)
+        return result
+    _SW._extract = holding_extract
 
     from fabulor.logger_setup import setup_logging
     setup_logging()
@@ -318,6 +347,104 @@ def main():
         pm._open_stats_flow()
         wait_until(lambda: mw.stats_panel.isVisible() and not pm.is_any_panel_animating(), 5)
         settle(0.5)
+
+    def thumb_bytes(book):
+        b = db.get_book(book)
+        try:
+            with open(b.cover_path, "rb") as fh:
+                return fh.read()
+        except (OSError, TypeError, AttributeError):
+            return None
+
+    def write_cover(book, rgb):
+        from PIL import Image
+        path = os.path.join(book, "cover.jpg")
+        check_ours(path)
+        Image.new("RGB", (300, 300), rgb).save(path, "JPEG")
+        return time.monotonic()
+
+    def record(case, end, ok_now):
+        got = wait_until(ok_now, WAIT_S, 10)
+        out["cases"][case] = {"db_s": round(time.monotonic() - end, 2) if got else None,
+                              "shown_s": None}
+
+    if round_k:
+        for how in ("inplace", "replace"):
+            # A second save 0.5, 1, 1.5 or 2 s after the first.
+            for gap in (0.5, 1.0, 1.5, 2.0):
+                book = pick()
+                edit(book, how, new_title())
+                settle(gap)            # the app runs meanwhile, as with a save from outside
+                title = new_title()
+                end = edit(book, how, title)
+                record(f"second_save_{gap}s|{how}", end, lambda: db_title(book) == title)
+                settle(0.5)
+        # Tags saved, then a cover written 1 or 1.5 s later.
+        for i, gap in enumerate((1.0, 1.5)):
+            book = pick()
+            before = thumb_bytes(book)
+            title = new_title()
+            edit(book, "inplace", title)
+            settle(gap)            # the app runs meanwhile, as with a save from outside
+            end = write_cover(book, (200, 40 * i, 90))
+            record(f"tags_then_cover_{gap}s", end,
+                   lambda: db_title(book) == title and thumb_bytes(book) not in (None, before))
+            settle(0.5)
+        # A save while that book is being re-read: its re-read held for HOLD_S after reading
+        # its files, the second save made during the hold.
+        for how in ("inplace", "replace"):
+            book = pick()
+            hold_reread["path"], hold_reread["started"] = book, _threading.Event()
+            edit(book, how, new_title())
+            started = wait_until(hold_reread["started"].is_set, WAIT_S, 10)
+            settle(0.5)
+            title = new_title()
+            end = edit(book, how, title)
+            record(f"save_during_reread|{how}", end, lambda: db_title(book) == title)
+            out["cases"][f"save_during_reread|{how}"]["held"] = started
+            hold_reread["path"] = None
+            settle(0.5)
+        # A leftover temporary file (older than the abandoned limit): no hold-up.
+        from fabulor.library.scanner import ABANDONED_TEMP_S
+        book = pick()
+        left = os.path.join(book, ".01.mp3.tmp")
+        check_ours(left)
+        with open(left, "wb") as fh:
+            fh.write(b"x" * 1000)
+        old = time.time() - ABANDONED_TEMP_S - 60
+        os.utime(left, (old, old))
+        settle(1.0)
+        title = new_title()
+        end = edit(book, "inplace", title)
+        record("leftover_temp_file", end, lambda: db_title(book) == title)
+        os.unlink(left)
+        settle(0.5)
+        # A temporary file still being written: not held, so checked again every 10 s,
+        # not every 2 s. Counted over 25 s, then the file goes and the book is read.
+        book = pick()
+        fresh = os.path.join(book, ".01.mp3.tmp")
+        check_ours(fresh)
+        with open(fresh, "wb") as fh:
+            fh.write(b"x" * 1000)
+        title = new_title()
+        settles.pop(book, None)
+        edit(book, "inplace", title)
+        settle(25.0)
+        n_settles = settles.get(book, 0)
+        early = db_title(book) == title
+        os.unlink(fresh)
+        end = time.monotonic()
+        got = wait_until(lambda: db_title(book) == title, 30, 20)
+        out["cases"]["fresh_temp_file"] = {
+            "db_s": None, "shown_s": None, "settles_in_25s": n_settles,
+            "read_while_temp": early,
+            "after_temp_gone_s": round(time.monotonic() - end, 2) if got else None}
+        out["limit_s"] = LIMIT_S
+        out["reported"] = w.reported
+        print("RESULT " + json.dumps(out), flush=True)
+        mw.close()
+        settle(0.5)
+        os._exit(0)
 
     # The far-off-screen book: at one end of the title order, the view at the other.
     for how in ("replace", "inplace"):

@@ -364,7 +364,12 @@ class RereadQueue:
 
     The app calls ``pump`` on a timer, and ``on_result``/``on_finished`` from the scanner's
     small-scan signals. ``on_result`` returns the paths a batch answered, (reread, skipped):
-    a skipped book changed again or has a copy in progress; the next pass finds it again."""
+    a skipped book can't be read or has a copy in progress; the change check checks it again.
+
+    A book asked for while its batch runs is read again once that batch has answered it
+    (round K): the scanner takes a book's fingerprint before reading its files, so a save
+    landing during the read would otherwise leave the book read before the save, and no
+    event would come to check it again."""
     BATCH = 20
 
     def __init__(self, scanner, batch=None):
@@ -373,8 +378,10 @@ class RereadQueue:
         self._paths = deque()
         self._waiting = set()
         self._in_flight = set()
+        self._again = set()             # in flight, and asked for again meanwhile
 
     def add(self, paths, front=False):
+        self._again.update(p for p in paths if p in self._in_flight)
         new = [p for p in paths if p not in self._waiting and p not in self._in_flight]
         if front:
             for p in reversed(new):
@@ -409,6 +416,12 @@ class RereadQueue:
         reread = [p for p in result.get("reread", []) if p in self._in_flight]
         skipped = [p for p in result.get("reread_skipped", []) if p in self._in_flight]
         self._in_flight -= set(reread) | set(skipped)
+        again = [p for p in reread if p in self._again]
+        self._again -= set(reread) | set(skipped)
+        if again:
+            logger.warning(f"[CHECK] {len(again)} book(s) asked for during their re-read: "
+                           f"re-reading again")
+            self.add(again, front=True)
         return reread, skipped
 
     def on_finished(self, _processed, cancelled):
@@ -417,6 +430,7 @@ class RereadQueue:
         if not self._in_flight:
             return
         left, self._in_flight = sorted(self._in_flight), set()
+        self._again -= set(left)
         if self._scanner.is_full_scan_running():
             return
         self.add(left, front=True)
@@ -431,8 +445,10 @@ class RereadQueue:
         self._paths = deque(p for p in self._paths if p not in paths)
         self._waiting -= paths
         self._in_flight -= paths
+        self._again -= paths
 
     def clear(self):
         self._paths.clear()
         self._waiting.clear()
         self._in_flight.clear()
+        self._again.clear()

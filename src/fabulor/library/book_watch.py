@@ -221,6 +221,9 @@ class BookWatcher(QObject):
 
     changed = Signal(list)
     lost = Signal(str)
+    # The first resync has ended: every folder that could be watched is (round K: the
+    # launch pass starts then, so a file changed after its check is seen by its watch).
+    ready = Signal()
 
     def __init__(self, backend, wanted, clock=time.monotonic, parent=None):
         super().__init__(parent)
@@ -239,15 +242,26 @@ class BookWatcher(QObject):
         self._pending = {}            # folder -> time of its last event
         self.resyncs = 0              # finished resyncs (tests wait on it)
         self.reported = 0             # folders reported
+        self._ready_sent = False
 
     # --- the main thread ------------------------------------------------------------------
 
     def start(self):
-        if self._thread is not None or self._backend is None or self._stopping:
-            return
+        """Start watching. Returns True if a thread runs (``ready`` follows), False if there
+        is nothing to watch with (no backend) or it was stopped."""
+        if self._thread is not None:
+            return True
+        if self._backend is None or self._stopping:
+            return False
         self._resync = True
         self._thread = threading.Thread(target=self._run, name="book-watch", daemon=True)
         self._thread.start()
+        return True
+
+    def _send_ready(self):
+        if not self._ready_sent:
+            self._ready_sent = True
+            self.ready.emit()
 
     def resync(self):
         """The set of book folders may have changed: books added, moved, relinked, deleted
@@ -303,6 +317,7 @@ class BookWatcher(QObject):
                 self._report_due()
         except Exception:
             logger.exception("[WATCH] the watch thread failed")
+            self._send_ready()
             self.lost.emit("the watch thread failed")
 
     def _take(self, events):
@@ -335,6 +350,7 @@ class BookWatcher(QObject):
             wanted = set(self._wanted())
         except Exception:
             logger.exception("[WATCH] couldn't read the book folders")
+            self._send_ready()
             return
         with self._lock:
             stale = self._watched - wanted
@@ -367,6 +383,7 @@ class BookWatcher(QObject):
             else:
                 self._absent.add(folder)
         self.resyncs += 1
+        self._send_ready()
         took = time.perf_counter() - t0
         if added or stale or newly_refused:
             logger.warning(f"[WATCH] resync: {len(self._watched)} watched (+{added}, "

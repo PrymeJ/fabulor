@@ -4001,11 +4001,19 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         elif self._check_quiet_since is None:
             self._check_quiet_since = now
         elif now - self._check_quiet_since >= _CHANGE_CHECK_QUIET_S:
-            self.change_check.start_launch_pass()
-            self.change_check.start_passes()
-            self.book_watcher.start()
+            # The watch first (round K): the launch pass starts once every book folder has
+            # its watch, so a file changed after its folder was checked is still seen.
+            # Connected before start(): a small library's resync can end at once.
+            self.book_watcher.ready.connect(self._start_change_check_passes)
+            if not self.book_watcher.start():
+                self._start_change_check_passes()
             return
         QTimer.singleShot(200, self._maybe_start_change_check)
+
+    def _start_change_check_passes(self):
+        """Once per launch (start_launch_pass and start_passes do nothing a second time)."""
+        self.change_check.start_launch_pass()
+        self.change_check.start_passes()
 
     def _start_folder_watch(self, held):
         """Watch every scan location's root. ``held``: their events wait for release() (the

@@ -1,3 +1,22 @@
+## Session Summary — 2026-12-26 Session 1 — round K: a second write during the settle
+
+Branch `feature/book-identity`. Report: `review/Report_261225_book_watch.md` section 8.
+
+- **The bug (Pryme's find):** a second save 0.5-2 s after the first, or a cover written 1-1.5 s
+  after a tag save, was never read with only the main window showing. Its event was dropped
+  while the folder settled, the settle ended unsettled, and no pass came.
+- **Fixed:** an unsettled folder is checked again, at once the first time and every 10 s after
+  that (`SETTLE_RETRY_S`), or 10 s from the start if it holds a temp file. A re-read the scanner
+  skipped is checked again after 10 s. `RereadQueue.add` for a book in flight was a real loss (the
+  scanner fingerprints before reading); such a book is now read again after its batch. The launch
+  pass waits for the new `BookWatcher.ready`.
+- **Real-app tests, passes off:** every case 2.5-4.2 s at 20 and 5,000 books. The same driver on
+  the round J code lost 11 of the 12 two-write cases. A first run slept on the main thread
+  between saves, which merged the two events (every gap read 2.2 s); fixed in the driver.
+- **Flaky test:** `test_building_a_pass_of_5000_books_takes_short_steps` counts pages per step
+  under a fake step clock.
+- **Full suite:** 1608 passed, 2 skipped (the completer popup; the FABULOR_SCALE measurement).
+
 ## Session Summary — 2026-12-25 Session 3 — round J: the book-folder watch
 
 Branch `feature/book-identity`. Report: `review/Report_261225_book_watch.md`.

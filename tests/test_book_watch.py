@@ -257,3 +257,38 @@ def test_a_watcher_stopped_before_it_starts_never_starts(app):
     w.stop()
     w.start()
     assert w._thread is None and be.added == []
+
+
+def test_ready_comes_once_every_folder_has_its_watch(app):
+    """Round K: the launch pass waits for this, so a file changed after its folder was
+    checked is still seen by the folder's watch."""
+    be = FakeBackend()
+    w, got, lost = _watcher(["/l/A", "/l/B"], be)
+    ready = []
+    w.ready.connect(lambda: ready.append(set(be.watched)))
+    assert w.start() is True
+    assert pump(2, lambda: ready)
+    assert ready == [{"/l/A", "/l/B"}]
+    w.resync()
+    assert pump(2, lambda: w.resyncs >= 2)
+    pump(0.1)
+    assert len(ready) == 1, "only after the first resync"
+    w.stop()
+
+
+def test_ready_comes_even_if_the_book_folders_cant_be_read(app):
+    def wanted():
+        raise RuntimeError("no database")
+    w = BookWatcher(FakeBackend(), wanted)
+    ready = []
+    w.ready.connect(lambda: ready.append(1))
+    w.start()
+    assert pump(2, lambda: ready)
+    w.stop()
+
+
+def test_start_says_whether_ready_will_come(app):
+    assert BookWatcher(None, lambda: []).start() is False
+    w = BookWatcher(FakeBackend(), lambda: [])
+    w.stop()
+    assert w.start() is False

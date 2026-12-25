@@ -42,7 +42,9 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
   on screen (tested to 5000 books, passes off). Live-check: retag a book in Fabricator with
   Book Detail open on it (unlocked, then locked: the notice), with the Library open, and with
   everything closed; and that slides look as before. The passes (round H, `f5f8e01`) stay as
-  the safety net, now at 5 x their checking time.
+  the safety net, now at 5 x their checking time. Round K (2026-12-26, report section 8) adds:
+  save twice 0.5-2 s apart with everything closed, and retag then replace the cover 1-1.5 s
+  later; both should land within about 4 s.
 - [2026-12-25] Round J leftovers: no Windows backend yet (only the passes there); a network
   drive edited from another computer is seen only by the passes (up to about 25 s at 5000
   books on a slow drive, report section 6); 30 real books changed at once took 5.5 s of the
