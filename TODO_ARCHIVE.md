@@ -5,6 +5,33 @@ list scannable. Kept, not deleted, per the project's normal practice of not thro
 that isn't fully duplicated in NOTES.md/SESSION.md/a commit message. Order is the same relative
 order these entries had in TODO.md before the split (2026-07-30).
 
+- [2026-12-28, CLOSED] `feature/book-identity` merged into `main` as `73876ea` (`--no-ff`; the
+  state before it is tagged `pre-book-identity`), after Pryme's final live test passed. The merge
+  entry and the three live-check entries (round I item 1, rounds J and K, the seven fixes of
+  2026-12-24) follow.
+  - [2026-12-25] **Merge `feature/book-identity` into `main`: prepared, not done.** Report:
+    `review/Report_261225_merge_to_main.md` (release notes, every data change, trials on copies
+    of the library, going back to `main`, the trial merge). Pryme's call after the live checks
+    below; `--no-ff` or fast-forward both work. After going back to `main` and returning, a Full
+    scan is needed to restore three multi-file titles `main` rewrites (report section 4).
+  - [2026-12-25] Round I item 1, a re-read during an inline edit (`94c401f`): live-check Esc
+    (header shows the file's new title), saving another field (file's change kept, book locked,
+    no notice), and saving the same field the file changed (your text, notice with the file's
+    value).
+  - [2026-12-25] **Round J, the book-folder watch** (`review/Report_261225_book_watch.md`): every
+    book folder is watched (inotify); a changed book is re-read within about 2.5-3 s whatever is
+    on screen (tested to 5000 books, passes off). Live-check: retag a book in Fabricator with
+    Book Detail open on it (unlocked, then locked: the notice), with the Library open, and with
+    everything closed; and that slides look as before. The passes (round H, `f5f8e01`) stay as
+    the safety net, now at 5 x their checking time. Round K (2026-12-26, report section 8) adds:
+    save twice 0.5-2 s apart with everything closed, and retag then replace the cover 1-1.5 s
+    later; both should land within about 4 s.
+  - [2026-12-24] Seven fixes from Pryme's live checks are pushed but not yet live-tested (see
+    SESSION.md 2026-12-24 Session 1): Rescan right after an edit says "1 changed"; Book Detail
+    shows re-reads and keeps its cover; a replaced cover reaches
+    the Library closed, open and after a Full scan; the loaded book's row waits for the pointer;
+    the "Cancel scan" tooltip stays above the banner through a Full scan (checked offscreen
+    only).
 - [2026-12-25, CLOSED] Fixed on `feature/book-identity` (`e459964`, 2026-12-24): a changed cover
   reaches the Library closed, open and after a Full scan. Original entry follows.
   - [2026-09-17, SEQUENCED behind the ID refactor 2026-09-18] POSSIBLE BUG, needs repro: changing a

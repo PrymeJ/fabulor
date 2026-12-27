@@ -1,7 +1,8 @@
 # Merging `feature/book-identity` into `main`: release notes, data changes, trials
 
 Written 2026-12-25 (round I, item 2), describing `feature/book-identity` at `94c401f` (the
-inline-edit fix) plus the docs and tool commits of the same round. Nothing was merged.
+inline-edit fix) plus the docs and tool commits of the same round. Nothing was merged
+then; merged on 2026-12-28 as `73876ea`, with rounds J and K (`Report_261225_book_watch.md`) added.
 
 **In short:** the merge is clean (`main` has no commits since the branch left it, at
 `c2eee33`, 2026-11-18). A Full scan on a copy of today's library changed one value, a year you

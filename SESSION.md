@@ -1,3 +1,20 @@
+## Session Summary — 2026-12-28 Session 1 — `feature/book-identity` merged into `main`
+
+- **Merged** as `73876ea`, `--no-ff`, after Pryme approved round K and the final live test passed.
+  `main` was still at `c2eee33`, now tagged `pre-book-identity`; the merged files are identical to
+  the branch at `1015668`. To undo it as one: `git revert -m 1 73876ea` (what going back costs:
+  `review/Report_261225_merge_to_main.md` section 4).
+- **Full suite on `main`**, real-app tests included: 1608 passed, 2 skipped (the completer popup;
+  the FABULOR_SCALE measurement).
+- The merge was made in a temporary worktree, so Pryme's running app (under `entr`) never ran the
+  old code on the upgraded library.
+- **Closed in TODO.md:** the merge entry and the live checks of rounds I, J and K and of the seven
+  fixes of 2026-12-24 (in TODO_ARCHIVE.md). Still open: the watch's leftovers and the tooltip test
+  that fails when run alone.
+- **Removed:** local branches `book-identity-passes-connection` (`c49a6fc`) and
+  `book-identity-passes-connection-2` (`99e6402`). The trial worktree, `merge-trial-261225` and the
+  trial copies were already gone. `feature/book-identity` is kept.
+
 ## Session Summary — 2026-12-26 Session 1 — round K: a second write during the settle
 
 Branch `feature/book-identity`. Report: `review/Report_261225_book_watch.md` section 8.
