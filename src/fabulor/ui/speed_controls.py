@@ -176,18 +176,18 @@ class SpeedControlsPanel(QWidget):
         layout.addStretch()
 
     def _on_preset_clicked(self, value):
-        self.set_speed(value, getattr(self.parent(), 'current_file', None))
+        self.set_speed(value, getattr(self.parent(), '_current_book_id', lambda: None)())
         self.close_requested.emit()
 
-    def set_speed(self, value, current_file=None, save=True):
+    def set_speed(self, value, book_id=None, save=True):
         """Applies speed to engine, config, and signals UI change."""
         if self.player:
             try:
                 self.player.speed = value
             except (ShutdownError, AttributeError, SystemError):
                 return
-            if save and current_file:
-                self.config.set_book_speed(current_file, value)
+            if save and book_id is not None:
+                self.config.set_book_speed(book_id, value)
             self.speed_changed.emit(value)
 
     @staticmethod

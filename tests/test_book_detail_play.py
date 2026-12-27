@@ -103,10 +103,15 @@ def _requesting_mw(monkeypatch, current_file):
     mw.selected = []
 
     def select(path):
+        # Since 2026-12-22 the selection returns whether it switched (a book that can't be
+        # opened starts the failed-open retry instead), and _on_book_play_requested waits
+        # for panels only when it did.
         mw.selected.append(path)
         if path != mw.current_file:
             mw._switch.begin(100, None)
             mw.current_file = path
+            return True
+        return False
     mw._on_book_selected_from_library = select
     settled = []
     mw.panel_manager = type("PM", (), {
@@ -133,7 +138,7 @@ def test_play_request_that_does_not_switch_does_not_wait(monkeypatch, tmp_path, 
     current = str(book) if case == "already_loaded" else "/other.m4b"
     mw, queued, settled = _requesting_mw(monkeypatch, current)
     if case == "missing_file":
-        mw._on_book_selected_from_library = lambda p: mw.selected.append(p)
+        mw._on_book_selected_from_library = lambda p: mw.selected.append(p) or False
     MainWindow._on_book_play_requested(mw, str(book))
     assert mw.selected == [str(book)]       # the existing early returns still run
     assert not mw._switch.waits_for_panels and queued == []

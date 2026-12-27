@@ -353,6 +353,32 @@ def install(app, window: QWidget) -> AppTooltip:
     return tip
 
 
+def tooltip_widget():
+    """The AppTooltip, or None before install()."""
+    return _instance
+
+
+def raise_overlay(widget: QWidget):
+    """Raise an overlay (the status banner) without covering the tooltip: only when some
+    visible sibling other than the tooltip is above it, and the tooltip is lifted back on
+    top afterwards. A raise_() on every banner update put the banner above a tooltip shown
+    from inside it ("Cancel scan" flickered on each progress message, 2026-12-24)."""
+    parent = widget.parentWidget()
+    if parent is None:
+        widget.raise_()
+        return
+    siblings = [c for c in parent.children() if isinstance(c, QWidget)]
+    try:
+        above = siblings[siblings.index(widget) + 1:]
+    except ValueError:
+        return
+    if not any(c.isVisible() and c is not _instance for c in above):
+        return
+    widget.raise_()
+    if _instance is not None and _instance.isVisible() and _instance.parentWidget() is parent:
+        _instance.raise_()
+
+
 def show_text(text: str, source: QWidget, global_pos: QPoint | None = None):
     """For code that showed tooltips by hand. Falls back to Qt's QToolTip
     when not installed (tests, other windows)."""

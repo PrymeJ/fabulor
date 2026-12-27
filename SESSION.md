@@ -1,3 +1,629 @@
+## Session Summary — 2026-12-26 Session 1 — round K: a second write during the settle
+
+Branch `feature/book-identity`. Report: `review/Report_261225_book_watch.md` section 8.
+
+- **The bug (Pryme's find):** a second save 0.5-2 s after the first, or a cover written 1-1.5 s
+  after a tag save, was never read with only the main window showing. Its event was dropped
+  while the folder settled, the settle ended unsettled, and no pass came.
+- **Fixed:** an unsettled folder is checked again, at once the first time and every 10 s after
+  that (`SETTLE_RETRY_S`), or 10 s from the start if it holds a temp file. A re-read the scanner
+  skipped is checked again after 10 s. `RereadQueue.add` for a book in flight was a real loss (the
+  scanner fingerprints before reading); such a book is now read again after its batch. The launch
+  pass waits for the new `BookWatcher.ready`.
+- **Real-app tests, passes off:** every case 2.5-4.2 s at 20 and 5,000 books. The same driver on
+  the round J code lost 11 of the 12 two-write cases. A first run slept on the main thread
+  between saves, which merged the two events (every gap read 2.2 s); fixed in the driver.
+- **Flaky test:** `test_building_a_pass_of_5000_books_takes_short_steps` counts pages per step
+  under a fake step clock.
+- **Full suite:** 1608 passed, 2 skipped (the completer popup; the FABULOR_SCALE measurement).
+
+## Session Summary — 2026-12-25 Session 3 — round J: the book-folder watch
+
+Branch `feature/book-identity`. Report: `review/Report_261225_book_watch.md`.
+
+- **Probe first:** inotify (ctypes) on `/mnt/DriveD` (NTFS over FUSE) reported a temp file renamed
+  over, an in-place mutagen save, a cover rewritten or renamed over, Fabricator's save sequence
+  run on a copy, a deleted file and a 10 s write (at its end), all within 0.12 s.
+- **Built:** `library/book_watch.py` (`BookWatcher`, `WatchBackend`, `InotifyBackend`): every
+  book folder watched on its own thread; events go to `ChangeCheck.check_books()`; resyncs after
+  scans, location changes and a location found again; overflow or refused watches check every
+  book once. `PASS_FACTOR` 50 -> 5, counting only time spent checking (`checking_time()` on the
+  checker). Bug found by its unit test: the thread read no events while adding watches was
+  paused; now it keeps reading, and unpausing wakes it.
+- **Tests:** `tests/test_book_watch.py` (13), `tests/test_realapp_watch.py` at 20/500/5000 books,
+  passes off: 2.4-2.9 s every case, any size. On a copy of Pryme's library with 31 copied books
+  on DriveD (`tools/watch_latency.sh`): 2.4-3.4 s, 30 books at once 5.5 s.
+- **Slides** (4 s variant, 30 per cell): not worse.
+- During the slide run Pryme saved a real book (Death in Spring, `.m4b` and `.jpg`, 22:05).
+  His running Fabulor, restarted by `entr` onto this tree, saw it 0.3 s after the write and
+  re-read it 2.2 s later.
+- The DriveD scratch copies (`/mnt/DriveD/fabulor_probe_scratch`, 3.2 GB) were deleted at
+  Pryme's word, after checking it was a real folder with no links inside.
+- Full suite from the start, after the two old-rule tests were updated: 1599 passed, 2
+  skipped (the completer-popup test, which can't show a popup here, and the 5000-book scale
+  measurement, which runs only with FABULOR_SCALE).
+
+## Session Summary — 2026-12-25 Session 2 — round I: re-read during an edit, merge preparation
+
+Branch `feature/book-identity`.
+
+- **A re-read during an inline edit was dropped** (`94c401f`, Pryme's two reproductions):
+  `on_book_reread` returned while editing and nothing applied it later. Now the panel
+  remembers it: Esc applies it; a save writes only the fields Pryme changed and takes the rest
+  from the database as it is now, then locks and refreshes the header. If the file changed the
+  field being saved, his text wins and the notice shows the file's value. The typed text is
+  never replaced; the cover and duration update during the edit. New
+  `db.get_file_values`/`raise_tag_notice_fields`; 8 tests, 5 of them fail on the old panel.
+- **Merge prepared, not merged:** `review/Report_261225_merge_to_main.md`. Trials with
+  `tools/merge_trial.sh` on copies (scratch HOME/XDG, deletes outside refused, book folders
+  listed unchanged): today's library + Full scan changed one value, The Broom of the System's
+  year (unlocked by Pryme at 01:07; the file says 2010). The 2026-11-18 backup upgraded with
+  all 940 per-book keys converted to identical values, no position, session, finished date or
+  tag lost; `main`'s own Full scan of the same backup, as a control, would have duplicated 19
+  moved books. `main` opens the result and loses per-book speed/EQ/balance, the launch book
+  and three multi-file titles (stay until a Full scan after returning; checked). Trial merge:
+  no conflicts; full suite 1582 passed, 2 skipped.
+- TODO: the closed identity, watch, change-aware scan, cover and stale-rows entries moved to
+  TODO_ARCHIVE.md; new entries for the merge decision, round I's live check and a
+  `book_copy_candidates` screen. README and CLAUDE.md's What's Built brought up to date.
+
+## Session Summary — 2026-12-25 Session 1 — round H: the passes connected
+
+Branch `feature/book-identity`.
+
+- **The pause covers the blur** (`3b92236`): `_change_check_should_wait` used `_ui_busy()`,
+  whose panel check leaves `blur_animation` out, so the checker ran through every blur
+  (Pryme's find). It now also asks `_any_panel_animating()`; `_ui_busy()` is unchanged for the
+  launch scan and the preloader. Real-app test: 51 folders checked during the blur without the
+  fix, none with it.
+- **Cheap pass starts** (`7785778`): view_changed() waits for the slide's finished handlers to
+  return and for nothing to animate; a pass is built from paged reads in slices of about 1 ms
+  (2 ms in the third run; made smaller after, as 2 ms steps reached 3.4-6.8 ms at 5000 books),
+  holding while anything is busy; `open_check.LocationIndex` replaces commonpath per book and
+  location (same results, checked against 3000 random location sets).
+- **Multi-file titles** (`1a74b54`): only files that could be read decide; FILE_RULES 4.
+- **Third frame run** (`f79e4f3`): slides only, blur on, gaps split into sliding / blurring /
+  still, close after 0.3 s or 4 s. Sliding and blurring within the off / off-again variation,
+  so the passes are **connected** (`f5f8e01`, one revertable commit). An open Stats panel has
+  a 40 ms gap in its still phase with or without the check (not looked into).
+- **Full suite after connecting:** the 5000-book launch-pass scenario counted 26 changed
+  instead of 600, because the passes now checked those books first at its control slide; the
+  scenario now keeps the passes out. The step-time unit test failed twice on wall time in loaded runs
+  (a 13.8 ms step; then a 3.1 ms median, against 1.4 ms alone); it now compares each step with
+  building the whole pass at once in the same process (about 32 ms: median step under a
+  tenth, longest under a third).
+
+## Session Summary — 2026-12-24 Session 4 — round G: whole-book lock, multi-file titles, tag years, the frame-gap re-run
+
+Branch `feature/book-identity`.
+
+- **The lock covers the whole book** (`eb86dd7`): a title-only lock on The Golden Notebook let
+  a later author tag change replace the author with no notice. Title, author, narrator and year
+  now lock together (`set_metadata_locks(path, locked)`), a startup migration evens out mixed
+  rows, "Use file's" leaves the book locked, and `reparse_library` keeps both title and author
+  of a locked book. New `books.file_rules` (the reading-rules version behind `file_*`): 0 =
+  never read since the columns came (silent), current = a tag appearing or changing raises the
+  notice, older = stored silently once, so a rule change never raises one.
+- **Multi-file titles** (`6f64701`): several files with one title tag → that title; differing or
+  partly missing → the album tag if all files that have one agree; else the folder name. Dry
+  run on a read-only open of Pryme's library (`tools/multi_file_title_dryrun.py`): 13 of 16
+  multi-file books would change title, 11 of them locked (they keep theirs).
+- **Tag years 1000-2100** (`4607d40`), so 1726 and 1605 are read.
+- **Change check pauses at once** (`0f95238`): any panel slide, blur, theme fade, book switch
+  or reload pauses the checker thread the moment it starts, not at the next 100 ms tick.
+- **Frame-gap report corrected and re-run** (`98c3a4a`): the first run's 392 ms was the probe
+  shuffling the cover theme (Pryme's split). The second run (theme in blocks, passes started as
+  the app would) finds switches unaffected and slides worse (median worst gap +10-15 ms), so
+  the passes stay unconnected; the connection is local branch
+  `book-identity-passes-connection-2`. Half-measured lead in TODO.md. During the run The
+  Golden Notebook's files changed on disk at 23:22 with Fabricator open.
+
+## Session Summary — 2026-12-24 Session 3 — round F: notice locks, passes (not connected), fingerprint relink
+
+Branch `feature/book-identity`.
+
+- **Library search** (`ef423ff`): `[LIBRARY-ROWS]`'s model step grew from 1-2 ms to 30-42 ms
+  because Pryme's config keeps the search `test`, and every Library update re-ran the
+  per-character diacritic matcher over 470 books × 3 fields. A plain query now takes one
+  substring test on a cached fold (offscreen, as a ratio: about 17 ms → 2-3 ms per update).
+- **The notice and the lock** (`be84255`): the lock and the notice vanished after an author
+  edit because the save icon turns into the lock icon in the same spot. A double-click's second
+  click on save, or a click after typing a field back to its original, unlocked every field,
+  and the notice went with it. Reproduced before the fix. While a notice waits, the lock is
+  dimmed and ignored (click and K); an edit of the noticed field answers it for that field;
+  `[META-LOCKS]` logs every lock and notice change with its trigger.
+- **Fingerprint relink** (`8aa3597`): before the duration-and-name rule, an identical readable
+  fingerprint unique both ways is the same book. The spec argued only against requiring a
+  fingerprint; section 8 updated.
+- **Passes over what is visible** (`08866f2`): built, with the 30 s
+  limit, the 3 s Book Detail poll and `reread_settled` removed, and the watcher's 10-minute
+  re-check kept only for books that arrived. **Not connected:** the live measurement
+  (`review/Report_261224_change_check_frame_gaps.md`) found multi-file switches with the cover
+  theme off going from 33-39 ms to 392 ms median worst gap. The connection is `c49a6fc` on
+  local branch `book-identity-passes-connection`. Until it lands, Book Detail doesn't update
+  while it stays open.
+- **Closed Library** (`fb319e8`): only re-read books now update their own rows; no full
+  refresh, no state pass (which restyled `content_container`).
+
+## Session Summary — 2026-12-24 Session 2 — missing locations, and the file-details notice
+
+Branch `feature/book-identity`.
+
+- **The change check never finished with a location missing** (`83aad02`): skipped books are
+  reported, and a missing location is probed every 10 s and its books checked when it returns.
+  Real-app scenario `check_location_returns`.
+- **Step 6, the locked-field notice:** planned (`review/Plan_261224_locked_field_notice.md`),
+  then Pryme's design replaced the layout and a look-only preview was built
+  (`tools/preview_file_notice.py`, scratch library only). After Pryme tried it (switching and
+  fades approved), round 2:
+  - the notice sat at (0, 0, 640, 38) over the title on the first opening after launch: it
+    followed the hidden tag strip's Move/Resize events, which Qt holds back. Now one stacked
+    slot holds both; tests read geometry with no `grab()`, which had hidden it;
+  - new wording, "Use file's"/"Keep mine" as real buttons; changed fields marked by a 2 px bar
+    in the cover gap instead of accent text;
+  - colours by measured contrast in every theme and cover-art themes (fallback lists in the
+    plan);
+  - the database part: five `books` columns, the notice worked out in both upserts through one
+    shared SQL fragment, Book Detail fed from it. Tests on real tagged MP3s, including the
+    `main` branch's code opening the migrated library.
+- A VS Code crash left an old session running; its leftover `git stash pop` and mine applied an
+  unrelated August stash to two files, undone with `git checkout HEAD --` (the stashes are
+  intact).
+
+## Session Summary — 2026-12-24 Session 1 — fixes from Pryme's live checks of the change check
+
+Branch `feature/book-identity`, all pushed. Covers two rounds of fixes found in the real app:
+three on the evening of 2026-12-23 after Session 5, and four today. Each fix has its own commit
+and a real-app test shown to fail without it; the four today use books with real embedded
+cover art (`set_tags`/`cover_jpeg`/`colour_of` in `tests/realapp_driver.py`). The full suite
+passed before the push.
+
+**2026-12-23 evening (`532a29a`, `ba58337`, `e6d5d52`):**
+- A Rescan right after a tag edit said "1 still copying". A Rescan now snapshots its recently
+  touched folders twice, 2 s apart (`freshness.settle_recent`, one wait for all of them): a
+  folder that held still with no temporary file is re-read and counted as changed, and its
+  re-read is left unsettled so the watcher still re-checks it (`result["recent"]`,
+  `RereadQueue.add(unsettled=)`). The launch pass and single-book check are unchanged.
+- Book Detail showed old values after a re-read unless its book was the loaded one
+  (`MainWindow._on_detail_book_reread`).
+- A re-read of the loaded book re-sorted an open Library at once, moving the row under a
+  moving pointer ("Book 518" became "Book 519"). With the Library open the queued row update
+  now handles it.
+- Also: a stray local `import shutil` in the test driver had broken five earlier real-app
+  scenarios since step 4 (`667be3c`); I pushed once before reading the suite's result.
+
+**Today (`7eb7d4e`, `e459964`, `2843066`, `63fbfdf`):**
+- **Book Detail lost its cover after a re-read:** `on_book_reread` passed the folder to
+  `_refresh_header_cover`, which wants an image file. Now `_reload_header_cover` resolves the
+  active cover as `load_book` does, and keeps the picture showing if loading fails.
+- **A changed cover didn't reach a closed Library** (nor after reopening, nor after a Full
+  scan). The scanner now writes a thumbnail only when its bytes differ and reports re-read
+  books with a new thumbnail through `covers_changed` (small and Full scans). The Library
+  reloads those in place, a few per tick (`reload_covers_in_place`): the old picture stays
+  until the new one arrives. Stats repaints from the shared cache (`on_cover_reloaded`), an
+  open Tags panel rebuilds. Relinked covers go the same way instead of being evicted first. A
+  Full scan no longer rewrites every thumbnail.
+- **Book Detail now updates while open:** `ChangeCheck.watch_open` checks its book every 3 s
+  on the checker thread, without the 30 s limit, paused during animations; a recently touched
+  change gets the 2 s settle on a short thread, then a re-read. Stops when the panel closes.
+  Offscreen: an edit shows in about 3.5 s.
+- **The "Cancel scan" tooltip flickered:** every progress message raised the banner over it.
+  `app_tooltip.raise_overlay` raises the banner only when a visible sibling other than the
+  tooltip is above it, and lifts the tooltip back. Offscreen: above the banner through 48
+  progress messages (below for all 49 before). Not yet checked live.
+
+**Open:** `tests/test_app_tooltip.py::test_own_wake_shows_without_qt_tooltip_event` fails
+when run alone, at older commits too, and passes in the full suite (TODO.md). Live tests of
+today's fixes are next session.
+
+## Session Summary — 2026-12-23 Session 5 — the change check and the change-aware Rescan
+
+Branch `feature/book-identity`. Built from `review/Plan_261223_change_aware_rescan.md` with
+Pryme's corrections; details and measurements in its "As built". Commits: `7a4d9fa` (plan),
+`a3acc68` (click block), `63e2abe` (sleep hint), `fd99ff0`, `2ac341e`, `6734995`, `6a2d996`,
+`d625bd1`, `142ec03` (steps 1-5 and 7). Step 6 (file-tag columns, the locked-field notice) waits
+for its own round.
+
+Every book is checked at launch (loaded book first, then by last played), on load and on each
+Book Detail opening (at most every 30 s); changed books are re-read in batches of 20 that let
+other requests in between. Rescan is now that check plus new and missing books, with a result
+banner and a "Full scan" link; right-click Rescan runs a Full scan. A re-read of the loaded book
+updates its labels and cover without reloading it. `compare_recent` is gone.
+
+Found on the way: the banner font is Open Sans Condensed, not Inter; a closed Library refreshed
+in full after every re-read batch (now held while the check runs).
+
+## Session Summary — 2026-12-23 Session 4 — extract_cover, stale rows, the open Library row by row
+
+Branch `feature/book-identity`. Commits: `3cfb9b6` (extract_cover), `2f76e92` (stale rows),
+`ee51f8c` (Library rows), `490df44` (metadata edit), then docs.
+
+**extract_cover (`3cfb9b6`, Pryme's OK for player.py):** skips hidden files, so a `._01.mp3`
+partner is no longer picked as the first audio file.
+
+**Stale rows (`2f76e92`):** a single-file book that gained a file while Fabulor was closed has no
+`book_files` rows and failed every open ("no audio files in folder"). `open_check` has a new
+STALE result: several audio files and rows for none or only some of them. A failed open whose
+check is STALE, or OK with nothing loaded, asks the scanner to re-read that book
+(`REREAD_NOW`) and reloads it, once per open: at the converted guarded position if something was
+loaded, else at the saved position the scan converted. Real-app tests: added today and 10 days
+ago, at launch and picked from the Library, plus the rows-fixed-before-the-check case; all open
+at 30 s, playing. A stored file that is gone stays MISSING (a folder being moved away loses its
+files one by one), my reading of "rows don't match the folder", for Pryme to confirm.
+
+**Open Library row by row (`ee51f8c`, `490df44`):** built from the plan with Pryme's changes;
+details, tests and 5000-book timings in the plan's "As built". Remove runs, one `layoutChanged`
+reorder, insert runs; the anchor (pointer's book, else current, else first visible) keeps its
+place to the pixel; top stays top; with the pointer over the list, changes wait until it has
+been still 2 s, and clicks are ignored for 0.5 s after visible rows moved. Tags, Stats and
+Excluded Books refresh at once; `apply_current_state()` waits for the Library to close. The old
+"a new book waits for the open Library" test now checks the opposite. Not done: the loaded
+book's main cover isn't reloaded when a re-read changes it.
+
+The first full-suite run picked up in-progress edits from the working tree, so items 1 and 2
+were verified in a worktree at their own commit before pushing.
+
+**Later the same session (Pryme approved the three items):** `3cc3fbe` makes the Library's click
+block swallow a blocked press's release too, so a release over an author's name can't leave a
+filter waiting. Then measuring and planning only, no app code: `tools/fingerprint_cost.py`
+(read-only) found checking all 474 folders on Pryme's drive takes 0.16 s warm with `os.scandir`
+(half today's `content_sig`, same value), 0.3 s for 5000 synthetic books; cold still to measure
+with sudo. `review/Plan_261223_change_aware_rescan.md` plans the launch-time check of every book,
+Rescan as a change-aware scan with counts, right-click Full scan, FAT/exFAT time shifts, damaged
+books, the loaded book's labels and cover, and the locked-field notice. Waiting for Pryme's OK.
+
+## Session Summary — 2026-12-23 Session 3 — Trial rescan, held reloads, hidden names, Library plan
+
+Branch `feature/book-identity`. Commits: `05f831b` (held reload), `907e39a` (hidden names), then
+docs and the plan.
+
+**Trial rescan (Pryme's OK):** his DB and config copied to a scratch folder, both locations
+scanned read-only against the copies (an audit hook refuses any write outside the folder; its
+self-test runs first). Run on the pushed code and again on the final code: same result. 718
+books; no position, progress, flag, path or duration changes; nothing written outside. Two file
+lists change, positions kept: Oblomov (2 stale rows dropped, now one `Oblomov.m4b`; 0.2 s) and
+The Golden Notebook (its stale `._fab_tmp_` row and the m4b row dropped, single file; 0.1 s).
+
+**Held reload with the same file names (`05f831b`):** `_try_held_files_reload` went through
+`_check_loaded_files`, which compares names only, so a file that grew under its name (a stalled
+Dolphin copy) never reloaded: 90 against 120 s, 30 against 60. It now reloads in the held
+layout, and the end-of-book check waits while a reload is held. Real-app tests for a multi-file
+and a single-file book growing with the Library open, and one playing to its end while held;
+all three fail without the fix. Found while writing them: with MP3s that have no Xing header,
+mpv keeps playing a file that grew after it opened it, past the old length (to 108 s of an
+89.8 s book), so the end-of-book check comes at the grown file's real end.
+
+**Hidden names (`907e39a`):** a name starting with `.` is hidden; hidden files are never audio,
+cover or cue, and hidden folders directly in a location are never books. One check
+(`scanner.is_hidden_name`) in the scanner, `content_sig`, the snapshot's audio test, the
+player's `_resolve_playlist` and `open_check`; the `._fab_tmp_` rule is gone. The snapshot still
+counts hidden files (rsync). A known book whose folder becomes hidden is flagged missing, keeps
+everything, and comes back when renamed back. Pryme's DB and folders: no book in a hidden folder,
+no hidden audio or image files inside book folders, so no stored fingerprint changes. Tests:
+`._` partners (multi and single, scanner and real app: in after 6 s, opens and plays), a hidden
+folder, a `_` folder, an rsync copy, a book whose folder becomes hidden, a hidden lone image.
+
+**Not fixed, for Pryme:**
+- `Player.extract_cover` (cover fallback) takes the first audio file by name, `._01.mp3` first.
+  One line in player.py, not in the approved change.
+- A single-file book that gains a second file while Fabulor is closed fails to open at launch
+  ("no audio files in folder": no `book_files` rows yet), and the launch re-read that adds the
+  rows doesn't reload it: `_adopt_new_files` returns because the player has no layout. Found by
+  a test setup, reproduced once; not in this round's items.
+
+**Library plan:** `review/Plan_261223_library_row_updates.md`, waiting for Pryme's OK.
+
+## Session Summary — 2026-12-23 Session 2 — Fourth step 5 review, the watcher connected
+
+Branch `feature/book-identity`. Commits: `c0fb607` and `e4844af` (seek off a file's last 2 s),
+`8ff99b2` (a flagged book that comes back), `ae8fc60` (lost requests), `bdac95d` (the re-check's
+baseline), `92a26ae` (`._fab_tmp_`), then the wiring.
+
+**Trial run before Pryme's Rescan (item 1): not run.** The script copies his DB and config to a
+scratch folder, guards every write outside it with an audit hook, and runs a forced scan of his
+real locations; the auto-mode check blocked running it against his real library, so it waits for
+his OK. Script in the session's scratch folder (`trial_rescan.py`).
+
+**seek_async (approved):** a multi-file seek into a file's last 2 s goes to the next file's start
+plus 0.05 s; backward, to just before the zone, so rewinds from a file's start aren't trapped.
+Real-app tests for open at 119 in 60/60/30, skip, repeated rewinds, chapter-slider wheel and
+progress click, playing and paused; the expected-to-fail test now passes.
+
+**Flagged book back as a copy:** unflagged at once if its fingerprint matches, otherwise settled
+like a new folder; re-read books get the re-check. **Lost requests:** results echo their request;
+an unanswered request with no scan running or queued, or a failed scan, is made again.
+**Baseline:** the re-check starts from the snapshot taken before the files were read.
+**`._fab_tmp_`:** confirmed as Fabricator's save output (`src/main/ffmpeg.ts`); now a temporary
+name, skipped by the scanner's audio lists and fingerprint. The player and `open_check` still
+count it (player change not asked for).
+
+**The watcher, connected.** Started held before the launch scan (which no longer waits and
+hands copying folders over), released when it ends; Settings' add/remove; stopped at quit.
+Re-reads go to the scanner with the snapshot that held still; the launch comparison re-checks
+books added in the last day that changed while closed; a small scan's reload of the loaded book
+waits for open panels, saving the converted position meanwhile; the list refresh waits while the
+Library is open. Real-app tests for items 3, 4 and 7 (spec 5.3 lists them); the item 3 and 4
+tests fail with their fixes reverted. The row-by-row Library update is next.
+
+**A test-only segfault, found by a full run that printed no summary.** About 1 run in 10 of
+`test_watch_integration.py` crashed in `QSocketNotifier::setEnabled` (core dump, main thread in
+glib dispatch), at HEAD too, so since the integration tests were added this round. The
+parentless `FolderWatcher` sits in a reference cycle and was collected later on whatever thread
+ran the collector, deleting its `QFileSystemWatcher` off the main thread (my reading of the
+stack; the fix is consistent with it: 40 clean runs after, a crash by run 9 before). Teardown now
+deletes the watcher and scanner on the main thread. The app's watcher has `MainWindow` as
+parent; `closeEvent` now stops it before waiting on the shared thread pool.
+
+## Session Summary — 2026-12-23 Session 1 — Failed-seek bar, relinked cover, launch small scan
+
+Branch `feature/book-identity`. Commits: `34d0917` (step 4 plan), `aaacedd`, `6fd8ce1`,
+`a65f6b1` (step 4), `4747dcd` (no carousel flash), the step 5 plan and its first pieces, then
+`c421cec`, `7697888`, `c315cb7`, `fd2b7f9` (third review). All pushed.
+
+**Chapter bar jumping back after a failed open** (`aaacedd`, Pryme's patch reviewed and applied):
+`_pending_seek_display` also holds the bars at `player._failed_seek_target` for the moment before
+the queued `load_failed` is handled. `_drop_failed_seek` no longer clears that field, because
+`load_failed` is queued and the chapter release handler reads the position again after
+`seek_async`. Real-app test clicks the real bars with `QTest.mouseClick` while the open check and
+the small scan are each slowed by 0.5 s; the bar never leaves the clicked point, playing and
+paused, chapter and progress bar.
+
+**A relinked book's Library cover** (`6fd8ce1`): the relink deletes the old thumbnail, and the
+Library model kept the old path until the refresh, so a cover load in between found nothing.
+`_on_books_relinked` now updates that book's path and cover path in the model at once, without a
+reset. Cover loads log `[COVER-MISSING]` when the file is gone.
+
+**Launch small scan (spec 5.2, Pryme's changes applied).** At launch a small scan runs once the UI
+settles; a last-played book whose folder moved while the app was closed is restored on
+`books_relinked`, after every panel is closed, with the list refresh held until its flow animation
+finishes. A pick, a Rescan, the scan ending without relinking it, a cancel or a failure clears the
+restore. `_location_reachable` writes the location identity only when it changed. Measurements are
+in the spec: the scan adds no frame gap; a restore costs about what a hand-picked load at the same
+moment does, plus the held refresh. Nothing was tuned.
+
+**Open:** `test_realapp_open_recovery.py`'s `no_flow[multi]` failed once in a full run earlier in
+the session, the message wasn't captured, and it didn't reproduce in 16 runs.
+
+**Later the same day.** Pryme approved step 4 and its live checks passed. `4747dcd`: with a moved
+last-played book armed, the launch scan starts at once and the window waits for it (relinked,
+ended, or 1.5 s): relinked in time, the window opens on the player with the book, no carousel
+flash; otherwise the carousel as before and a late relink restores. The step 5 (watcher) plan is
+in the spec as 5.3, awaiting Pryme's OK; no watcher code yet.
+
+**Step 5, corrected plan and first pieces.** Pryme approved 4747dcd and the step 5 plan with five
+corrections (spec 5.3). The scripted probe ran on `/mnt/DriveD` in a scratch folder (removed
+after): a file growing in place sends no event, a watch follows its folder after a rename (events
+then arrive on the old path), and a renamed or recreated root sends nothing, so the watcher will
+also watch each location's parent. A KIO copy wrote final names, no `.part`. Pryme's Dolphin copy
+is still to run (steps in 5.3). Built: the snapshot rule in the small scan (every file, temporary
+and abandoned files, 5 s), pending for unreadable audio, and `start_small(locations, ready, wait,
+flag_gone)` with a merged queue. Correction 1 (re-reading a book with a position, which Rescan
+also gets wrong today) is designed in 5.3 and waits for Pryme's OK. FolderWatcher and the Library
+update not started.
+
+**Pryme's second review of step 5's pieces (069794f works, two fixes; correction 1 approved
+with changes).** Fixed: an explicit `flag_gone=True` now flags even while folders are copying
+(three-way, the stronger request winning a merge), and a book with some unreadable audio goes in
+once its folder has been unchanged for 10 minutes (mtime or ctime: a copy keeps the source's
+mtime; ctime checked on the NTFS drive in a scratch folder, removed). Built correction 1: a
+re-read that changes a book's files converts its saved position by file and offset (in the
+scan's transaction for the DB, after the commit for config), `book_files` are now written in that
+transaction (a book down to one file loses its stale rows), and the loaded book is reloaded in
+its new files at the same place, holds its finish at the old end (file lists only, one reload
+per change), and saves in the new files if the app quits before `files_changed` arrives
+(`closeEvent` now stops the scanner before saving). Real-app test of Pryme's case: back in
+`02.mp3` at the same offset, playing. Pryme's Dolphin recording: no temporary names from KIO,
+files grow under their final names; the list stays for other tools. The spec gained the slow
+root device/inode check (item 8). `watch_probe.py` stops on Ctrl+C. FolderWatcher and the
+Library update are still not started. **A reload after a file change closes any open panel**,
+like the retry's reload: worth knowing for the watcher's re-check.
+
+**Pryme's third review: a position reset, and four fixes.** Pryme found that 9eb9936 reset
+saved positions to 0 when no file name matched (files renamed in place, MP3s replaced by one
+M4B, a converted book's stale rows): one Rescan could have reset every converted book. Fixed
+first, alone, and pushed (`c421cec`) with his rule (one file of the old length, else keep the
+position when no names are shared or the totals match, else the removed-file rule in the
+scanner's own file order). **Pryme's library, read-only:** no `[FILES-CHANGED]` line in any log;
+two visible books are multi-row but hold one audio file now, Oblomov (rows for an old MP3 and
+the M4B, progress 0.235) and The Golden Notebook (a row for a once-scanned `._fab_tmp_…m4b`, a
+name `is_temporary_name` doesn't catch, progress 0); the rule keeps both positions, and a Rescan
+would drop their stale rows. Nothing changed. Item 3: an open within 2 s of a file's end restarts
+that file (confirmed on mpv 0.42.0: 119 in 60/60/30 opens at 59.84); converted positions now
+avoid a file's last 2 s (`7697888`), and a player.py fix is proposed in the spec, not made.
+Item 4: `closeEvent` saves everything before waiting for the scanner, then saves again if a scan
+changed the loaded book's files (`c315cb7`). FolderWatcher built with 31 unit tests, not
+connected (`fd2b7f9`); what the wiring still needs is listed in spec 5.3, order of work item 4.
+
+**Earlier note, now done: Pryme's live checks**, listed in TESTING.md under "Launch small scan, relinked
+cover, failed-seek bar — 2026-12-23 Session 1". None of the three changes has been checked live
+yet: the launch restore (a rename while closed, with a multi-file book, with the Library or
+Settings open, with a pick during launch, nothing renamed, the drive unmounted, the startup
+animation), the relinked cover in the Library, and the failed-seek bar playing, paused and on the
+progress bar.
+
+## Session Summary — 2026-12-22 Session 1 — Book identity live test, missing-flag fix, folder-watch spec
+
+Branch `feature/book-identity`. Commits: `3f2fd29`, `e124831`, `a82f6db`, plus the review-response
+commits (this entry rewritten after them). Pushed by Pryme up to `a82f6db`.
+
+**The live test list from 2026-11-18 was never written down** (it lived only in that chat), so it
+was rebuilt from the identity spec's section 10. The branch had been the daily build since then:
+`book_relinks` held 25 rows, 24 of them renames and moves done in normal use, all correct (no old
+paths left in the side tables, settings keyed by id). The 25th, The Loser, is flagged missing
+because its folder is no longer on disk.
+
+**Pryme's live results:** Martin Eden renamed while playing + Rescan: relinked in place, kept
+playing, history/speed/position right, renamed back the same. Last-played book moved while closed:
+no-book launch, Rescan, relaunch restores it (works, cumbersome). A trashed book moved: stays out of
+the Library, restores with its position; a no-tag rename showing the new name in Excluded Books was
+checked on a throwaway library instead. Doctor Zhivago (VT) and The God Engines (single MP3)
+renamed while playing **without** a Rescan failed at the next file open: expected, since only a
+scan tells the app about a move. That is the case for the folder-watch spec below. Not yet tested:
+Rescan with the drive unmounted.
+
+**Missing flag never cleared by a normal scan.** A normal scan skips known paths, so a book flagged
+missing only came back on a forced Rescan of its location. First fix (`3f2fd29`): clear the flag on
+any scan that finds the folder again. **Corrected after review:** that did not explain or fix Doctor
+Zhivago, as this entry first claimed. Rescan always forces, and a Rescan of Audiobooks never walks
+Raw; Zhivago came back when Pryme rescanned Raw. The fix matters for location-add scans and the
+planned small scan. The review also found that clearing alone brought back a multi-file book that
+had lost one file with that file still in `book_files`. Now such a book is re-read instead
+(`db.get_missing_book_paths`), pinned by `test_normal_scan_rereads_a_flagged_book_that_lost_one_file`
+(fails on `3f2fd29` with the deleted file still listed). Found alongside, older: `book_files` isn't
+rewritten when a folder drops to one audio file (TODO). Also: the load-failed banner read "File
+missing.." (the reason already ended in a period).
+
+**Folder watching:** `review/Spec_261222_folder_watch.md`, reviewed by a second Claude instance and
+revised. Retracted from the first version: that watching inside book folders catches tag edits (Qt's
+directory watch gives no event on a tag save, measured by the review and again here; Lector's
+watcher asks for modify events, Qt's doesn't), that a location change costs one directory read
+(Phase 1 opens every book folder), and that a rename can skip the settle wait without a fingerprint.
+The first version could also have unloaded the playing book after a rename (old row flagged missing
+while the new folder settles). Pryme's decisions: watch the locations only; fingerprint checks
+(Book Detail, book load, Rescan) go to the change-aware scanning item; a relinked last-played book
+loads paused after the launch small scan (identity spec section 5 updated); a changed file tag vs a
+locked field: lock wins, Book Detail offers the file's value only when it changed since last read
+(recorded in TODO, not built); a deleted playing book plays on until its next file open, on Rescan
+too; `content_sig` written at extraction with no backfill. Cover color extraction measured 10-24ms
+vs the 721ms restyle from the live logs, so storing derived colors wouldn't fix the cover-theme
+stutter.
+
+**Review round 2 (Pryme):** the re-read fix approved; spec changes: a ~30 s cap on holding back the
+missing flag, a defined "finished" for the small scan (the retry and launch restore wait for it,
+with a banner, cancelled by picking another book), the retry through one helper at every
+`_mark_book_missing` caller, resume at once with the small scan alongside, a fingerprint match
+skipping only the settle wait. The stale `book_files` rows are not a playback bug
+(`_resolve_playlist` returns a lone file first; Pryme checked); TODO reworded, low priority.
+
+**Step 1 done, awaiting review:** `content_sig` written at extraction (stats before tags, `""` when a
+file couldn't be read, kept when a caller passes none), `tests/test_content_sig.py` (8 tests; the
+unreadable-file and stats-before-tags tests checked to fail against a broken version).
+
+**Pryme's full Rescan** (no location selected = all) filled in `content_sig` for the 465 visible
+books; one is empty (`FakeAuthor - Fakebook`, an m4b mutagen can't read).
+
+**Review round 3:** step 1 approved apart from two items, fixed as separate commits.
+`0e18964`: `content_sig` crashed on a non-UTF-8 name (`str.encode()` on surrogates; regression in
+`0150941`), now hashed as `os.fsencode` bytes; the stored hashes of 40 real books checked unchanged.
+The Latin-1 image-name test then exposed an older gap: `QImage.load()` can't open such a name, so no
+thumbnail, and the raw path broke the SQLite write. The cover is now read as bytes and an
+unstorable fallback path dropped. Further Latin-1 cases (multi-file audio names, a Latin-1 folder
+name failing the whole scan's write) are older and logged in TODO, not fixed. `90970ba`: a scan
+stopped mid-book wrote partial data (older than this work); now that book writes nothing, and a stop
+in the last book reports cancelled. `tests/test_scanner_stop.py`, each stop at file 2 of 4.
+
+**Review round 4:** both fixes approved. Pryme confirmed the unchecked Latin-1 case: one such folder
+made `apply_scan_writes` raise, nothing was saved, `finished` never came and `is_running()` stayed
+True. `69c3a69`: `run_scan` always finishes (logged traceback, new `failed` signal, "Scan failed."
+banner, buttons re-enabled, a later scan can start; tested through `LibraryScanner`'s real thread),
+and a folder or multi-file book whose names SQLite can't store is skipped with `[SCAN-SKIP]`.
+
+**Step 2, awaiting review:** `d2af1ed` splits `run_scan` (no behaviour change, no test edits);
+the small-scan commit adds `run_small_scan`, 12 tests in `tests/test_small_scan.py`. Flagging gone
+rows before the settle wait (the bug the hold exists for) makes three of them fail. Not pushed:
+pushing wasn't asked for this round.
+
+**Review round 5:** `69c3a69` and `d2af1ed` approved; the small scan (`dd917fc`) revised, each item
+reproduced by Pryme and given a test that fails when its bug is put back:
+- `LibraryScanner.start_small()` with a queue: small scans coalesce and run after the current
+  scan; a Rescan during a small scan is queued and stops it (ends the settle wait). Small scans
+  report on their own signals. `is_full_scan_running()` now drives the "scanning" state and the
+  scan buttons (`library_controller.py`, `panels.py`), so a small scan never blocks a Rescan; one
+  test fake (`test_library_list_slide_paint_suppression.py`'s `_FakeScanner`) gained that method.
+- Hold-back (spec 4.2): a copy of a book whose folder still exists is held (`[SMALL-HOLD]`) until
+  that folder goes; a full Rescan inserts it. Consequence: a deliberate second copy (raw +
+  processed) added while the first exists only appears after a full Rescan.
+- Renames are written in a first batch before any waiting; a no-audio folder is waited for only if
+  recent; a flagged book is re-read only if its folder holds audio; gone rows are re-checked before
+  flagging; already-missing rows aren't rewritten; a `result` dict is emitted before finished.
+- Both scans treat any `OSError` when listing a location as unreachable.
+
+**Review round 6:** round 5's items confirmed fixed. Three more: hold back only a possible
+cross-drive move (`st_dev` differs; a same-drive copy is inserted, Pryme); a gone match comes before
+the hold (the same book in both locations, one renamed, was held and flagged; tested with and
+without a fingerprint and with the other copy on another drive, where only the gone-first rule
+catches it); and a deadlock in `LibraryScanner` when a start landed after a thread ended but before
+its finished was handled (busy until `_start_queued` runs, requests in that gap queued,
+`_start_queued` acts only on its `sender()`). The gap tests hang on the old scanner and pass now.
+Spec: section 5 says the retry must handle a cancelled or dropped small scan.
+
+**Review round 7:** `205a4b2` confirmed. Regression found by Pryme: with no indexed books and a
+location without audio, "Scanning for audiobooks…" stayed on screen (20 of 20), because
+`_on_scan_finished`'s `singleShot(0)` refresh ran before `_start_queued` while
+`is_full_scan_running()` read the busy flag. Now a separate "full scan active" flag is cleared on the
+main thread just before `finished` is relayed; it also decides duplicate vs new in `start()`, so a
+Rescan requested from a finished handler runs instead of being dropped. The gap-test helper now
+calls `thread.quit()` before `wait()` (it could block the main thread that delivers the queued
+quit). `tests/test_scanner_queue.py` passed 20 runs in a row. Step 2 done.
+
+**Step 3 (built, awaiting review):** Pryme's live check passed (a deleted playing book plays on;
+the drive leaves the folder behind with `.fuse_hidden…` files). Spec 5.0 holds the approved design
+with Pryme's changes. `c3a431d`: `library/open_check.py` (`ok`/`missing`/`unreachable`) and
+`library/open_retry.py` (`OpenRetry`, `run_check_async`), `LibraryScanner.small_scan_started`.
+The wiring commit: every `_mark_book_missing` caller goes through the check; a failure of the
+loaded book guards its position (keyed to its id, released on every exit), pauses its session and
+retries; a relink reloads it once, counted done only when mpv has loaded the file; a Library pick
+that can't be opened leaves the previous book playing and switches when found; an unreachable drive
+unloads without flagging or clearing `last_book_id`; a Rescan no longer unloads a missing loaded
+book; resume never unloads; a loaded book keeps its controls; small-scan refreshes wait for
+animations. One deviation, in the spec: a Library pick and `_on_file_ready` run the cheap check on
+the main thread (a pick can't wait for a thread before `_on_book_play_requested` queues
+`ungate_play`). Three existing test stand-ins gained the new fields/return value. Restart's missing
+`session_recorder.open()` confirmed in code and logged in TODO, not fixed.
+
+**Review round 9:** step 3 not approved yet. Pryme ran the real `MainWindow` offscreen with real
+mpv and found seven problems; all fixed (spec 5.0, "Review round 9 fixes"). The worst: a failed
+launch load wrote 0 over a saved position (the launch restore never seeded `_last_saved_pos`).
+New `tests/test_realapp_open_recovery.py` + `tests/realapp_driver.py` run the real window per
+scenario in its own process (temp HOME and XDG folders, ao=null, skipped without libmpv); the
+launch, play-state, play-during-check and stale-rows scenarios fail on `9ba36a1` and pass now.
+Building it turned up the session resume reading mpv's pause before its observer updated (fixed),
+two driver setup mistakes (a 59.9 s book can't relink; no `setup_logging()`), and the dev venv's
+SQLite 3.51.0 deadlock at startup (1 in 6 runs of one scenario; the tests retry only on that stack
+signature). New permanent log lines: `[OPEN-CHECK]`, `[OPEN-RETRY] start/resolved/small scan
+finished`.
+
+**Round 10:** `a856182` approved. `b52d5cb`: the background open check no longer opens the
+database (its inputs are read on the main thread; a test fails if a pool thread connects). Venv
+rebuild planned in TODO.md, not done: both `LD_PRELOAD` and the libcaca shim look like conda
+artifacts (the system Python 3.13.18 loads libmpv with neither in a clean environment).
+
+**Live checks of step 3 (Pryme):** positions, retry, Restart and "let it play" passed. Fixed
+from them (spec 5.0 "Live-check fixes"): a rename replaced a pre-`89f0595` locked cover with the
+folder's art (Doctor Zhivago) and the Library kept the old picture; added-cover filenames could be
+reused; the user's failed seek wasn't finished after the retry (one `player.py` field added, as
+allowed); the "Looking for…" banner broke up in a theme fade's snapshot (confirmed on the real
+app), and a same-cover reload started a fade at all. The real-app test for the finished seek found
+one more race: issued before the unpause reached `player.pause`, the seek's stop-and-load landed
+paused; it now waits for playing.
+
+**Boundary round (Pryme's 100+ runs under load):** a tick in the gap before a multi-file book's
+next file loads saved offset + previous file's end (~90) and the guard reloaded there; a failure
+came back paused (the player's end-of-file pause); the unused new thumbnail was deleted though
+`books.cover_path` pointed to it. Fixed app-side (spec 5.0 "Boundary fixes"). The boundary test is
+deterministic now (a late sample and a tick fed inside the gap): 50 of 50 passed, 4 at a time.
+
+**Venv rebuilt (2026-12-22/23):** `fabulorenv` is on the system Python 3.13.18 (SQLite 3.55.0); no
+`LD_PRELOAD` or stub. Pryme's live run passed, `fabulorentr` included (its `LD_PRELOAD` line and
+stale libcaca comment removed from `~/.bashrc`). CLAUDE.md's TEMPORARY section is gone; its
+libcaca paragraph corrected (conda's ncurses lacked the symbol; the system's `libtinfo.so.6` has
+it). `fabulorenv-conda/` kept until 2026-12-30 (TODO).
+
+**Retry-reload prototype (Pryme's patch, reviewed and committed with comments):** while a failed
+seek is pending the bars show its target and the tick leaves them alone (derived from
+`_reload_pending`/`_finish_seek`, no new flag); a single MP3 restored past 60 s is unpaused again
+after the restore's own stop-and-load. Added in review: `_reload_succeeded` sets `_wants_playing`
+from the outcome (a Pause during the reload left it True). Real-app tests: no flow on a failed seek
+(single, multi-file; they set the bars as a click would, else nothing flowed even before the fix),
+a normal switch flows on both bars, a restored-over-60 s MP3 comes back playing at the target
+(20 of 20, 4 at once), Pause during the reload stays paused.
+
+**Next session starts here:** Pryme reviews the plan for folder-watch step 4 (launch small scan). Then step 3 (failed-open retry
+and 5.1), after Pryme's live check that a deleted playing book's file keeps playing through the
+FUSE mount. Pryme's live check before step 3: a deleted playing book's file keeps
+playing through the FUSE NTFS mount. Still untested from the identity list: Rescan with the drive
+unmounted.
+
 ## Session Summary — 2026-11-17 Session 1 — Tooltip filter TypeError on QWindow hover events
 
 Commits: `9b5cb86`, plus this docs commit (written 2026-11-18). Not pushed.

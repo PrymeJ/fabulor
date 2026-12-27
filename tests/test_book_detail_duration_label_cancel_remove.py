@@ -59,6 +59,7 @@ class _FakeHost:
     def __init__(self, duration, qapp):
         self.config = _FakeConfig()
         self._book_path = "/some/book"
+        self._book_id = 1
         self._book_data = {"duration": duration}
         self._duration_show_adjusted = False
         self._confirming_remove = True

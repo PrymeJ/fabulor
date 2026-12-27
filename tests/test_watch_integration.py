@@ -1,0 +1,144 @@
+"""The real FolderWatcher driving the real LibraryScanner in a Qt event loop, on temp
+folders, with the watcher's timings shrunk (folder-watch spec 5.3)."""
+import shutil
+import time
+
+import pytest
+import shiboken6
+from PySide6.QtCore import QCoreApplication, QEventLoop, QThreadPool, QTimer
+from PySide6.QtWidgets import QApplication
+
+from fabulor.db import LibraryDB
+from fabulor.library import folder_watch as fw
+from fabulor.library.scanner import LibraryScanner, ScannerWorker
+
+from test_scanner_relink import _write_mp3
+
+
+def _spin(seconds, until=None):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        loop = QEventLoop()
+        QTimer.singleShot(20, loop.quit)
+        loop.exec()
+        if until is not None and until():
+            return True
+    return until() if until is not None else None
+
+
+@pytest.fixture
+def watched(tmp_path, monkeypatch):
+    """(db, loc, scanner, watcher, results), the scanner's small-scan results fed to the
+    watcher as the app will. Snapshots every 0.3 s; re-check polled every 0.3 s."""
+    QCoreApplication.instance() or QApplication([])
+    for name, value in (("SNAPSHOT_FAST_S", 0.3), ("SNAPSHOT_SLOW_S", 0.3),
+                        ("CONFIRM_S", 0.3), ("IDLE_POLL_S", 0.3), ("DEBOUNCE_S", 0.2)):
+        monkeypatch.setattr(fw, name, value)
+    db = LibraryDB(str(tmp_path / "library.db"))
+    loc = tmp_path / "books"
+    loc.mkdir()
+    db.add_scan_location(str(loc))
+    scanner = LibraryScanner(str(db.db_path))
+    watcher = fw.FolderWatcher(scanner, ScannerWorker.AUDIO_EXTS)
+    results, rereads = [], []
+    scanner.small_scan_result.connect(results.append)
+    scanner.small_scan_result.connect(watcher.on_scan_result)
+    watcher.reread_requested.connect(rereads.append)
+    scanner.small_scan_failed.connect(watcher.on_scan_failed)
+    yield db, loc, scanner, watcher, results, rereads
+    watcher.stop()
+    scanner.stop()
+    _spin(1, until=lambda: not scanner.is_running())
+    # Deleted here, on the main thread. Left to Python, the watcher (in a reference cycle
+    # through its core) is collected later on whatever thread runs the collector, and its
+    # QFileSystemWatcher's socket notifier deleted off the main thread crashed a later test
+    # in QSocketNotifier::setEnabled (core dump, 2026-12-23). In the app it has a parent.
+    QThreadPool.globalInstance().waitForDone(2000)
+    shiboken6.delete(watcher)
+    shiboken6.delete(scanner)
+
+
+def test_a_flagged_book_coming_back_as_a_copy_waits_and_is_re_checked(watched, tmp_path):
+    """Pryme's run: book flagged, folder recreated, one file, a 4 s pause, a second file.
+    The library stayed at the first file, and nothing re-checked it."""
+    db, loc, scanner, watcher, results, rereads = watched
+    book = loc / "A - Book"
+    book.mkdir()
+    _write_mp3(book / "01.mp3", 30)
+    _write_mp3(book / "02.mp3", 30)
+    ScannerWorker(str(db.db_path)).run_scan()
+    shutil.move(str(book), str(tmp_path / "away"))
+    db.mark_books_missing([str(book)])
+    watcher.start([str(loc)], held=False)
+    book.mkdir()
+    _write_mp3(book / "01.mp3", 30)                     # a fresh copy: new mtimes
+    assert _spin(10, until=lambda: any(r.get("reread") for r in results)), results
+    reread_at = next(i for i, r in enumerate(results) if r.get("reread"))
+    assert any(r.get("unsettled") == [str(book)] for r in results[:reread_at]), \
+        "reported unsettled before it was read"
+    assert str(book) in watcher.core._rechecks
+    _spin(1.0)                                          # the copy pauses
+    _write_mp3(book / "02.mp3", 30)
+    assert _spin(10, until=lambda: rereads), "the re-check saw the second file"
+    assert rereads[-1] == [str(book)]
+    assert _spin(10, until=lambda: len(db.get_book_files(str(book))) == 2), \
+        "the scanner re-read it with both files"
+    assert watcher.core._reread_sent == {}
+
+
+def _slow_listing(monkeypatch, seconds, times=1):
+    """The next ``times`` small scans list their locations ``seconds`` late."""
+    real = ScannerWorker._list_locations
+    left = [times]
+
+    def slow(self, *a, **kw):
+        if left[0] > 0:
+            left[0] -= 1
+            time.sleep(seconds)
+        return real(self, *a, **kw)
+
+    monkeypatch.setattr(ScannerWorker, "_list_locations", slow)
+
+
+def test_an_insert_request_dropped_by_stop_is_made_again(watched, monkeypatch):
+    """Pryme, 2026-12-23: scanner.stop() clears the queued request, no result ever comes,
+    and the folder stayed awaiting for good."""
+    db, loc, scanner, watcher, results, rereads = watched
+    watcher.start([str(loc)], held=False)
+    book = loc / "A - Book"
+    book.mkdir()
+    _write_mp3(book / "01.mp3", 30)
+    # The root event's scan reports it unsettled; once it holds still the watcher asks to
+    # insert it. Make that request wait behind a slow scan, then drop the queue.
+    assert _spin(5, until=lambda: watcher.core._tracks.get(str(book)) is not None
+                 and not scanner.is_running())
+    other = loc.parent / "other"                                # a scan that never
+    other.mkdir()                                               # mentions the book
+    db.add_scan_location(str(other))
+    _slow_listing(monkeypatch, 3.0)
+    scanner.start_small(locations=[str(other)], wait=False)
+    assert _spin(5, until=lambda: scanner._queued_small is not None
+                 and str(book) in scanner._queued_small["ready"])
+    scanner.stop()                                              # the queue is cleared
+    assert _spin(10, until=lambda: db.get_book(str(book)) is not None), \
+        [r.get("request") for r in results]
+
+
+def test_a_failed_scan_is_asked_again(watched, monkeypatch):
+    db, loc, scanner, watcher, results, rereads = watched
+    real = ScannerWorker._ready_now
+    failed = []
+
+    def fail_once(self, *a, **kw):
+        if self._ready and not failed:
+            failed.append(1)
+            raise RuntimeError("a disk error")
+        return real(self, *a, **kw)
+
+    monkeypatch.setattr(ScannerWorker, "_ready_now", fail_once)
+    watcher.start([str(loc)], held=False)
+    book = loc / "A - Book"
+    book.mkdir()
+    _write_mp3(book / "01.mp3", 30)
+    assert _spin(10, until=lambda: db.get_book(str(book)) is not None)
+    assert failed == [1]

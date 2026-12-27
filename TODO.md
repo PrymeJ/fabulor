@@ -27,6 +27,39 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
   See `review/Spec_261030_settings_close_hover_leak.md`.
   When adding a new tripwire, add its tag here.
 
+### Change check fixes of 2026-12-23/24: live tests pending (Pryme, next session)
+- [2026-12-25] **Merge `feature/book-identity` into `main`: prepared, not done.** Report:
+  `review/Report_261225_merge_to_main.md` (release notes, every data change, trials on copies
+  of the library, going back to `main`, the trial merge). Pryme's call after the live checks
+  below; `--no-ff` or fast-forward both work. After going back to `main` and returning, a Full
+  scan is needed to restore three multi-file titles `main` rewrites (report section 4).
+- [2026-12-25] Round I item 1, a re-read during an inline edit (`94c401f`): live-check Esc
+  (header shows the file's new title), saving another field (file's change kept, book locked,
+  no notice), and saving the same field the file changed (your text, notice with the file's
+  value).
+- [2026-12-25] **Round J, the book-folder watch** (`review/Report_261225_book_watch.md`): every
+  book folder is watched (inotify); a changed book is re-read within about 2.5-3 s whatever is
+  on screen (tested to 5000 books, passes off). Live-check: retag a book in Fabricator with
+  Book Detail open on it (unlocked, then locked: the notice), with the Library open, and with
+  everything closed; and that slides look as before. The passes (round H, `f5f8e01`) stay as
+  the safety net, now at 5 x their checking time. Round K (2026-12-26, report section 8) adds:
+  save twice 0.5-2 s apart with everything closed, and retag then replace the cover 1-1.5 s
+  later; both should land within about 4 s.
+- [2026-12-25] Round J leftovers: no Windows backend yet (only the passes there); a network
+  drive edited from another computer is seen only by the passes (up to about 25 s at 5000
+  books on a slow drive, report section 6); 30 real books changed at once took 5.5 s of the
+  6 s (re-reads go 20 a batch; a larger or parallel batch would add margin).
+- [2026-12-24] Seven fixes from Pryme's live checks are pushed but not yet live-tested (see
+  SESSION.md 2026-12-24 Session 1): Rescan right after an edit says "1 changed"; Book Detail
+  shows re-reads and keeps its cover; a replaced cover reaches
+  the Library closed, open and after a Full scan; the loaded book's row waits for the pointer;
+  the "Cancel scan" tooltip stays above the banner through a Full scan (checked offscreen
+  only).
+- [2026-12-24] `tests/test_app_tooltip.py::test_own_wake_shows_without_qt_tooltip_event`
+  fails when run on its own (`assert tip.isVisible()`), at commits from before these fixes
+  too, and passes in the full suite. Cause not looked into; likely depends on test order or
+  the pointer's position.
+
 ### Move the other five panels' backdrop grab to move-aside too (deferred by Pryme — regression risk)
 - [2026-10-20] `TransportBarBlurOverlay._grab_and_blur` now excludes Book Detail from its grab by
   moving it aside (`exclude_by_move`, `06407e3`) instead of hiding it — a hide runs the panel's real
@@ -657,117 +690,36 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
   handling, rather than warranting its own dedicated pass.
 
 ### Cover/metadata scan gaps (batch logged 2026-09-17, need reproduction)
-- [2026-09-17, SEQUENCED behind the ID refactor 2026-09-18] POSSIBLE BUG, needs repro: changing a
-  book's cover image file outside the app is not reflected in the library after a rescan — only
-  after a full app restart. Suggests the cover cache (`_cover_cache`/`_sized_cover_cache`, see
-  CLAUDE.md's cover-caching rules) isn't being invalidated on a rescan-detected cover change, only
-  ever read fresh at process start. Needs a live repro (change a cover file, rescan, observe) before
-  diagnosing further. **Deliberately deferred until after the content-hash book-identity refactor
-  (see the folder-move item below) lands, Pryme's own call, 2026-09-18: the cache is keyed by
-  `book_id`, and any fix here needs to reliably tell "same book, cover file changed" apart from
-  "different book, coincidentally same path" — exactly the identity ambiguity the ID refactor
-  exists to resolve. Fixing this first risks either a narrow patch that gets thrown away once the
-  refactor lands, or accidentally reinforcing more path-keyed logic that then has to be unwound.**
-- [2026-09-17, ESCALATED to BLOCKING 2026-09-18] BUG: moving a book's folder to a different path is
-  not picked up by the scanner — the book has to be manually deleted from the library and rescanned
-  from the new location. **Confirmed live by Pryme (2026-09-18): tags and listening sessions do NOT
-  survive that manual delete-and-rescan — real data loss on an ordinary user action (reorganizing
-  folders), not just an inconvenience.** Planned fix direction (Pryme's own call, 2026-09-18): move
-  the library's identity model from path-keyed to an ID based on a content hash, so a book is
-  recognized as the same book after a folder move/rename regardless of its current path. This is a
-  large refactor — path is currently the identity key threaded through `books`/`book_tags`/
-  `listening_sessions`/`book_events`/`book_covers`/`book_files`, the scanner's `known_paths` dedup,
-  every soft-delete flag (`is_deleted`/`is_excluded`/`is_missing`), and the stats queries' `book_id`
-  vs. `book_path` dual-write pattern (see CLAUDE.md's "DO NOT join `book_events` directly..." and
-  the soft-delete-flags section) — touches most of `db.py` and `library/scanner.py`. Needs its own
-  dedicated design/implementation session, not a quick patch. **Reminder for whoever picks this up:
-  the "cover image changed outside the app" item directly above this one was deliberately sequenced
-  to follow this refactor rather than being fixed independently — once book identity survives a
-  path change, revisit that item as a natural, much simpler follow-up.** **Also read the
-  2026-10-20 entry directly below before designing the ID:** it is the inverse of this bug, and
-  it constrains what the content hash may cover. **The refactor must also produce the per-book
-  freshness check ("has this book's content changed?"), not only identity** — the change-aware
-  scan entry below depends on it and should not grow its own.
-- [2026-10-20, DOCUMENT ONLY — no fix until the identity design is settled, Pryme's call] BUG:
-  metadata changed inside an M4B outside the app is not always picked up. Pryme's live case: he
-  recreated several M4Bs with a corrected narrator tag, folder and file names unchanged. Deleted the
-  old folders, rescanned, put the new folders (same names) back — the app still showed the old
-  narrator. Pryme's read: the DB already holds that folder path's metadata and doesn't care what's
-  inside the files. **This is the inverse of the folder-move bug above, and the same root:** path is
-  identity, so moved content looks like a new book (history lost), and changed content at an
-  unchanged path looks like the same, unchanged book (new metadata ignored).
-  - **Verified in code (2026-10-20, read only, no repro run):** a non-force scan skips every path
-    already in the DB, whatever its flags (`scanner.py:121`, `known_paths` from the unfenced
-    `get_all_book_paths()`) — tags are never re-read for a known path. Adding a scan location runs
-    a NON-force scan (`library_controller.py:89`/`:124`); only the Rescan button forces
-    (`:134`/`:136`). A forced rescan does re-read tags, but the upsert keeps the old narrator when
-    `narrator_locked` is set (any earlier in-app edit of that field locks it) or when the new tag is
-    empty (`COALESCE(NULLIF(excluded.narrator, ''), books.narrator)`, `db.py:355`/`:377`; title/
-    author/year have the same lock guard).
-  - **Not verified:** which kind of scan Pryme's sequence actually ran at each step, whether those
-    books had a locked narrator, and whether the edited tag is one the scanner's narrator priority
-    chain reads at all. Any of the three alone would explain it; a repro with the log open would
-    tell them apart.
-  - Same cache question as the cover item above: even when the DB row does update, check whether
-    anything already in memory (library model, Book Detail) shows the stale value until restart.
-  - **Design input for the identity refactor:** a content hash fixes the folder move only if it
-    survives the edits a user legitimately makes. If the hash covers the whole file, re-tagging or
-    re-muxing an M4B changes it and the book would read as NEW — losing its history the same way a
-    folder move does today. So the refactor has to answer two questions, not one: "is this the same
-    book?" (identity — needs something stable across moves AND re-tags) and "has this book's content
-    changed?" (freshness — e.g. file size + mtime per file, to decide when to re-read tags without a
-    full forced rescan). It also has to decide what a re-read does to locked fields: today a lock
-    silently wins over the file, which is right for a user's in-app edit but wrong if the user
-    fixed the tag in the file on purpose. The scan-design discussion that started here now has its
-    own entry below ("Change-aware scanning + a Full scan affordance").
-- [2026-10-20, DEPENDS ON the identity refactor above — kept separate on purpose] Change-aware
-  scanning + a "Full scan" affordance. Not a release blocker on its own (speed/UX, no data loss),
-  but it builds on the freshness check the refactor must produce, so design the two in the same
-  session and ship them as two steps: identity + freshness first, then this. Split rather than
-  merged into the Blocking item so Blocking reflects only the data-loss risk, and so the
-  refactor (already most of `db.py` + the scanner, in a regression-prone area) doesn't also
-  carry UI work.
-  **The problem (Pryme, 2026-10-20 — open, not decided).** Pryme's problem with
-  today's scanner: the Rescan button re-extracts EVERY book, so a 3000-book library waits for
-  3000+1 to add one book — but scanning only new folders isn't right either, since a user may
-  genuinely want everything re-read. Two buttons (soft "changes only" + full) were considered and
-  disliked: overkill for a regular user, who won't know which does what. A startup soft-scan
-  existed earlier and was removed — it hitched the flow animation, and it was never a real
-  answer anyway (changes made while the app stays open went unseen until a manual scan).
-  **Claude's proposal (unmeasured):** one Scan button that is change-aware. Every scan already
-  walks every folder (Phase 1, a directory listing); the cost is Phase 2, which opens every audio
-  file (mutagen, cover extraction, thumbnails). With a per-book freshness fingerprint stored at
-  extraction time (file list + size + mtime per file), Phase 2 runs only for new folders and
-  folders whose fingerprint changed; missing-folder detection (a set difference, cheap) runs on
-  every scan instead of force-only. That makes the one button both fast and correct, so the user
-  never has to choose. A full re-read stays available as a repair tool, not a peer of Scan — e.g.
-  a "Full scan" (name and placement settled below — the "Rebuild library" wording first floated
-  here was rejected), somewhere out of the everyday path. Must be
-  measured at 3000-5000 books (CLAUDE.md scale rule) before trusting "the walk is cheap" —
-  especially on a USB drive or network mount, where per-folder listing is not free. Caveat the
-  fingerprint can't see: a tag edited in place with mtime preserved (some taggers can do this);
-  the repair tool covers that.
-  - **Full-scan affordance (Pryme + Claude, 2026-10-20 — direction agreed, details open).** The
-    Library settings tab has no room for another row (confirmed by Pryme's screenshot — the tab is
-    full down to the Excluded Books section). Agreed shape: **two ways in, one for those in the
-    know.** (1) Discoverable: after every scan, the status banner (the "Library updated: N books."
-    strip) reports what changed — e.g. "2 added · 1 removed" — and offers a differently styled
-    "Full scan" call to action on its right. It shows after a no-change scan too, which is exactly
-    when someone expected a change and didn't get one. Precedent: the banner already carries an
-    inline action (the EOF revert button). (2) Direct: right-click on Rescan opens a one-item
-    "Full scan" menu — hidden, but fine as a shortcut once the banner path exists, and it covers
-    wanting a full scan without sitting through the quick one first. Rejected: a split-button
-    sliver on Rescan (cramped in a 300px row, and puts a slow rare action one mis-click from the
-    everyday one); a hover popup (Pryme isn't a fan).
-    - **Naming:** NOT "Rebuild library" (implies starting over, i.e. excluded books coming back)
-      and NOT "Re-read all books" (in an audiobook app it reads as telling the listener to
-      re-listen — Pryme's catch). Working name: "Full scan".
-    - **Excluded books stay excluded** under a full scan — Pryme's call, and it's what today's
-      forced Rescan already does (`is_excluded` is sticky through upserts; only the Excluded Books
-      popup restores). Full scan = today's forced Rescan semantics, nothing more.
-    - **Unchecked:** whether the banner fits a counts message plus an action at 300px wide, and
-      how long it stays visible after a scan. Pryme still weighing whether the two-step banner
-      path is too cumbersome.
+- [2026-11-18] SMALL, not urgent: `db.py`'s path-prefix queries (`restore_books_under_path`,
+  `remove_scan_location`, `get_visible_book_paths_under`, and the one at ~line 590) match with
+  `path LIKE (prefix + '/%')`. The separator is right, but `_` in `LIKE` matches any single
+  character, so a location or folder name containing `_` also matches siblings that differ only at
+  that position (`/a/Book_1/%` matches `/a/BookX1/...`). Rare in practice. Fix: `substr(path, 1,
+  len) = prefix` or `LIKE ... ESCAPE`. Found while writing the book-identity spec, whose own new SQL
+  avoids `LIKE` (spec 4.4).
+- [2026-12-23, after 2026-12-30] **Delete `fabulorenv-conda/`** (the old conda venv, kept for
+  rollback) if the system-Python venv has caused no problems by then: `rm -rf fabulorenv-conda`.
+  Pryme's call; the rebuild itself is in TODO_ARCHIVE.md.
+- [2026-12-22] BUG, confirmed in code, not yet seen live: listening after a Restart isn't recorded
+  until the next pause and play. The Restart branch of `toggle_play_pause` closes the session and
+  reloads the book playing (`load_book(start_paused=False)` + `ungate_play`), but nothing on that
+  path calls `session_recorder.open()`; the only opens are in the resume branch, the sleep and
+  sprint starts, slider release and a forced-play chapter pick. Fix: open the session once the
+  restarted book plays. Found by the folder-watch spec review (step 3), not fixed then by request.
+  Related, seen in the real-app test driver (2026-12-22), unverified at a real end of book: a
+  Restart pressed on a paused book (not at EOF) came back paused, since `load_book(start_paused=
+  False)` doesn't clear mpv's pause (Pryme's finding in the step 3 review). Check whether a
+  Restart at EOF plays before fixing both together.
+- [2026-12-22] Low priority: full support for non-UTF-8 (e.g. Latin-1) file and folder names on
+  Linux. Python reads them as text with surrogate characters and SQLite rejects those. Since
+  2026-12-22 such books are skipped with a `[SCAN-SKIP]` warning instead of failing: a book folder
+  with such a name (skipped in Phase 1, counted in `skipped_dirs`) and a multi-file book with such
+  audio names. A Latin-1 cover image and a single-file book with a Latin-1 audio name are indexed
+  normally (`0e18964`). Before that, one such folder made the scan's final write raise: nothing was
+  saved and `finished` was never emitted, so no later scan could start (confirmed by Pryme; every
+  scan now finishes, reporting "Scan failed." on an unexpected exception). Full support would store
+  such paths as `os.fsencode` bytes, touching every path column. Rare on a drive written from
+  Linux; more likely with files copied from old Windows/FAT media.
 - [2026-09-17] TEST, minor: add a deliberately corrupted image file as a book's cover and confirm
   the app handles it gracefully (no crash, some sane fallback) rather than assuming it does. Not a
   known bug — a gap in test coverage to close.
@@ -793,6 +745,12 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
   source of truth for this feature.
 
 ### Not-yet-decided small features (batch logged 2026-09-17)
+- [2026-12-25] A screen for `book_copy_candidates` (identity spec section 7: deferred Book
+  Detail merge tab). The scan records a new book that may be an earlier copy's successor (same
+  title, different length, or two old books matching) and nothing shows it yet. Seen in the
+  merge trial: a case-only rename of A Girl Is a Half-formed Thing on a library upgraded from
+  `main` matched two old rows (one already missing) and became a new book, history staying on
+  the old row (report section 3.2). In daily use the fingerprint rule decides such renames.
 - [2026-09-17] Custom mouse pointers — feature, visual, minor. No design yet.
   - [2026-11-16] Tooltip clearance must follow the pointer's size. The in-window tooltip
     (`ui/app_tooltip.py`) sits a fixed `_BELOW_CURSOR = 20` px below the cursor hotspot (or
@@ -1227,6 +1185,8 @@ isolation.
 
 ### Volume / transport UI
 - [2026-11-16] Play silently does nothing after the audio server restarts (lost audio stream, no warning)
+- [2026-12-21] Earbud/media-key control via MPRIS (double tap → skip, triple tap → rewind) — feature, not designed
+- [2026-12-25] Mini player: fold the window to a small strip — feature, low priority, not started
 
 ### Misc UI polish
 - [2026-07-30] In-app help section — the home for all reference material, incl. search operators
@@ -1242,6 +1202,68 @@ isolation.
 - [2026-07-14] App-start flow-animation baseline roughness (Regime A) — standalone ~70ms hitch
 
 ## Pending
+
+- **[2026-12-25] Mini player — feature, low priority, not started.** Pryme's idea: the full window
+  isn't always needed. Fold it to a strip with the transport controls, the time and a small
+  thumbnail of the playing book. Fabulator got a simpler version on 2026-12-25 and it works well
+  (its NOTES.md, "Folding the main window"; `gui/opacity.py`, `MainWindow.set_folded`).
+
+  *Agreed so far:*
+  - A separate small view of the same playback state, swapped with the full one; not the existing
+    widgets squeezed into a new shape.
+  - No title bar on the strip. A button somewhere restores the full window.
+  - It can roll down (strip at the window's bottom edge; Pryme snaps apps to the bottom) or up.
+    Which one is the user's choice. A Wayland app can't see its own position, so it can't be
+    worked out from there.
+  - On the strip the wheel does player things, not restoring. In the full window it changes the
+    volume over the cover, scrubs over the chapter progress bar, goes to the next or previous
+    chapter over the overall progress bar and changes the speed over the speed button; whichever
+    of these the strip shows should do the same there.
+
+  *Suggested, not decided:*
+  - How to fold: a double-click on the title bar with a Preferences toggle for the direction, or
+    the wheel on the title bar (down rolls down, up rolls up), which needs no toggle. Pryme likes
+    the wheel but finds it prone to mistakes.
+  - The thumbnail as the restore button, right-click on the strip doing the same.
+  - Dragging by any part that isn't a button, starting once the mouse moves (on the press, the
+    compositor takes the mouse and a double-click's second click can get lost).
+  - No close or minimize on the strip.
+
+  *How, on Wayland:* the window can't move itself, and one that shrinks keeps its top edge, so
+  really shrinking it can only roll up. Fabulator keeps the window at full size instead, paints
+  the unused part fully transparent (`WA_TranslucentBackground`, set before the first show) and
+  uses `setMask` so clicks there reach what's behind. Works for both directions. Known limit: KWin
+  still sees the full height, so a strip rolled down can't be dragged near the top of the screen.
+
+  *Likely the hard part (not looked into):* the panels slide inside the window, so each needs an
+  answer while folded (unfold first, or unreachable), and Fabulator's hook for prompts
+  (`WindowBlocked`) only sees separate modal dialogs. Also the blur and frost grabs, which may
+  assume the whole window is visible, and keyboard shortcuts that open something hidden.
+
+- **[2026-12-21] Earbud gestures and media keys via MPRIS — feature, not designed.** Pryme asked
+  whether earbud gestures (double tap → skip forward, triple tap → rewind) could control Fabulor.
+  Answer (from general knowledge of the Linux stack, not tested on this machine): yes, built into
+  Fabulor, no separate helper. A grep on 2026-12-21 found no MPRIS, D-Bus or media-key code in
+  `src/`. How it works:
+  - The earbud's firmware turns taps into Bluetooth AVRCP commands (Play/Pause, Next, Previous,
+    sometimes volume). Fabulor never sees "double tap", only the command. Which gesture sends which
+    command is the earbud's choice; many models let it be changed in their phone app, and some
+    gestures (noise cancelling, voice assistant) never leave the earbud.
+  - BlueZ turns AVRCP into media keys, and KDE routes media keys to the player registered over
+    MPRIS (`org.mpris.MediaPlayer2.Player` on D-Bus). So Fabulor must register an MPRIS player.
+    mpv's own MPRIS support is a separate Lua plugin and isn't active with embedded libmpv.
+    PySide6's QtDBus covers it, so no new dependency.
+  - Fabulor decides what Next/Previous mean: skip/rewind (the usual audiobook choice), chapter,
+    or long skip. Could be a setting.
+  - The same work gives KDE's media widget, lock-screen controls, keyboard media keys, and
+    title/cover/position shown by the desktop.
+
+  **To check before building:** whether AVRCP commands arrive while the earbuds are in call mode
+  (HFP) and not only in listening mode (A2DP) — varies by model. Earbud skips should go through
+  `handle_forward`/`handle_rewind` so repeated skips build up toward Undo like the buttons and keys
+  do. Counting repeated commands inside Fabulor (two quick Nexts meaning something else) would
+  delay every single Next, so not planned. A Windows build would need the separate
+  SystemMediaTransportControls equivalent.
 
 - **[2026-11-16] Play silently does nothing after the audio server restarts.** Seen live: the book
   wouldn't play, and Next/Prev left the chapter slider pinned at full. The log showed mpv

@@ -73,10 +73,10 @@ class _FakePlayer:
 
 
 class _FakeConfig:
-    def get_last_position(self, path):
+    def get_last_position(self, book_id):
         return 0.0  # no live Config cache to layer on top of the DB value
 
-    def get_book_speed(self, path):
+    def get_book_speed(self, book_id):
         return None
 
     def get_default_speed(self):
@@ -117,6 +117,10 @@ class _FakeMainWindow:
 
     def _set_speed(self, value, save=True):
         self.set_speed_calls.append((value, save))
+
+    def _current_book_id(self):
+        # Per-book config is keyed by books.id since 2026-11-18; this fake's config ignores it.
+        return 1
 
 
 def _restore(mw):

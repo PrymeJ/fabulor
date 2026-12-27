@@ -169,7 +169,8 @@ class SleepTimerPanel(QWidget):
             btn = RightClickButton(text)
             btn.setObjectName("pattern_button")
             btn.setFixedSize(45, 25)
-            btn.setToolTip("Right-click to set as default")
+            if not self.config.get_sleep_fade_default_hint_done():
+                btn.setToolTip(self._FADE_DEFAULT_HINT)
             btn.clicked.connect(lambda _, s=seconds: self.set_sleep_fade(s, save=False))
             btn.rightClicked.connect(lambda s=seconds: self.set_sleep_fade(s, save=True))
             fade_layout.addWidget(btn)
@@ -446,10 +447,17 @@ class SleepTimerPanel(QWidget):
         self._eoc_cancel_message_active = False
         self.display_text_updated.emit("")
 
+    _FADE_DEFAULT_HINT = "Right-click to set as default"
+
     def set_sleep_fade(self, seconds, save=False):
         self._current_sleep_fade = seconds
         if save:
             self.config.set_sleep_fade_duration(seconds)
+            # The right-click has been found: its hint stops, now and at later launches.
+            if not self.config.get_sleep_fade_default_hint_done():
+                self.config.set_sleep_fade_default_hint_done(True)
+                for btn in self._sleep_fade_btns.values():
+                    btn.setToolTip("")
         self.update_panel_styling()
 
     def _apply_preset_ramp_colors(self):

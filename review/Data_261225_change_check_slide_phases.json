@@ -1,0 +1,3505 @@
+{
+ "results": {
+  "short|off": [
+   {
+    "sliding": {
+     "worst_ms": 31.7,
+     "p95_ms": 11.1,
+     "s": 0.66
+    },
+    "blurring": {
+     "worst_ms": 26.3,
+     "p95_ms": 22.3,
+     "s": 0.3
+    },
+    "still": {
+     "worst_ms": 5.7,
+     "p95_ms": 5.6,
+     "s": 0.3
+    },
+    "pass_share": 0.0,
+    "t": 267644.954
+   },
+   {
+    "sliding": {
+     "worst_ms": 34.7,
+     "p95_ms": 11.2,
+     "s": 0.63
+    },
+    "blurring": {
+     "worst_ms": 23.0,
+     "p95_ms": 20.5,
+     "s": 0.32
+    },
+    "still": {
+     "worst_ms": 5.8,
+     "p95_ms": 5.6,
+     "s": 0.3
+    },
+    "pass_share": 0.0,
+    "t": 267652.146
+   },
+   {
+    "sliding": {
+     "worst_ms": 38.1,
+     "p95_ms": 13.8,
+     "s": 0.65
+    },
+    "blurring": {
+     "worst_ms": 51.4,
+     "p95_ms": 27.7,
+     "s": 0.33
+    },
+    "still": {
+     "worst_ms": 6.0,
+     "p95_ms": 5.7,
+     "s": 0.31
+    },
+    "pass_share": 0.0,
+    "t": 267655.423
+   },
+   {
+    "sliding": {
+     "worst_ms": 40.0,
+     "p95_ms": 10.7,
+     "s": 0.64
+    },
+    "blurring": {
+     "worst_ms": 26.2,
+     "p95_ms": 25.4,
+     "s": 0.3
+    },
+    "still": {
+     "worst_ms": 6.3,
+     "p95_ms": 5.7,
+     "s": 0.31
+    },
+    "pass_share": 0.0,
+    "t": 267662.624
+   },
+   {
+    "sliding": {
+     "worst_ms": 39.7,
+     "p95_ms": 15.7,
+     "s": 0.64
+    },
+    "blurring": {
+     "worst_ms": 22.6,
+     "p95_ms": 19.9,
+     "s": 0.3
+    },
+    "still": {
+     "worst_ms": 5.8,
+     "p95_ms": 5.7,
+     "s": 0.3
+    },
+    "pass_share": 0.0,
+    "t": 267680.882
+   },
+   {
+    "sliding": {
+     "worst_ms": 35.0,
+     "p95_ms": 10.3,
+     "s": 0.63
+    },
+    "blurring": {
+     "worst_ms": 22.8,
+     "p95_ms": 19.0,
+     "s": 0.3
+    },
+    "still": {
+     "worst_ms": 5.7,
+     "p95_ms": 5.7,
+     "s": 0.31
+    },
+    "pass_share": 0.0,
+    "t": 267682.492
+   },
+   {
+    "sliding": {
+     "worst_ms": 40.1,
+     "p95_ms": 11.5,
+     "s": 0.66
+    },
+    "blurring": {
+     "worst_ms": 22.7,
+     "p95_ms": 20.9,
+     "s": 0.33
+    },
+    "still": {
+     "worst_ms": 5.9,
+     "p95_ms": 5.7,
+     "s": 0.3
+    },
+    "pass_share": 0.0,
+    "t": 267706.68
+   },
+   {
+    "sliding": {
+     "worst_ms": 33.2,
+     "p95_ms": 11.5,
+     "s": 0.63
+    },
+    "blurring": {
+     "worst_ms": 25.4,
+     "p95_ms": 20.5,
+     "s": 0.31
+    },
+    "still": {
+     "worst_ms": 5.9,
+     "p95_ms": 5.8,
+     "s": 0.31
+    },
+    "pass_share": 0.0,
+    "t": 267708.344
+   },
+   {
+    "sliding": {
+     "worst_ms": 45.1,
+     "p95_ms": 13.2,
+     "s": 0.66
+    },
+    "blurring": {
+     "worst_ms": 27.7,
+     "p95_ms": 24.9,
+     "s": 0.3
+    },
+    "still": {
+     "worst_ms": 5.8,
+     "p95_ms": 5.6,
+     "s": 0.3
+    },
+    "pass_share": 0.0,
+    "t": 267721.051
+   },
+   {
+    "sliding": {
+     "worst_ms": 44.4,
+     "p95_ms": 16.1,
+     "s": 0.66
+    },
+    "blurring": {
+     "worst_ms": 27.6,
+     "p95_ms": 27.1,
+     "s": 0.3
+    },
+    "still": {
+     "worst_ms": 6.4,
+     "p95_ms": 5.7,
+     "s": 0.31
+    },
+    "pass_share": 0.0,
+    "t": 267761.301
+   },
+   {
+    "sliding": {
+     "worst_ms": 40.7,
+     "p95_ms": 14.4,
+     "s": 0.65
+    },
+    "blurring": {
+     "worst_ms": 33.0,
+     "p95_ms": 28.7,
+     "s": 0.3
+    },
+    "still": {
+     "worst_ms": 6.0,
+     "p95_ms": 5.5,
+     "s": 0.31
+    },
+    "pass_share": 0.0,
+    "t": 267771.832
+   },
+   {
+    "sliding": {
+     "worst_ms": 42.1,
+     "p95_ms": 13.0,
+     "s": 0.66
+    },
+    "blurring": {
+     "worst_ms": 29.5,
+     "p95_ms": 26.4,
+     "s": 0.32
+    },
+    "still": {
+     "worst_ms": 5.8,
+     "p95_ms": 5.7,
+     "s": 0.3
+    },
+    "pass_share": 0.0,
+    "t": 267799.032
+   },
+   {
+    "sliding": {
+     "worst_ms": 37.0,
+     "p95_ms": 10.8,
+     "s": 0.66
+    },
+    "blurring": {
+     "worst_ms": 25.3,
+     "p95_ms": 22.5,
+     "s": 0.32
+    },
+    "still": {
+     "worst_ms": 5.6,
+     "p95_ms": 5.6,
+     "s": 0.3
+    },
+    "pass_share": 0.0,
+    "t": 267853.016
+   },
+   {
+    "sliding": {
+     "worst_ms": 23.3,
+     "p95_ms": 10.4,
+     "s": 0.63
+    },
+    "blurring": {
+     "worst_ms": 21.8,
+     "p95_ms": 20.9,
+     "s": 0.32
+    },
+    "still": {
+     "worst_ms": 5.7,
+     "p95_ms": 5.5,
+     "s": 0.31
+    },
+    "pass_share": 0.0,
+    "t": 267869.07
+   },
+   {
+    "sliding": {
+     "worst_ms": 41.6,
+     "p95_ms": 25.0,
+     "s": 0.66
+    },
+    "blurring": {
+     "worst_ms": 86.3,
+     "p95_ms": 38.3,
+     "s": 0.32
+    },
+    "still": {
+     "worst_ms": 5.9,
+     "p95_ms": 5.5,
+     "s": 0.31
+    },
+    "pass_share": 0.0,
+    "t": 267894.113
+   },
+   {
+    "sliding": {
+     "worst_ms": 45.9,
+     "p95_ms": 12.8,
+     "s": 0.66
+    },
+    "blurring": {
+     "worst_ms": 35.8,
+     "p95_ms": 29.8,
+     "s": 0.29
+    },
+    "still": {
+     "worst_ms": 6.9,
+     "p95_ms": 5.8,
+     "s": 0.31
+    },
+    "pass_share": 0.0,
+    "t": 267897.474
+   },
+   {
+    "sliding": {
+     "worst_ms": 51.7,
+     "p95_ms": 16.2,
+     "s": 0.67
+    },
+    "blurring": {
+     "worst_ms": 31.2,
+     "p95_ms": 28.8,
+     "s": 0.3
+    },
+    "still": {
+     "worst_ms": 5.7,
+     "p95_ms": 5.6,
+     "s": 0.3
+    },
+    "pass_share": 0.0,
+    "t": 267904.688
+   },
+   {
+    "sliding": {
+     "worst_ms": 49.7,
+     "p95_ms": 12.6,
+     "s": 0.65
+    },
+    "blurring": {
+     "worst_ms": 38.1,
+     "p95_ms": 20.2,
+     "s": 0.3
+    },
+    "still": {
+     "worst_ms": 5.6,
+     "p95_ms": 5.5,
+     "s": 0.31
+    },
+    "pass_share": 0.0,
+    "t": 267964.091
+   },
+   {
+    "sliding": {
+     "worst_ms": 40.9,
+     "p95_ms": 11.3,
+     "s": 0.66
+    },
+    "blurring": {
+     "worst_ms": 31.3,
+     "p95_ms": 25.2,
+     "s": 0.29
+    },
+    "still": {
+     "worst_ms": 5.8,
+     "p95_ms": 5.7,
+     "s": 0.31
+    },
+    "pass_share": 0.0,
+    "t": 268018.472
+   },
+   {
+    "sliding": {
+     "worst_ms": 41.1,
+     "p95_ms": 16.8,
+     "s": 0.67
+    },
+    "blurring": {
+     "worst_ms": 52.3,
+     "p95_ms": 48.6,
+     "s": 0.35
+    },
+    "still": {
+     "worst_ms": 5.9,
+     "p95_ms": 5.7,
+     "s": 0.3
+    },
+    "pass_share": 0.0,
+    "t": 268045.81
+   },
+   {
+    "sliding": {
+     "worst_ms": 39.9,
+     "p95_ms": 12.2,
+     "s": 0.65
+    },
+    "blurring": {
+     "worst_ms": 25.3,
+     "p95_ms": 25.1,
+     "s": 0.31
+    },
+    "still": {
+     "worst_ms": 5.7,
+     "p95_ms": 5.5,
+     "s": 0.31
+    },
+    "pass_share": 0.0,
+    "t": 268054.754
+   },
+   {
+    "sliding": {
+     "worst_ms": 40.6,
+     "p95_ms": 12.9,
+     "s": 0.66
+    },
+    "blurring": {
+     "worst_ms": 29.5,
+     "p95_ms": 29.3,
+     "s": 0.3
+    },
+    "still": {
+     "worst_ms": 6.3,
+     "p95_ms": 5.6,
+     "s": 0.31
+    },
+    "pass_share": 0.0,
+    "t": 268102.161
+   },
+   {
+    "sliding": {
+     "worst_ms": 39.1,
+     "p95_ms": 12.3,
+     "s": 0.65
+    },
+    "blurring": {
+     "worst_ms": 31.8,
+     "p95_ms": 27.6,
+     "s": 0.32
+    },
+    "still": {
+     "worst_ms": 5.7,
+     "p95_ms": 5.6,
+     "s": 0.3
+    },
+    "pass_share": 0.0,
+    "t": 268134.928
+   },
+   {
+    "sliding": {
+     "worst_ms": 50.6,
+     "p95_ms": 11.1,
+     "s": 0.66
+    },
+    "blurring": {
+     "worst_ms": 38.5,
+     "p95_ms": 29.8,
+     "s": 0.31
+    },
+    "still": {
+     "worst_ms": 5.8,
+     "p95_ms": 5.5,
+     "s": 0.31
+    },
+    "pass_share": 0.0,
+    "t": 268151.008
+   },
+   {
+    "sliding": {
+     "worst_ms": 40.4,
+     "p95_ms": 13.1,
+     "s": 0.66
+    },
+    "blurring": {
+     "worst_ms": 30.5,
+     "p95_ms": 26.1,
+     "s": 0.3
+    },
+    "still": {
+     "worst_ms": 5.7,
+     "p95_ms": 5.6,
+     "s": 0.31
+    },
+    "pass_share": 0.0,
+    "t": 268163.887
+   },
+   {
+    "sliding": {
+     "worst_ms": 43.3,
+     "p95_ms": 22.1,
+     "s": 0.65
+    },
+    "blurring": {
+     "worst_ms": 34.0,
+     "p95_ms": 31.1,
+     "s": 0.3
+    },
+    "still": {
+     "worst_ms": 5.7,
+     "p95_ms": 5.6,
+     "s": 0.31
+    },
+    "pass_share": 0.0,
+    "t": 268187.87
+   },
+   {
+    "sliding": {
+     "worst_ms": 42.2,
+     "p95_ms": 15.0,
+     "s": 0.64
+    },
+    "blurring": {
+     "worst_ms": 27.7,
+     "p95_ms": 23.0,
+     "s": 0.3
+    },
+    "still": {
+     "worst_ms": 5.8,
+     "p95_ms": 5.6,
+     "s": 0.3
+    },
+    "pass_share": 0.0,
+    "t": 268226.325
+   },
+   {
+    "sliding": {
+     "worst_ms": 38.2,
+     "p95_ms": 13.2,
+     "s": 0.66
+    },
+    "blurring": {
+     "worst_ms": 33.1,
+     "p95_ms": 32.1,
+     "s": 0.31
+    },
+    "still": {
+     "worst_ms": 5.8,
+     "p95_ms": 5.7,
+     "s": 0.31
+    },
+    "pass_share": 0.0,
+    "t": 268246.309
+   },
+   {
+    "sliding": {
+     "worst_ms": 42.3,
+     "p95_ms": 11.2,
+     "s": 0.66
+    },
+    "blurring": {
+     "worst_ms": 29.7,
+     "p95_ms": 24.9,
+     "s": 0.3
+    },
+    "still": {
+     "worst_ms": 5.6,
+     "p95_ms": 5.5,
+     "s": 0.31
+    },
+    "pass_share": 0.0,
+    "t": 268279.098
+   },
+   {
+    "sliding": {
+     "worst_ms": 43.4,
+     "p95_ms": 14.0,
+     "s": 0.66
+    },
+    "blurring": {
+     "worst_ms": 34.1,
+     "p95_ms": 28.2,
+     "s": 0.32
+    },
+    "still": {
+     "worst_ms": 6.6,
+     "p95_ms": 5.7,
+     "s": 0.31
+    },
+    "pass_share": 0.0,
+    "t": 268287.981
+   }
+  ],
+  "short|off-again": [
+   {
+    "sliding": {
+     "worst_ms": 49.1,
+     "p95_ms": 12.3,
+     "s": 0.66
+    },
+    "blurring": {
+     "worst_ms": 32.2,
+     "p95_ms": 23.5,
+     "s": 0.31
+    },
+    "still": {
+     "worst_ms": 5.8,
+     "p95_ms": 5.6,
+     "s": 0.31
+    },
+    "pass_share": 0.0,
+    "t": 267653.779
+   },
+   {
+    "sliding": {
+     "worst_ms": 86.1,
+     "p95_ms": 26.4,
+     "s": 0.7
+    },
+    "blurring": {
+     "worst_ms": 28.6,
+     "p95_ms": 21.5,
+     "s": 0.31
+    },
+    "still": {
+     "worst_ms": 6.1,
+     "p95_ms": 5.7,
+     "s": 0.31
+    },
+    "pass_share": 0.0,
+    "t": 267700.1
+   },
+   {
+    "sliding": {
+     "worst_ms": 31.8,
+     "p95_ms": 11.2,
+     "s": 0.64
+    },
+    "blurring": {
+     "worst_ms": 24.4,
+     "p95_ms": 21.9,
+     "s": 0.29
+    },
+    "still": {
+     "worst_ms": 5.9,
+     "p95_ms": 5.6,
+     "s": 0.3
+    },
+    "pass_share": 0.0,
+    "t": 267703.417
+   },
+   {
+    "sliding": {
+     "worst_ms": 37.2,
+     "p95_ms": 12.6,
+     "s": 0.66
+    },
+    "blurring": {
+     "worst_ms": 29.4,
+     "p95_ms": 27.1,
+     "s": 0.3
+    },
+    "still": {
+     "worst_ms": 6.0,
+     "p95_ms": 5.8,
+     "s": 0.31
+    },
+    "pass_share": 0.0,
+    "t": 267741.176
+   },
+   {
+    "sliding": {
+     "worst_ms": 35.7,
+     "p95_ms": 15.4,
+     "s": 0.65
+    },
+    "blurring": {
+     "worst_ms": 42.1,
+     "p95_ms": 36.0,
+     "s": 0.34
+    },
+    "still": {
+     "worst_ms": 6.4,
+     "p95_ms": 5.8,
+     "s": 0.31
+    },
+    "pass_share": 0.0,
+    "t": 267753.998
+   },
+   {
+    "sliding": {
+     "worst_ms": 35.9,
+     "p95_ms": 10.6,
+     "s": 0.64
+    },
+    "blurring": {
+     "worst_ms": 21.2,
+     "p95_ms": 18.0,
+     "s": 0.31
+    },
+    "still": {
+     "worst_ms": 9.1,
+     "p95_ms": 6.0,
+     "s": 0.31
+    },
+    "pass_share": 0.0,
+    "t": 267790.169
+   },
+   {
+    "sliding": {
+     "worst_ms": 41.7,
+     "p95_ms": 12.6,
+     "s": 0.66
+    },
+    "blurring": {
+     "worst_ms": 32.6,
+     "p95_ms": 31.9,
+     "s": 0.29
+    },
+    "still": {
+     "worst_ms": 5.8,
+     "p95_ms": 5.7,
+     "s": 0.3
+    },
+    "pass_share": 0.0,
+    "t": 267800.698
+   },
+   {
+    "sliding": {
+     "worst_ms": 39.7,
+     "p95_ms": 26.7,
+     "s": 0.65
+    },
+    "blurring": {
+     "worst_ms": 32.3,
+     "p95_ms": 24.6,
+     "s": 0.31
+    },
+    "still": {
+     "worst_ms": 5.9,
+     "p95_ms": 5.7,
+     "s": 0.31
+    },
+    "pass_share": 0.0,
+    "t": 267807.913
+   },
+   {
+    "sliding": {
+     "worst_ms": 38.6,
+     "p95_ms": 17.9,
+     "s": 0.64
+    },
+    "blurring": {
+     "worst_ms": 28.2,
+     "p95_ms": 22.9,
+     "s": 0.31
+    },
+    "still": {
+     "worst_ms": 5.7,
+     "p95_ms": 5.6,
+     "s": 0.3
+    },
+    "pass_share": 0.0,
+    "t": 267826.361
+   },
+   {
+    "sliding": {
+     "worst_ms": 57.4,
+     "p95_ms": 15.8,
+     "s": 0.68
+    },
+    "blurring": {
+     "worst_ms": 37.0,
+     "p95_ms": 35.6,
+     "s": 0.32
+    },
+    "still": {
+     "worst_ms": 5.8,
+     "p95_ms": 5.7,
+     "s": 0.3
+    },
+    "pass_share": 0.0,
+    "t": 267833.609
+   },
+   {
+    "sliding": {
+     "worst_ms": 33.4,
+     "p95_ms": 10.5,
+     "s": 0.64
+    },
+    "blurring": {
+     "worst_ms": 22.4,
+     "p95_ms": 21.7,
+     "s": 0.31
+    },
+    "still": {
+     "worst_ms": 5.5,
+     "p95_ms": 5.5,
+     "s": 0.32
+    },
+    "pass_share": 0.0,
+    "t": 267840.877
+   },
+   {
+    "sliding": {
+     "worst_ms": 38.4,
+     "p95_ms": 12.0,
+     "s": 0.66
+    },
+    "blurring": {
+     "worst_ms": 41.0,
+     "p95_ms": 32.7,
+     "s": 0.31
+    },
+    "still": {
+     "worst_ms": 7.8,
+     "p95_ms": 6.0,
+     "s": 0.31
+    },
+    "pass_share": 0.0,
+    "t": 267848.061
+   },
+   {
+    "sliding": {
+     "worst_ms": 65.5,
+     "p95_ms": 17.5,
+     "s": 0.68
+    },
+    "blurring": {
+     "worst_ms": 43.0,
+     "p95_ms": 37.9,
+     "s": 0.31
+    },
+    "still": {
+     "worst_ms": 5.8,
+     "p95_ms": 5.6,
+     "s": 0.3
+    },
+    "pass_share": 0.0,
+    "t": 267851.328
+   },
+   {
+    "sliding": {
+     "worst_ms": 44.4,
+     "p95_ms": 12.2,
+     "s": 0.66
+    },
+    "blurring": {
+     "worst_ms": 29.8,
+     "p95_ms": 28.5,
+     "s": 0.29
+    },
+    "still": {
+     "worst_ms": 5.6,
+     "p95_ms": 5.4,
+     "s": 0.31
+    },
+    "pass_share": 0.0,
+    "t": 267867.422
+   },
+   {
+    "sliding": {
+     "worst_ms": 34.5,
+     "p95_ms": 11.5,
+     "s": 0.64
+    },
+    "blurring": {
+     "worst_ms": 24.0,
+     "p95_ms": 20.2,
+     "s": 0.31
+    },
+    "still": {
+     "worst_ms": 5.6,
+     "p95_ms": 5.5,
+     "s": 0.31
+    },
+    "pass_share": 0.0,
+    "t": 267870.701
+   },
+   {
+    "sliding": {
+     "worst_ms": 32.9,
+     "p95_ms": 10.5,
+     "s": 0.65
+    },
+    "blurring": {
+     "worst_ms": 22.6,
+     "p95_ms": 21.1,
+     "s": 0.31
+    },
+    "still": {
+     "worst_ms": 6.4,
+     "p95_ms": 5.5,
+     "s": 0.31
+    },
+    "pass_share": 0.0,
+    "t": 267872.329
+   },
+   {
+    "sliding": {
+     "worst_ms": 49.0,
+     "p95_ms": 13.3,
+     "s": 0.67
+    },
+    "blurring": {
+     "worst_ms": 32.9,
+     "p95_ms": 32.0,
+     "s": 0.3
+    },
+    "still": {
+     "worst_ms": 6.2,
+     "p95_ms": 5.8,
+     "s": 0.3
+    },
+    "pass_share": 0.0,
+    "t": 267879.517
+   },
+   {
+    "sliding": {
+     "worst_ms": 40.4,
+     "p95_ms": 13.7,
+     "s": 0.64
+    },
+    "blurring": {
+     "worst_ms": 27.3,
+     "p95_ms": 23.2,
+     "s": 0.31
+    },
+    "still": {
+     "worst_ms": 5.8,
+     "p95_ms": 5.6,
+     "s": 0.31
+    },
+    "pass_share": 0.0,
+    "t": 267943.102
+   },
+   {
+    "sliding": {
+     "worst_ms": 61.0,
+     "p95_ms": 15.3,
+     "s": 0.67
+    },
+    "blurring": {
+     "worst_ms": 32.4,
+     "p95_ms": 29.2,
+     "s": 0.31
+    },
+    "still": {
+     "worst_ms": 5.8,
+     "p95_ms": 5.7,
+     "s": 0.3
+    },
+    "pass_share": 0.0,
+    "t": 267953.606
+   },
+   {
+    "sliding": {
+     "worst_ms": 35.8,
+     "p95_ms": 11.4,
+     "s": 0.63
+    },
+    "blurring": {
+     "worst_ms": 22.8,
+     "p95_ms": 20.7,
+     "s": 0.3
+    },
+    "still": {
+     "worst_ms": 5.6,
+     "p95_ms": 5.5,
+     "s": 0.31
+    },
+    "pass_share": 0.0,
+    "t": 267960.876
+   },
+   {
+    "sliding": {
+     "worst_ms": 35.0,
+     "p95_ms": 11.0,
+     "s": 0.63
+    },
+    "blurring": {
+     "worst_ms": 23.3,
+     "p95_ms": 20.1,
+     "s": 0.3
+    },
+    "still": {
+     "worst_ms": 5.6,
+     "p95_ms": 5.5,
+     "s": 0.3
+    },
+    "pass_share": 0.0,
+    "t": 267962.489
+   },
+   {
+    "sliding": {
+     "worst_ms": 31.5,
+     "p95_ms": 13.2,
+     "s": 0.64
+    },
+    "blurring": {
+     "worst_ms": 25.6,
+     "p95_ms": 20.9,
+     "s": 0.29
+    },
+    "still": {
+     "worst_ms": 5.6,
+     "p95_ms": 5.5,
+     "s": 0.31
+    },
+    "pass_share": 0.0,
+    "t": 267974.577
+   },
+   {
+    "sliding": {
+     "worst_ms": 33.1,
+     "p95_ms": 12.0,
+     "s": 0.66
+    },
+    "blurring": {
+     "worst_ms": 23.0,
+     "p95_ms": 21.9,
+     "s": 0.31
+    },
+    "still": {
+     "worst_ms": 5.7,
+     "p95_ms": 5.5,
+     "s": 0.3
+    },
+    "pass_share": 0.0,
+    "t": 267981.763
+   },
+   {
+    "sliding": {
+     "worst_ms": 40.3,
+     "p95_ms": 12.5,
+     "s": 0.66
+    },
+    "blurring": {
+     "worst_ms": 98.6,
+     "p95_ms": 35.1,
+     "s": 0.29
+    },
+    "still": {
+     "worst_ms": 5.5,
+     "p95_ms": 5.5,
+     "s": 0.31
+    },
+    "pass_share": 0.0,
+    "t": 268027.388
+   },
+   {
+    "sliding": {
+     "worst_ms": 41.5,
+     "p95_ms": 12.3,
+     "s": 0.65
+    },
+    "blurring": {
+     "worst_ms": 38.5,
+     "p95_ms": 33.7,
+     "s": 0.3
+    },
+    "still": {
+     "worst_ms": 5.8,
+     "p95_ms": 5.7,
+     "s": 0.3
+    },
+    "pass_share": 0.0,
+    "t": 268053.112
+   },
+   {
+    "sliding": {
+     "worst_ms": 36.1,
+     "p95_ms": 10.9,
+     "s": 0.66
+    },
+    "blurring": {
+     "worst_ms": 25.9,
+     "p95_ms": 23.5,
+     "s": 0.31
+    },
+    "still": {
+     "worst_ms": 5.6,
+     "p95_ms": 5.6,
+     "s": 0.3
+    },
+    "pass_share": 0.0,
+    "t": 268078.147
+   },
+   {
+    "sliding": {
+     "worst_ms": 42.7,
+     "p95_ms": 12.3,
+     "s": 0.66
+    },
+    "blurring": {
+     "worst_ms": 32.1,
+     "p95_ms": 31.5,
+     "s": 0.3
+    },
+    "still": {
+     "worst_ms": 7.8,
+     "p95_ms": 6.1,
+     "s": 0.31
+    },
+    "pass_share": 0.0,
+    "t": 268136.577
+   },
+   {
+    "sliding": {
+     "worst_ms": 53.4,
+     "p95_ms": 15.8,
+     "s": 0.66
+    },
+    "blurring": {
+     "worst_ms": 31.7,
+     "p95_ms": 25.5,
+     "s": 0.3
+    },
+    "still": {
+     "worst_ms": 5.7,
+     "p95_ms": 5.5,
+     "s": 0.3
+    },
+    "pass_share": 0.0,
+    "t": 268223.0
+   },
+   {
+    "sliding": {
+     "worst_ms": 42.5,
+     "p95_ms": 13.0,
+     "s": 0.66
+    },
+    "blurring": {
+     "worst_ms": 31.2,
+     "p95_ms": 25.4,
+     "s": 0.3
+    },
+    "still": {
+     "worst_ms": 6.7,
+     "p95_ms": 5.6,
+     "s": 0.31
+    },
+    "pass_share": 0.0,
+    "t": 268224.678
+   },
+   {
+    "sliding": {
+     "worst_ms": 49.2,
+     "p95_ms": 15.3,
+     "s": 0.66
+    },
+    "blurring": {
+     "worst_ms": 39.3,
+     "p95_ms": 38.6,
+     "s": 0.31
+    },
+    "still": {
+     "worst_ms": 6.0,
+     "p95_ms": 5.6,
+     "s": 0.31
+    },
+    "pass_share": 0.0,
+    "t": 268286.313
+   }
+  ],
+  "short|on": [
+   {
+    "sliding": {
+     "worst_ms": 39.3,
+     "p95_ms": 11.0,
+     "s": 0.64
+    },
+    "blurring": {
+     "worst_ms": 22.3,
+     "p95_ms": 20.4,
+     "s": 0.3
+    },
+    "still": {
+     "worst_ms": 5.7,
+     "p95_ms": 5.5,
+     "s": 0.3,
+     "checked": 1
+    },
+    "pass_share": 0.1,
+    "t": 267684.092
+   },
+   {
+    "sliding": {
+     "worst_ms": 45.9,
+     "p95_ms": 10.8,
+     "s": 0.67
+    },
+    "blurring": {
+     "worst_ms": 24.5,
+     "p95_ms": 22.2,
+     "s": 0.33
+    },
+    "still": {
+     "worst_ms": 6.4,
+     "p95_ms": 5.6,
+     "s": 0.3,
+     "checked": 1
+    },
+    "pass_share": 0.14,
+    "t": 267685.691
+   },
+   {
+    "sliding": {
+     "worst_ms": 60.0,
+     "p95_ms": 22.0,
+     "s": 0.68
+    },
+    "blurring": {
+     "worst_ms": 66.0,
+     "p95_ms": 50.1,
+     "s": 0.32
+    },
+    "still": {
+     "worst_ms": 9.4,
+     "p95_ms": 5.8,
+     "s": 0.31,
+     "checked": 1
+    },
+    "pass_share": 0.14,
+    "t": 267698.411
+   },
+   {
+    "sliding": {
+     "worst_ms": 35.1,
+     "p95_ms": 11.9,
+     "s": 0.65
+    },
+    "blurring": {
+     "worst_ms": 21.8,
+     "p95_ms": 21.3,
+     "s": 0.29
+    },
+    "still": {
+     "worst_ms": 5.7,
+     "p95_ms": 5.5,
+     "s": 0.31,
+     "checked": 1
+    },
+    "pass_share": 0.1,
+    "t": 267701.799
+   },
+   {
+    "sliding": {
+     "worst_ms": 32.9,
+     "p95_ms": 11.4,
+     "s": 0.65
+    },
+    "blurring": {
+     "worst_ms": 23.5,
+     "p95_ms": 19.3,
+     "s": 0.3
+    },
+    "still": {
+     "worst_ms": 7.5,
+     "p95_ms": 5.7,
+     "s": 0.3,
+     "checked": 1
+    },
+    "pass_share": 0.15,
+    "t": 267705.025
+   },
+   {
+    "sliding": {
+     "worst_ms": 31.3,
+     "p95_ms": 13.0,
+     "s": 0.64
+    },
+    "blurring": {
+     "worst_ms": 69.2,
+     "p95_ms": 63.2,
+     "s": 0.39
+    },
+    "still": {
+     "worst_ms": 6.2,
+     "p95_ms": 5.7,
+     "s": 0.3,
+     "checked": 1
+    },
+    "pass_share": 0.2,
+    "t": 267728.247
+   },
+   {
+    "sliding": {
+     "worst_ms": 51.2,
+     "p95_ms": 14.6,
+     "s": 0.67
+    },
+    "blurring": {
+     "worst_ms": 52.2,
+     "p95_ms": 41.0,
+     "s": 0.31
+    },
+    "still": {
+     "worst_ms": 8.5,
+     "p95_ms": 5.5,
+     "s": 0.31,
+     "checked": 1
+    },
+    "pass_share": 0.17,
+    "t": 267768.528
+   },
+   {
+    "sliding": {
+     "worst_ms": 40.7,
+     "p95_ms": 14.4,
+     "s": 0.65
+    },
+    "blurring": {
+     "worst_ms": 26.8,
+     "p95_ms": 24.1,
+     "s": 0.31
+    },
+    "still": {
+     "worst_ms": 7.2,
+     "p95_ms": 5.6,
+     "s": 0.31,
+     "checked": 1
+    },
+    "pass_share": 0.11,
+    "t": 267770.179
+   },
+   {
+    "sliding": {
+     "worst_ms": 64.6,
+     "p95_ms": 15.1,
+     "s": 0.65
+    },
+    "blurring": {
+     "worst_ms": 43.9,
+     "p95_ms": 37.1,
+     "s": 0.31
+    },
+    "still": {
+     "worst_ms": 6.1,
+     "p95_ms": 5.7,
+     "s": 0.31,
+     "checked": 1
+    },
+    "pass_share": 0.12,
+    "t": 267797.386
+   },
+   {
+    "sliding": {
+     "worst_ms": 33.8,
+     "p95_ms": 10.5,
+     "s": 0.64
+    },
+    "blurring": {
+     "worst_ms": 23.9,
+     "p95_ms": 21.3,
+     "s": 0.31
+    },
+    "still": {
+     "worst_ms": 6.0,
+     "p95_ms": 5.5,
+     "s": 0.3,
+     "checked": 1
+    },
+    "pass_share": 0.1,
+    "t": 267849.706
+   },
+   {
+    "sliding": {
+     "worst_ms": 43.3,
+     "p95_ms": 11.7,
+     "s": 0.66
+    },
+    "blurring": {
+     "worst_ms": 33.4,
+     "p95_ms": 25.3,
+     "s": 0.31
+    },
+    "still": {
+     "worst_ms": 6.6,
+     "p95_ms": 5.5,
+     "s": 0.3,
+     "checked": 1
+    },
+    "pass_share": 0.17,
+    "t": 267860.231
+   },
+   {
+    "sliding": {
+     "worst_ms": 41.5,
+     "p95_ms": 18.0,
+     "s": 0.66
+    },
+    "blurring": {
+     "worst_ms": 34.9,
+     "p95_ms": 29.3,
+     "s": 0.31
+    },
+    "still": {
+     "worst_ms": 18.8,
+     "p95_ms": 6.9,
+     "s": 0.32,
+     "checked": 1
+    },
+    "pass_share": 0.18,
+    "t": 267892.417
+   },
+   {
+    "sliding": {
+     "worst_ms": 36.9,
+     "p95_ms": 12.5,
+     "s": 0.65
+    },
+    "blurring": {
+     "worst_ms": 28.6,
+     "p95_ms": 24.4,
+     "s": 0.31
+    },
+    "still": {
+     "worst_ms": 5.8,
+     "p95_ms": 5.6,
+     "s": 0.31,
+     "checked": 1
+    },
+    "pass_share": 0.17,
+    "t": 267895.828
+   },
+   {
+    "sliding": {
+     "worst_ms": 48.5,
+     "p95_ms": 14.3,
+     "s": 0.67
+    },
+    "blurring": {
+     "worst_ms": 40.1,
+     "p95_ms": 37.0,
+     "s": 0.31
+    },
+    "still": {
+     "worst_ms": 5.9,
+     "p95_ms": 5.7,
+     "s": 0.31,
+     "checked": 1
+    },
+    "pass_share": 0.18,
+    "t": 267906.336
+   },
+   {
+    "sliding": {
+     "worst_ms": 41.5,
+     "p95_ms": 13.7,
+     "s": 0.65
+    },
+    "blurring": {
+     "worst_ms": 28.3,
+     "p95_ms": 26.3,
+     "s": 0.3
+    },
+    "still": {
+     "worst_ms": 6.6,
+     "p95_ms": 5.8,
+     "s": 0.31,
+     "checked": 1
+    },
+    "pass_share": 0.17,
+    "t": 267930.321
+   },
+   {
+    "sliding": {
+     "worst_ms": 41.3,
+     "p95_ms": 14.9,
+     "s": 0.66
+    },
+    "blurring": {
+     "worst_ms": 30.9,
+     "p95_ms": 30.7,
+     "s": 0.29
+    },
+    "still": {
+     "worst_ms": 5.9,
+     "p95_ms": 5.7,
+     "s": 0.3,
+     "checked": 1
+    },
+    "pass_share": 0.18,
+    "t": 267950.31
+   },
+   {
+    "sliding": {
+     "worst_ms": 55.4,
+     "p95_ms": 34.3,
+     "s": 0.67
+    },
+    "blurring": {
+     "worst_ms": 29.5,
+     "p95_ms": 28.8,
+     "s": 0.31
+    },
+    "still": {
+     "worst_ms": 8.8,
+     "p95_ms": 5.7,
+     "s": 0.31,
+     "checked": 1
+    },
+    "pass_share": 0.13,
+    "t": 267951.94
+   },
+   {
+    "sliding": {
+     "worst_ms": 37.5,
+     "p95_ms": 12.7,
+     "s": 0.64
+    },
+    "blurring": {
+     "worst_ms": 25.5,
+     "p95_ms": 20.2,
+     "s": 0.3
+    },
+    "still": {
+     "worst_ms": 5.7,
+     "p95_ms": 5.5,
+     "s": 0.3,
+     "checked": 1
+    },
+    "pass_share": 0.2,
+    "t": 267965.725
+   },
+   {
+    "sliding": {
+     "worst_ms": 37.3,
+     "p95_ms": 10.2,
+     "s": 0.66
+    },
+    "blurring": {
+     "worst_ms": 22.0,
+     "p95_ms": 21.5,
+     "s": 0.31
+    },
+    "still": {
+     "worst_ms": 5.6,
+     "p95_ms": 5.5,
+     "s": 0.31,
+     "checked": 1
+    },
+    "pass_share": 0.15,
+    "t": 267967.329
+   },
+   {
+    "sliding": {
+     "worst_ms": 40.4,
+     "p95_ms": 12.7,
+     "s": 0.66
+    },
+    "blurring": {
+     "worst_ms": 28.4,
+     "p95_ms": 25.9,
+     "s": 0.32
+    },
+    "still": {
+     "worst_ms": 5.8,
+     "p95_ms": 5.6,
+     "s": 0.31,
+     "checked": 1
+    },
+    "pass_share": 0.16,
+    "t": 268016.806
+   },
+   {
+    "sliding": {
+     "worst_ms": 42.1,
+     "p95_ms": 14.0,
+     "s": 0.66
+    },
+    "blurring": {
+     "worst_ms": 28.1,
+     "p95_ms": 23.1,
+     "s": 0.31
+    },
+    "still": {
+     "worst_ms": 5.8,
+     "p95_ms": 5.6,
+     "s": 0.3,
+     "checked": 1
+    },
+    "pass_share": 0.17,
+    "t": 268025.731
+   },
+   {
+    "sliding": {
+     "worst_ms": 43.4,
+     "p95_ms": 12.5,
+     "s": 0.65
+    },
+    "blurring": {
+     "worst_ms": 32.7,
+     "p95_ms": 28.9,
+     "s": 0.29
+    },
+    "still": {
+     "worst_ms": 6.8,
+     "p95_ms": 5.6,
+     "s": 0.3,
+     "checked": 1
+    },
+    "pass_share": 0.11,
+    "t": 268056.384
+   },
+   {
+    "sliding": {
+     "worst_ms": 37.9,
+     "p95_ms": 12.6,
+     "s": 0.64
+    },
+    "blurring": {
+     "worst_ms": 31.4,
+     "p95_ms": 24.7,
+     "s": 0.3
+    },
+    "still": {
+     "worst_ms": 6.8,
+     "p95_ms": 5.6,
+     "s": 0.31,
+     "checked": 1
+    },
+    "pass_share": 0.11,
+    "t": 268063.583
+   },
+   {
+    "sliding": {
+     "worst_ms": 33.3,
+     "p95_ms": 17.4,
+     "s": 0.65
+    },
+    "blurring": {
+     "worst_ms": 35.7,
+     "p95_ms": 29.0,
+     "s": 0.34
+    },
+    "still": {
+     "worst_ms": 6.1,
+     "p95_ms": 5.5,
+     "s": 0.31,
+     "checked": 1
+    },
+    "pass_share": 0.19,
+    "t": 268070.876
+   },
+   {
+    "sliding": {
+     "worst_ms": 37.1,
+     "p95_ms": 13.8,
+     "s": 0.65
+    },
+    "blurring": {
+     "worst_ms": 29.5,
+     "p95_ms": 27.6,
+     "s": 0.3
+    },
+    "still": {
+     "worst_ms": 7.7,
+     "p95_ms": 5.7,
+     "s": 0.3,
+     "checked": 1
+    },
+    "pass_share": 0.12,
+    "t": 268109.371
+   },
+   {
+    "sliding": {
+     "worst_ms": 42.0,
+     "p95_ms": 11.2,
+     "s": 0.66
+    },
+    "blurring": {
+     "worst_ms": 30.1,
+     "p95_ms": 23.9,
+     "s": 0.31
+    },
+    "still": {
+     "worst_ms": 5.8,
+     "p95_ms": 5.7,
+     "s": 0.3,
+     "checked": 1
+    },
+    "pass_share": 0.11,
+    "t": 268122.153
+   },
+   {
+    "sliding": {
+     "worst_ms": 38.2,
+     "p95_ms": 14.7,
+     "s": 0.68
+    },
+    "blurring": {
+     "worst_ms": 29.6,
+     "p95_ms": 23.1,
+     "s": 0.29
+    },
+    "still": {
+     "worst_ms": 14.0,
+     "p95_ms": 6.5,
+     "s": 0.31,
+     "checked": 1
+    },
+    "pass_share": 0.16,
+    "t": 268138.211
+   },
+   {
+    "sliding": {
+     "worst_ms": 38.2,
+     "p95_ms": 14.1,
+     "s": 0.66
+    },
+    "blurring": {
+     "worst_ms": 40.0,
+     "p95_ms": 25.3,
+     "s": 0.31
+    },
+    "still": {
+     "worst_ms": 5.8,
+     "p95_ms": 5.6,
+     "s": 0.3,
+     "checked": 1
+    },
+    "pass_share": 0.17,
+    "t": 268233.52
+   },
+   {
+    "sliding": {
+     "worst_ms": 38.4,
+     "p95_ms": 13.6,
+     "s": 0.64
+    },
+    "blurring": {
+     "worst_ms": 29.6,
+     "p95_ms": 24.9,
+     "s": 0.31
+    },
+    "still": {
+     "worst_ms": 6.4,
+     "p95_ms": 5.6,
+     "s": 0.31,
+     "checked": 1
+    },
+    "pass_share": 0.16,
+    "t": 268247.947
+   },
+   {
+    "sliding": {
+     "worst_ms": 39.1,
+     "p95_ms": 12.6,
+     "s": 0.66
+    },
+    "blurring": {
+     "worst_ms": 35.6,
+     "p95_ms": 31.8,
+     "s": 0.3
+    },
+    "still": {
+     "worst_ms": 6.3,
+     "p95_ms": 5.6,
+     "s": 0.3,
+     "checked": 1
+    },
+    "pass_share": 0.11,
+    "t": 268249.573
+   }
+  ],
+  "long|off": [
+   {
+    "sliding": {
+     "worst_ms": 32.6,
+     "p95_ms": 10.9,
+     "s": 0.66
+    },
+    "blurring": {
+     "worst_ms": 31.8,
+     "p95_ms": 23.5,
+     "s": 1.7
+    },
+    "still": {
+     "worst_ms": 90.0,
+     "p95_ms": 6.1,
+     "s": 2.82
+    },
+    "pass_share": 0.0,
+    "t": 267657.079
+   },
+   {
+    "sliding": {
+     "worst_ms": 37.2,
+     "p95_ms": 17.9,
+     "s": 0.67
+    },
+    "blurring": {
+     "worst_ms": 29.4,
+     "p95_ms": 22.9,
+     "s": 1.69
+    },
+    "still": {
+     "worst_ms": 25.4,
+     "p95_ms": 5.8,
+     "s": 2.82
+    },
+    "pass_share": 0.0,
+    "t": 267669.813
+   },
+   {
+    "sliding": {
+     "worst_ms": 32.0,
+     "p95_ms": 12.6,
+     "s": 0.66
+    },
+    "blurring": {
+     "worst_ms": 31.5,
+     "p95_ms": 24.3,
+     "s": 1.7
+    },
+    "still": {
+     "worst_ms": 26.5,
+     "p95_ms": 5.9,
+     "s": 2.8
+    },
+    "pass_share": 0.0,
+    "t": 267709.96
+   },
+   {
+    "sliding": {
+     "worst_ms": 71.0,
+     "p95_ms": 18.4,
+     "s": 0.72
+    },
+    "blurring": {
+     "worst_ms": 57.6,
+     "p95_ms": 37.9,
+     "s": 1.67
+    },
+    "still": {
+     "worst_ms": 34.3,
+     "p95_ms": 5.9,
+     "s": 2.81
+    },
+    "pass_share": 0.0,
+    "t": 267729.967
+   },
+   {
+    "sliding": {
+     "worst_ms": 44.4,
+     "p95_ms": 12.9,
+     "s": 0.67
+    },
+    "blurring": {
+     "worst_ms": 39.9,
+     "p95_ms": 33.4,
+     "s": 1.68
+    },
+    "still": {
+     "worst_ms": 84.1,
+     "p95_ms": 6.2,
+     "s": 2.84
+    },
+    "pass_share": 0.0,
+    "t": 267748.417
+   },
+   {
+    "sliding": {
+     "worst_ms": 40.5,
+     "p95_ms": 17.8,
+     "s": 0.68
+    },
+    "blurring": {
+     "worst_ms": 32.2,
+     "p95_ms": 26.7,
+     "s": 1.7
+    },
+    "still": {
+     "worst_ms": 35.1,
+     "p95_ms": 6.4,
+     "s": 2.83
+    },
+    "pass_share": 0.0,
+    "t": 267762.95
+   },
+   {
+    "sliding": {
+     "worst_ms": 43.0,
+     "p95_ms": 14.3,
+     "s": 0.68
+    },
+    "blurring": {
+     "worst_ms": 46.6,
+     "p95_ms": 35.4,
+     "s": 1.7
+    },
+    "still": {
+     "worst_ms": 38.1,
+     "p95_ms": 5.9,
+     "s": 2.81
+    },
+    "pass_share": 0.0,
+    "t": 267784.599
+   },
+   {
+    "sliding": {
+     "worst_ms": 59.9,
+     "p95_ms": 15.9,
+     "s": 0.7
+    },
+    "blurring": {
+     "worst_ms": 38.4,
+     "p95_ms": 33.0,
+     "s": 1.7
+    },
+    "still": {
+     "worst_ms": 118.9,
+     "p95_ms": 6.9,
+     "s": 2.8
+    },
+    "pass_share": 0.0,
+    "t": 267815.143
+   },
+   {
+    "sliding": {
+     "worst_ms": 40.0,
+     "p95_ms": 20.1,
+     "s": 0.7
+    },
+    "blurring": {
+     "worst_ms": 45.1,
+     "p95_ms": 31.0,
+     "s": 1.67
+    },
+    "still": {
+     "worst_ms": 38.2,
+     "p95_ms": 5.9,
+     "s": 2.81
+    },
+    "pass_share": 0.0,
+    "t": 267835.307
+   },
+   {
+    "sliding": {
+     "worst_ms": 36.2,
+     "p95_ms": 10.8,
+     "s": 0.66
+    },
+    "blurring": {
+     "worst_ms": 38.3,
+     "p95_ms": 23.8,
+     "s": 1.71
+    },
+    "still": {
+     "worst_ms": 36.3,
+     "p95_ms": 5.9,
+     "s": 2.82
+    },
+    "pass_share": 0.0,
+    "t": 267854.669
+   },
+   {
+    "sliding": {
+     "worst_ms": 66.5,
+     "p95_ms": 20.8,
+     "s": 0.7
+    },
+    "blurring": {
+     "worst_ms": 73.7,
+     "p95_ms": 55.8,
+     "s": 1.65
+    },
+    "still": {
+     "worst_ms": 32.2,
+     "p95_ms": 5.9,
+     "s": 2.85
+    },
+    "pass_share": 0.0,
+    "t": 267899.113
+   },
+   {
+    "sliding": {
+     "worst_ms": 42.1,
+     "p95_ms": 12.5,
+     "s": 0.67
+    },
+    "blurring": {
+     "worst_ms": 33.3,
+     "p95_ms": 28.8,
+     "s": 1.68
+    },
+    "still": {
+     "worst_ms": 54.3,
+     "p95_ms": 6.0,
+     "s": 2.82
+    },
+    "pass_share": 0.0,
+    "t": 267937.544
+   },
+   {
+    "sliding": {
+     "worst_ms": 34.2,
+     "p95_ms": 10.5,
+     "s": 0.66
+    },
+    "blurring": {
+     "worst_ms": 34.6,
+     "p95_ms": 24.8,
+     "s": 1.69
+    },
+    "still": {
+     "worst_ms": 26.2,
+     "p95_ms": 5.6,
+     "s": 2.83
+    },
+    "pass_share": 0.0,
+    "t": 267976.213
+   },
+   {
+    "sliding": {
+     "worst_ms": 42.3,
+     "p95_ms": 12.4,
+     "s": 0.67
+    },
+    "blurring": {
+     "worst_ms": 266.5,
+     "p95_ms": 37.1,
+     "s": 1.69
+    },
+    "still": {
+     "worst_ms": 52.4,
+     "p95_ms": 5.9,
+     "s": 2.84
+    },
+    "pass_share": 0.0,
+    "t": 268000.079
+   },
+   {
+    "sliding": {
+     "worst_ms": 43.4,
+     "p95_ms": 17.4,
+     "s": 0.69
+    },
+    "blurring": {
+     "worst_ms": 39.5,
+     "p95_ms": 30.3,
+     "s": 1.7
+    },
+    "still": {
+     "worst_ms": 32.9,
+     "p95_ms": 6.9,
+     "s": 2.82
+    },
+    "pass_share": 0.0,
+    "t": 268005.659
+   },
+   {
+    "sliding": {
+     "worst_ms": 41.2,
+     "p95_ms": 15.2,
+     "s": 0.67
+    },
+    "blurring": {
+     "worst_ms": 39.5,
+     "p95_ms": 30.4,
+     "s": 1.69
+    },
+    "still": {
+     "worst_ms": 32.2,
+     "p95_ms": 5.9,
+     "s": 2.81
+    },
+    "pass_share": 0.0,
+    "t": 268020.117
+   },
+   {
+    "sliding": {
+     "worst_ms": 33.6,
+     "p95_ms": 13.0,
+     "s": 0.66
+    },
+    "blurring": {
+     "worst_ms": 29.9,
+     "p95_ms": 23.9,
+     "s": 1.69
+    },
+    "still": {
+     "worst_ms": 42.9,
+     "p95_ms": 6.2,
+     "s": 2.82
+    },
+    "pass_share": 0.0,
+    "t": 268029.028
+   },
+   {
+    "sliding": {
+     "worst_ms": 55.1,
+     "p95_ms": 14.9,
+     "s": 0.69
+    },
+    "blurring": {
+     "worst_ms": 48.6,
+     "p95_ms": 35.8,
+     "s": 1.69
+    },
+    "still": {
+     "worst_ms": 36.8,
+     "p95_ms": 6.0,
+     "s": 2.83
+    },
+    "pass_share": 0.0,
+    "t": 268047.523
+   },
+   {
+    "sliding": {
+     "worst_ms": 65.2,
+     "p95_ms": 32.1,
+     "s": 0.7
+    },
+    "blurring": {
+     "worst_ms": 33.7,
+     "p95_ms": 26.8,
+     "s": 1.69
+    },
+    "still": {
+     "worst_ms": 59.2,
+     "p95_ms": 6.5,
+     "s": 2.81
+    },
+    "pass_share": 0.0,
+    "t": 268079.782
+   },
+   {
+    "sliding": {
+     "worst_ms": 92.5,
+     "p95_ms": 22.0,
+     "s": 0.74
+    },
+    "blurring": {
+     "worst_ms": 85.2,
+     "p95_ms": 67.0,
+     "s": 1.69
+    },
+    "still": {
+     "worst_ms": 46.9,
+     "p95_ms": 7.1,
+     "s": 2.77
+    },
+    "pass_share": 0.0,
+    "t": 268085.367
+   },
+   {
+    "sliding": {
+     "worst_ms": 45.0,
+     "p95_ms": 26.2,
+     "s": 0.68
+    },
+    "blurring": {
+     "worst_ms": 36.5,
+     "p95_ms": 30.3,
+     "s": 1.68
+    },
+    "still": {
+     "worst_ms": 34.0,
+     "p95_ms": 5.9,
+     "s": 2.82
+    },
+    "pass_share": 0.0,
+    "t": 268139.874
+   },
+   {
+    "sliding": {
+     "worst_ms": 39.6,
+     "p95_ms": 15.3,
+     "s": 0.68
+    },
+    "blurring": {
+     "worst_ms": 35.6,
+     "p95_ms": 29.7,
+     "s": 1.7
+    },
+    "still": {
+     "worst_ms": 74.2,
+     "p95_ms": 7.5,
+     "s": 2.81
+    },
+    "pass_share": 0.0,
+    "t": 268171.134
+   },
+   {
+    "sliding": {
+     "worst_ms": 36.9,
+     "p95_ms": 12.4,
+     "s": 0.67
+    },
+    "blurring": {
+     "worst_ms": 90.1,
+     "p95_ms": 33.4,
+     "s": 1.69
+    },
+    "still": {
+     "worst_ms": 133.6,
+     "p95_ms": 7.7,
+     "s": 2.82
+    },
+    "pass_share": 0.0,
+    "t": 268176.699
+   },
+   {
+    "sliding": {
+     "worst_ms": 40.2,
+     "p95_ms": 22.4,
+     "s": 0.68
+    },
+    "blurring": {
+     "worst_ms": 42.1,
+     "p95_ms": 33.9,
+     "s": 1.69
+    },
+    "still": {
+     "worst_ms": 47.9,
+     "p95_ms": 6.2,
+     "s": 2.82
+    },
+    "pass_share": 0.0,
+    "t": 268195.112
+   },
+   {
+    "sliding": {
+     "worst_ms": 26.2,
+     "p95_ms": 12.3,
+     "s": 0.66
+    },
+    "blurring": {
+     "worst_ms": 52.5,
+     "p95_ms": 39.3,
+     "s": 1.7
+    },
+    "still": {
+     "worst_ms": 50.2,
+     "p95_ms": 7.1,
+     "s": 2.83
+    },
+    "pass_share": 0.0,
+    "t": 268206.299
+   },
+   {
+    "sliding": {
+     "worst_ms": 49.2,
+     "p95_ms": 15.4,
+     "s": 0.7
+    },
+    "blurring": {
+     "worst_ms": 39.7,
+     "p95_ms": 32.5,
+     "s": 1.67
+    },
+    "still": {
+     "worst_ms": 28.1,
+     "p95_ms": 6.1,
+     "s": 2.81
+    },
+    "pass_share": 0.0,
+    "t": 268217.434
+   },
+   {
+    "sliding": {
+     "worst_ms": 45.0,
+     "p95_ms": 12.3,
+     "s": 0.68
+    },
+    "blurring": {
+     "worst_ms": 34.2,
+     "p95_ms": 30.4,
+     "s": 1.67
+    },
+    "still": {
+     "worst_ms": 89.9,
+     "p95_ms": 6.5,
+     "s": 2.84
+    },
+    "pass_share": 0.0,
+    "t": 268256.789
+   },
+   {
+    "sliding": {
+     "worst_ms": 39.3,
+     "p95_ms": 14.5,
+     "s": 0.67
+    },
+    "blurring": {
+     "worst_ms": 73.7,
+     "p95_ms": 29.7,
+     "s": 1.7
+    },
+    "still": {
+     "worst_ms": 44.3,
+     "p95_ms": 5.8,
+     "s": 2.81
+    },
+    "pass_share": 0.0,
+    "t": 268267.93
+   },
+   {
+    "sliding": {
+     "worst_ms": 60.8,
+     "p95_ms": 15.9,
+     "s": 0.69
+    },
+    "blurring": {
+     "worst_ms": 101.6,
+     "p95_ms": 32.1,
+     "s": 1.71
+    },
+    "still": {
+     "worst_ms": 72.9,
+     "p95_ms": 6.0,
+     "s": 2.81
+    },
+    "pass_share": 0.0,
+    "t": 268273.494
+   },
+   {
+    "sliding": {
+     "worst_ms": 39.2,
+     "p95_ms": 13.2,
+     "s": 0.67
+    },
+    "blurring": {
+     "worst_ms": 41.2,
+     "p95_ms": 32.6,
+     "s": 1.68
+    },
+    "still": {
+     "worst_ms": 42.1,
+     "p95_ms": 6.2,
+     "s": 2.83
+    },
+    "pass_share": 0.0,
+    "t": 268280.748
+   }
+  ],
+  "long|off-again": [
+   {
+    "sliding": {
+     "worst_ms": 96.9,
+     "p95_ms": 17.2,
+     "s": 0.73
+    },
+    "blurring": {
+     "worst_ms": 39.5,
+     "p95_ms": 33.8,
+     "s": 1.73
+    },
+    "still": {
+     "worst_ms": 73.4,
+     "p95_ms": 17.5,
+     "s": 2.79
+    },
+    "pass_share": 0.0,
+    "t": 267638.955
+   },
+   {
+    "sliding": {
+     "worst_ms": 38.2,
+     "p95_ms": 11.0,
+     "s": 0.66
+    },
+    "blurring": {
+     "worst_ms": 29.4,
+     "p95_ms": 23.9,
+     "s": 1.69
+    },
+    "still": {
+     "worst_ms": 27.6,
+     "p95_ms": 6.1,
+     "s": 2.83
+    },
+    "pass_share": 0.0,
+    "t": 267646.595
+   },
+   {
+    "sliding": {
+     "worst_ms": 29.0,
+     "p95_ms": 10.7,
+     "s": 0.65
+    },
+    "blurring": {
+     "worst_ms": 52.5,
+     "p95_ms": 26.9,
+     "s": 1.7
+    },
+    "still": {
+     "worst_ms": 27.6,
+     "p95_ms": 5.8,
+     "s": 2.81
+    },
+    "pass_share": 0.0,
+    "t": 267675.36
+   },
+   {
+    "sliding": {
+     "worst_ms": 32.3,
+     "p95_ms": 10.7,
+     "s": 0.66
+    },
+    "blurring": {
+     "worst_ms": 33.2,
+     "p95_ms": 22.3,
+     "s": 1.7
+    },
+    "still": {
+     "worst_ms": 39.2,
+     "p95_ms": 5.9,
+     "s": 2.81
+    },
+    "pass_share": 0.0,
+    "t": 267687.354
+   },
+   {
+    "sliding": {
+     "worst_ms": 51.2,
+     "p95_ms": 21.3,
+     "s": 0.67
+    },
+    "blurring": {
+     "worst_ms": 35.4,
+     "p95_ms": 24.7,
+     "s": 1.71
+    },
+    "still": {
+     "worst_ms": 30.2,
+     "p95_ms": 5.9,
+     "s": 2.8
+    },
+    "pass_share": 0.0,
+    "t": 267715.502
+   },
+   {
+    "sliding": {
+     "worst_ms": 56.0,
+     "p95_ms": 15.7,
+     "s": 0.69
+    },
+    "blurring": {
+     "worst_ms": 37.2,
+     "p95_ms": 30.7,
+     "s": 1.67
+    },
+    "still": {
+     "worst_ms": 62.6,
+     "p95_ms": 6.6,
+     "s": 2.84
+    },
+    "pass_share": 0.0,
+    "t": 267742.839
+   },
+   {
+    "sliding": {
+     "worst_ms": 68.6,
+     "p95_ms": 15.9,
+     "s": 0.7
+    },
+    "blurring": {
+     "worst_ms": 53.0,
+     "p95_ms": 28.1,
+     "s": 1.65
+    },
+    "still": {
+     "worst_ms": 35.4,
+     "p95_ms": 5.9,
+     "s": 2.87
+    },
+    "pass_share": 0.0,
+    "t": 267755.677
+   },
+   {
+    "sliding": {
+     "worst_ms": 46.0,
+     "p95_ms": 12.9,
+     "s": 0.69
+    },
+    "blurring": {
+     "worst_ms": 68.9,
+     "p95_ms": 34.4,
+     "s": 1.7
+    },
+    "still": {
+     "worst_ms": 39.9,
+     "p95_ms": 5.9,
+     "s": 2.8
+    },
+    "pass_share": 0.0,
+    "t": 267779.032
+   },
+   {
+    "sliding": {
+     "worst_ms": 55.4,
+     "p95_ms": 15.4,
+     "s": 0.68
+    },
+    "blurring": {
+     "worst_ms": 37.1,
+     "p95_ms": 28.9,
+     "s": 1.67
+    },
+    "still": {
+     "worst_ms": 40.4,
+     "p95_ms": 6.0,
+     "s": 2.85
+    },
+    "pass_share": 0.0,
+    "t": 267791.809
+   },
+   {
+    "sliding": {
+     "worst_ms": 33.4,
+     "p95_ms": 14.1,
+     "s": 0.67
+    },
+    "blurring": {
+     "worst_ms": 85.1,
+     "p95_ms": 30.8,
+     "s": 1.72
+    },
+    "still": {
+     "worst_ms": 32.8,
+     "p95_ms": 5.9,
+     "s": 2.81
+    },
+    "pass_share": 0.0,
+    "t": 267802.34
+   },
+   {
+    "sliding": {
+     "worst_ms": 52.8,
+     "p95_ms": 15.8,
+     "s": 0.7
+    },
+    "blurring": {
+     "worst_ms": 47.8,
+     "p95_ms": 32.4,
+     "s": 1.68
+    },
+    "still": {
+     "worst_ms": 49.2,
+     "p95_ms": 5.9,
+     "s": 2.83
+    },
+    "pass_share": 0.0,
+    "t": 267820.766
+   },
+   {
+    "sliding": {
+     "worst_ms": 34.5,
+     "p95_ms": 11.1,
+     "s": 0.66
+    },
+    "blurring": {
+     "worst_ms": 33.0,
+     "p95_ms": 27.8,
+     "s": 1.7
+    },
+    "still": {
+     "worst_ms": 61.0,
+     "p95_ms": 5.8,
+     "s": 2.82
+    },
+    "pass_share": 0.0,
+    "t": 267861.87
+   },
+   {
+    "sliding": {
+     "worst_ms": 43.4,
+     "p95_ms": 13.7,
+     "s": 0.68
+    },
+    "blurring": {
+     "worst_ms": 52.3,
+     "p95_ms": 31.1,
+     "s": 1.67
+    },
+    "still": {
+     "worst_ms": 46.4,
+     "p95_ms": 6.0,
+     "s": 2.87
+    },
+    "pass_share": 0.0,
+    "t": 267886.824
+   },
+   {
+    "sliding": {
+     "worst_ms": 46.4,
+     "p95_ms": 13.8,
+     "s": 0.68
+    },
+    "blurring": {
+     "worst_ms": 91.2,
+     "p95_ms": 31.3,
+     "s": 1.69
+    },
+    "still": {
+     "worst_ms": 34.1,
+     "p95_ms": 6.0,
+     "s": 2.81
+    },
+    "pass_share": 0.0,
+    "t": 267908.002
+   },
+   {
+    "sliding": {
+     "worst_ms": 49.5,
+     "p95_ms": 13.7,
+     "s": 0.69
+    },
+    "blurring": {
+     "worst_ms": 39.2,
+     "p95_ms": 29.7,
+     "s": 1.69
+    },
+    "still": {
+     "worst_ms": 40.6,
+     "p95_ms": 5.9,
+     "s": 2.83
+    },
+    "pass_share": 0.0,
+    "t": 267913.606
+   },
+   {
+    "sliding": {
+     "worst_ms": 40.4,
+     "p95_ms": 15.3,
+     "s": 0.68
+    },
+    "blurring": {
+     "worst_ms": 73.0,
+     "p95_ms": 32.0,
+     "s": 1.67
+    },
+    "still": {
+     "worst_ms": 36.3,
+     "p95_ms": 5.9,
+     "s": 2.83
+    },
+    "pass_share": 0.0,
+    "t": 267919.197
+   },
+   {
+    "sliding": {
+     "worst_ms": 40.3,
+     "p95_ms": 11.9,
+     "s": 0.67
+    },
+    "blurring": {
+     "worst_ms": 35.6,
+     "p95_ms": 30.9,
+     "s": 1.68
+    },
+    "still": {
+     "worst_ms": 34.4,
+     "p95_ms": 5.8,
+     "s": 2.84
+    },
+    "pass_share": 0.0,
+    "t": 267944.741
+   },
+   {
+    "sliding": {
+     "worst_ms": 51.6,
+     "p95_ms": 15.6,
+     "s": 0.73
+    },
+    "blurring": {
+     "worst_ms": 42.6,
+     "p95_ms": 31.5,
+     "s": 1.64
+    },
+    "still": {
+     "worst_ms": 56.0,
+     "p95_ms": 6.6,
+     "s": 2.85
+    },
+    "pass_share": 0.0,
+    "t": 267955.286
+   },
+   {
+    "sliding": {
+     "worst_ms": 30.8,
+     "p95_ms": 13.1,
+     "s": 0.67
+    },
+    "blurring": {
+     "worst_ms": 33.2,
+     "p95_ms": 26.1,
+     "s": 1.71
+    },
+    "still": {
+     "worst_ms": 70.9,
+     "p95_ms": 7.7,
+     "s": 2.81
+    },
+    "pass_share": 0.0,
+    "t": 267994.514
+   },
+   {
+    "sliding": {
+     "worst_ms": 45.0,
+     "p95_ms": 17.8,
+     "s": 0.68
+    },
+    "blurring": {
+     "worst_ms": 46.5,
+     "p95_ms": 33.4,
+     "s": 1.69
+    },
+    "still": {
+     "worst_ms": 37.2,
+     "p95_ms": 5.9,
+     "s": 2.83
+    },
+    "pass_share": 0.0,
+    "t": 268034.609
+   },
+   {
+    "sliding": {
+     "worst_ms": 33.4,
+     "p95_ms": 15.2,
+     "s": 0.66
+    },
+    "blurring": {
+     "worst_ms": 85.4,
+     "p95_ms": 32.3,
+     "s": 1.69
+    },
+    "still": {
+     "worst_ms": 93.0,
+     "p95_ms": 7.5,
+     "s": 2.88
+    },
+    "pass_share": 0.0,
+    "t": 268040.197
+   },
+   {
+    "sliding": {
+     "worst_ms": 44.4,
+     "p95_ms": 13.2,
+     "s": 0.68
+    },
+    "blurring": {
+     "worst_ms": 32.7,
+     "p95_ms": 28.8,
+     "s": 1.7
+    },
+    "still": {
+     "worst_ms": 42.7,
+     "p95_ms": 5.9,
+     "s": 2.82
+    },
+    "pass_share": 0.0,
+    "t": 268058.007
+   },
+   {
+    "sliding": {
+     "worst_ms": 45.5,
+     "p95_ms": 12.5,
+     "s": 0.68
+    },
+    "blurring": {
+     "worst_ms": 33.2,
+     "p95_ms": 29.8,
+     "s": 1.7
+    },
+    "still": {
+     "worst_ms": 32.7,
+     "p95_ms": 6.0,
+     "s": 2.83
+    },
+    "pass_share": 0.0,
+    "t": 268111.0
+   },
+   {
+    "sliding": {
+     "worst_ms": 41.2,
+     "p95_ms": 14.4,
+     "s": 0.67
+    },
+    "blurring": {
+     "worst_ms": 40.5,
+     "p95_ms": 29.7,
+     "s": 1.68
+    },
+    "still": {
+     "worst_ms": 43.9,
+     "p95_ms": 6.0,
+     "s": 2.82
+    },
+    "pass_share": 0.0,
+    "t": 268123.809
+   },
+   {
+    "sliding": {
+     "worst_ms": 40.3,
+     "p95_ms": 11.3,
+     "s": 0.67
+    },
+    "blurring": {
+     "worst_ms": 41.3,
+     "p95_ms": 29.9,
+     "s": 1.67
+    },
+    "still": {
+     "worst_ms": 34.1,
+     "p95_ms": 5.9,
+     "s": 2.85
+    },
+    "pass_share": 0.0,
+    "t": 268129.366
+   },
+   {
+    "sliding": {
+     "worst_ms": 45.1,
+     "p95_ms": 13.7,
+     "s": 0.68
+    },
+    "blurring": {
+     "worst_ms": 40.5,
+     "p95_ms": 29.8,
+     "s": 1.69
+    },
+    "still": {
+     "worst_ms": 34.0,
+     "p95_ms": 6.3,
+     "s": 2.84
+    },
+    "pass_share": 0.0,
+    "t": 268145.431
+   },
+   {
+    "sliding": {
+     "worst_ms": 48.3,
+     "p95_ms": 24.7,
+     "s": 0.7
+    },
+    "blurring": {
+     "worst_ms": 37.6,
+     "p95_ms": 34.5,
+     "s": 1.66
+    },
+    "still": {
+     "worst_ms": 59.3,
+     "p95_ms": 6.2,
+     "s": 2.84
+    },
+    "pass_share": 0.0,
+    "t": 268158.299
+   },
+   {
+    "sliding": {
+     "worst_ms": 59.5,
+     "p95_ms": 13.5,
+     "s": 0.69
+    },
+    "blurring": {
+     "worst_ms": 62.3,
+     "p95_ms": 34.8,
+     "s": 1.73
+    },
+    "still": {
+     "worst_ms": 41.5,
+     "p95_ms": 6.2,
+     "s": 2.79
+    },
+    "pass_share": 0.0,
+    "t": 268165.54
+   },
+   {
+    "sliding": {
+     "worst_ms": 41.7,
+     "p95_ms": 13.1,
+     "s": 0.67
+    },
+    "blurring": {
+     "worst_ms": 35.3,
+     "p95_ms": 29.6,
+     "s": 1.71
+    },
+    "still": {
+     "worst_ms": 72.5,
+     "p95_ms": 6.2,
+     "s": 2.82
+    },
+    "pass_share": 0.0,
+    "t": 268211.863
+   },
+   {
+    "sliding": {
+     "worst_ms": 40.7,
+     "p95_ms": 11.5,
+     "s": 0.67
+    },
+    "blurring": {
+     "worst_ms": 83.7,
+     "p95_ms": 28.6,
+     "s": 1.71
+    },
+    "still": {
+     "worst_ms": 39.6,
+     "p95_ms": 6.0,
+     "s": 2.81
+    },
+    "pass_share": 0.0,
+    "t": 268262.368
+   }
+  ],
+  "long|on": [
+   {
+    "sliding": {
+     "worst_ms": 37.8,
+     "p95_ms": 10.7,
+     "s": 0.66
+    },
+    "blurring": {
+     "worst_ms": 54.7,
+     "p95_ms": 29.3,
+     "s": 1.68
+    },
+    "still": {
+     "worst_ms": 35.9,
+     "p95_ms": 5.9,
+     "s": 2.84,
+     "checked": 474
+    },
+    "pass_share": 0.11,
+    "t": 267664.239
+   },
+   {
+    "sliding": {
+     "worst_ms": 30.3,
+     "p95_ms": 10.1,
+     "s": 0.65
+    },
+    "blurring": {
+     "worst_ms": 32.7,
+     "p95_ms": 21.1,
+     "s": 1.69
+    },
+    "still": {
+     "worst_ms": 27.1,
+     "p95_ms": 5.9,
+     "s": 2.82,
+     "checked": 474
+    },
+    "pass_share": 0.07,
+    "t": 267692.874
+   },
+   {
+    "sliding": {
+     "worst_ms": 39.8,
+     "p95_ms": 13.1,
+     "s": 0.67
+    },
+    "blurring": {
+     "worst_ms": 36.1,
+     "p95_ms": 29.4,
+     "s": 1.68
+    },
+    "still": {
+     "worst_ms": 43.8,
+     "p95_ms": 6.5,
+     "s": 2.82,
+     "checked": 474
+    },
+    "pass_share": 0.09,
+    "t": 267722.686
+   },
+   {
+    "sliding": {
+     "worst_ms": 33.7,
+     "p95_ms": 13.8,
+     "s": 0.67
+    },
+    "blurring": {
+     "worst_ms": 96.6,
+     "p95_ms": 55.9,
+     "s": 1.7
+    },
+    "still": {
+     "worst_ms": 50.2,
+     "p95_ms": 6.2,
+     "s": 2.81,
+     "checked": 474
+    },
+    "pass_share": 0.15,
+    "t": 267735.557
+   },
+   {
+    "sliding": {
+     "worst_ms": 47.0,
+     "p95_ms": 13.9,
+     "s": 0.67
+    },
+    "blurring": {
+     "worst_ms": 37.5,
+     "p95_ms": 29.8,
+     "s": 1.71
+    },
+    "still": {
+     "worst_ms": 39.5,
+     "p95_ms": 5.8,
+     "s": 2.8,
+     "checked": 474
+    },
+    "pass_share": 0.1,
+    "t": 267773.456
+   },
+   {
+    "sliding": {
+     "worst_ms": 31.5,
+     "p95_ms": 14.4,
+     "s": 0.66
+    },
+    "blurring": {
+     "worst_ms": 32.9,
+     "p95_ms": 26.6,
+     "s": 1.69
+    },
+    "still": {
+     "worst_ms": 42.6,
+     "p95_ms": 6.4,
+     "s": 2.84,
+     "checked": 474
+    },
+    "pass_share": 0.1,
+    "t": 267809.553
+   },
+   {
+    "sliding": {
+     "worst_ms": 45.8,
+     "p95_ms": 15.6,
+     "s": 0.67
+    },
+    "blurring": {
+     "worst_ms": 47.1,
+     "p95_ms": 40.0,
+     "s": 1.68
+    },
+    "still": {
+     "worst_ms": 48.5,
+     "p95_ms": 6.1,
+     "s": 2.82,
+     "checked": 474
+    },
+    "pass_share": 0.14,
+    "t": 267828.04
+   },
+   {
+    "sliding": {
+     "worst_ms": 33.1,
+     "p95_ms": 12.4,
+     "s": 0.66
+    },
+    "blurring": {
+     "worst_ms": 29.6,
+     "p95_ms": 21.7,
+     "s": 1.7
+    },
+    "still": {
+     "worst_ms": 30.6,
+     "p95_ms": 5.7,
+     "s": 2.81,
+     "checked": 474
+    },
+    "pass_share": 0.07,
+    "t": 267842.509
+   },
+   {
+    "sliding": {
+     "worst_ms": 34.1,
+     "p95_ms": 11.0,
+     "s": 0.66
+    },
+    "blurring": {
+     "worst_ms": 27.0,
+     "p95_ms": 22.8,
+     "s": 1.7
+    },
+    "still": {
+     "worst_ms": 35.0,
+     "p95_ms": 5.8,
+     "s": 2.81,
+     "checked": 474
+    },
+    "pass_share": 0.08,
+    "t": 267873.966
+   },
+   {
+    "sliding": {
+     "worst_ms": 38.3,
+     "p95_ms": 15.7,
+     "s": 0.66
+    },
+    "blurring": {
+     "worst_ms": 59.5,
+     "p95_ms": 33.2,
+     "s": 1.7
+    },
+    "still": {
+     "worst_ms": 41.7,
+     "p95_ms": 6.4,
+     "s": 2.83,
+     "checked": 474
+    },
+    "pass_share": 0.11,
+    "t": 267881.165
+   },
+   {
+    "sliding": {
+     "worst_ms": 35.0,
+     "p95_ms": 14.2,
+     "s": 0.66
+    },
+    "blurring": {
+     "worst_ms": 35.9,
+     "p95_ms": 28.3,
+     "s": 1.72
+    },
+    "still": {
+     "worst_ms": 41.6,
+     "p95_ms": 6.0,
+     "s": 2.82,
+     "checked": 474
+    },
+    "pass_share": 0.1,
+    "t": 267924.73
+   },
+   {
+    "sliding": {
+     "worst_ms": 47.2,
+     "p95_ms": 13.9,
+     "s": 0.67
+    },
+    "blurring": {
+     "worst_ms": 38.8,
+     "p95_ms": 30.1,
+     "s": 1.7
+    },
+    "still": {
+     "worst_ms": 39.1,
+     "p95_ms": 6.0,
+     "s": 2.82,
+     "checked": 474
+    },
+    "pass_share": 0.12,
+    "t": 267931.954
+   },
+   {
+    "sliding": {
+     "worst_ms": 64.4,
+     "p95_ms": 16.5,
+     "s": 0.7
+    },
+    "blurring": {
+     "worst_ms": 31.8,
+     "p95_ms": 23.5,
+     "s": 1.65
+    },
+    "still": {
+     "worst_ms": 31.2,
+     "p95_ms": 5.8,
+     "s": 2.84,
+     "checked": 474
+    },
+    "pass_share": 0.08,
+    "t": 267968.967
+   },
+   {
+    "sliding": {
+     "worst_ms": 35.0,
+     "p95_ms": 11.6,
+     "s": 0.66
+    },
+    "blurring": {
+     "worst_ms": 30.9,
+     "p95_ms": 23.1,
+     "s": 1.69
+    },
+    "still": {
+     "worst_ms": 36.5,
+     "p95_ms": 5.8,
+     "s": 2.82,
+     "checked": 474
+    },
+    "pass_share": 0.09,
+    "t": 267983.391
+   },
+   {
+    "sliding": {
+     "worst_ms": 42.5,
+     "p95_ms": 10.5,
+     "s": 0.67
+    },
+    "blurring": {
+     "worst_ms": 26.0,
+     "p95_ms": 22.2,
+     "s": 1.7
+    },
+    "still": {
+     "worst_ms": 34.8,
+     "p95_ms": 5.9,
+     "s": 2.82,
+     "checked": 474
+    },
+    "pass_share": 0.06,
+    "t": 267988.942
+   },
+   {
+    "sliding": {
+     "worst_ms": 43.0,
+     "p95_ms": 25.5,
+     "s": 0.69
+    },
+    "blurring": {
+     "worst_ms": 39.6,
+     "p95_ms": 28.9,
+     "s": 1.69,
+     "checked": 2
+    },
+    "still": {
+     "worst_ms": 34.0,
+     "p95_ms": 6.1,
+     "s": 2.8,
+     "checked": 472
+    },
+    "pass_share": 0.12,
+    "t": 268011.234
+   },
+   {
+    "sliding": {
+     "worst_ms": 38.5,
+     "p95_ms": 15.7,
+     "s": 0.68
+    },
+    "blurring": {
+     "worst_ms": 48.7,
+     "p95_ms": 29.4,
+     "s": 1.7
+    },
+    "still": {
+     "worst_ms": 44.8,
+     "p95_ms": 6.0,
+     "s": 2.8,
+     "checked": 474
+    },
+    "pass_share": 0.1,
+    "t": 268065.201
+   },
+   {
+    "sliding": {
+     "worst_ms": 55.4,
+     "p95_ms": 14.5,
+     "s": 0.68
+    },
+    "blurring": {
+     "worst_ms": 57.3,
+     "p95_ms": 35.5,
+     "s": 1.69
+    },
+    "still": {
+     "worst_ms": 33.6,
+     "p95_ms": 6.0,
+     "s": 2.83,
+     "checked": 474
+    },
+    "pass_share": 0.09,
+    "t": 268072.564
+   },
+   {
+    "sliding": {
+     "worst_ms": 80.3,
+     "p95_ms": 15.1,
+     "s": 0.71
+    },
+    "blurring": {
+     "worst_ms": 58.7,
+     "p95_ms": 36.1,
+     "s": 1.74
+    },
+    "still": {
+     "worst_ms": 41.4,
+     "p95_ms": 6.6,
+     "s": 2.78,
+     "checked": 474
+    },
+    "pass_share": 0.12,
+    "t": 268090.957
+   },
+   {
+    "sliding": {
+     "worst_ms": 44.7,
+     "p95_ms": 14.3,
+     "s": 0.68
+    },
+    "blurring": {
+     "worst_ms": 40.4,
+     "p95_ms": 28.1,
+     "s": 1.68
+    },
+    "still": {
+     "worst_ms": 39.8,
+     "p95_ms": 5.9,
+     "s": 2.83,
+     "checked": 474
+    },
+    "pass_share": 0.13,
+    "t": 268096.569
+   },
+   {
+    "sliding": {
+     "worst_ms": 32.9,
+     "p95_ms": 15.7,
+     "s": 0.66
+    },
+    "blurring": {
+     "worst_ms": 85.8,
+     "p95_ms": 38.3,
+     "s": 1.7
+    },
+    "still": {
+     "worst_ms": 53.6,
+     "p95_ms": 5.9,
+     "s": 2.81,
+     "checked": 474
+    },
+    "pass_share": 0.12,
+    "t": 268103.802
+   },
+   {
+    "sliding": {
+     "worst_ms": 35.8,
+     "p95_ms": 14.3,
+     "s": 0.67
+    },
+    "blurring": {
+     "worst_ms": 36.4,
+     "p95_ms": 30.1,
+     "s": 1.69
+    },
+    "still": {
+     "worst_ms": 47.2,
+     "p95_ms": 6.3,
+     "s": 2.82,
+     "checked": 474
+    },
+    "pass_share": 0.1,
+    "t": 268116.584
+   },
+   {
+    "sliding": {
+     "worst_ms": 52.6,
+     "p95_ms": 14.5,
+     "s": 0.68
+    },
+    "blurring": {
+     "worst_ms": 39.9,
+     "p95_ms": 29.2,
+     "s": 1.68
+    },
+    "still": {
+     "worst_ms": 36.4,
+     "p95_ms": 6.6,
+     "s": 2.84,
+     "checked": 474
+    },
+    "pass_share": 0.1,
+    "t": 268152.692
+   },
+   {
+    "sliding": {
+     "worst_ms": 54.6,
+     "p95_ms": 14.4,
+     "s": 0.69
+    },
+    "blurring": {
+     "worst_ms": 36.2,
+     "p95_ms": 30.6,
+     "s": 1.68
+    },
+    "still": {
+     "worst_ms": 63.1,
+     "p95_ms": 6.5,
+     "s": 2.83,
+     "checked": 474
+    },
+    "pass_share": 0.18,
+    "t": 268182.263
+   },
+   {
+    "sliding": {
+     "worst_ms": 51.4,
+     "p95_ms": 16.4,
+     "s": 0.69
+    },
+    "blurring": {
+     "worst_ms": 48.3,
+     "p95_ms": 34.0,
+     "s": 1.68
+    },
+    "still": {
+     "worst_ms": 50.0,
+     "p95_ms": 6.1,
+     "s": 2.83,
+     "checked": 474
+    },
+    "pass_share": 0.12,
+    "t": 268189.505
+   },
+   {
+    "sliding": {
+     "worst_ms": 44.1,
+     "p95_ms": 17.5,
+     "s": 0.68
+    },
+    "blurring": {
+     "worst_ms": 44.8,
+     "p95_ms": 33.4,
+     "s": 1.69,
+     "checked": 1
+    },
+    "still": {
+     "worst_ms": 34.6,
+     "p95_ms": 5.8,
+     "s": 2.81,
+     "checked": 473
+    },
+    "pass_share": 0.1,
+    "t": 268200.708
+   },
+   {
+    "sliding": {
+     "worst_ms": 40.9,
+     "p95_ms": 17.4,
+     "s": 0.67
+    },
+    "blurring": {
+     "worst_ms": 37.2,
+     "p95_ms": 28.6,
+     "s": 1.71
+    },
+    "still": {
+     "worst_ms": 74.6,
+     "p95_ms": 7.0,
+     "s": 2.8,
+     "checked": 474
+    },
+    "pass_share": 0.11,
+    "t": 268227.936
+   },
+   {
+    "sliding": {
+     "worst_ms": 40.2,
+     "p95_ms": 14.7,
+     "s": 0.67
+    },
+    "blurring": {
+     "worst_ms": 53.6,
+     "p95_ms": 32.9,
+     "s": 1.7
+    },
+    "still": {
+     "worst_ms": 34.5,
+     "p95_ms": 5.9,
+     "s": 2.81,
+     "checked": 474
+    },
+    "pass_share": 0.11,
+    "t": 268235.158
+   },
+   {
+    "sliding": {
+     "worst_ms": 43.1,
+     "p95_ms": 13.8,
+     "s": 0.67
+    },
+    "blurring": {
+     "worst_ms": 37.3,
+     "p95_ms": 27.9,
+     "s": 1.69
+    },
+    "still": {
+     "worst_ms": 47.4,
+     "p95_ms": 6.1,
+     "s": 2.82,
+     "checked": 474
+    },
+    "pass_share": 0.1,
+    "t": 268240.726
+   },
+   {
+    "sliding": {
+     "worst_ms": 38.6,
+     "p95_ms": 12.1,
+     "s": 0.67
+    },
+    "blurring": {
+     "worst_ms": 32.4,
+     "p95_ms": 30.2,
+     "s": 1.71
+    },
+    "still": {
+     "worst_ms": 35.1,
+     "p95_ms": 6.0,
+     "s": 2.81,
+     "checked": 474
+    },
+    "pass_share": 0.09,
+    "t": 268251.197
+   }
+  ]
+ },
+ "library_unchanged": true,
+ "changed_files": [],
+ "reps": 30,
+ "stays": {
+  "short": 0.3,
+  "long": 4.0
+ }
+}

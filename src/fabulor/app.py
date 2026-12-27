@@ -1,6 +1,7 @@
 # THEME_ANIM_TODO: MainWindow, TitleBar, ChapterList, SpeedControlsPanel,
 # AudioSettingsTab, SleepTimerPanel, StatsPanel, BookDetailPanel,
 # status_banner, sidebar, vol_container
+import html
 import logging
 import os
 from datetime import datetime, timedelta
@@ -14,7 +15,8 @@ from PySide6.QtCore import (
     Signal, QObject, QElapsedTimer, QSize, QVariantAnimation, QThreadPool,
     QItemSelectionModel, QAbstractAnimation,
 )
-from PySide6.QtGui import QPixmap, QColor, QIcon, QPainter, QKeyEvent, QCursor, QHoverEvent
+from PySide6.QtGui import (QPixmap, QColor, QIcon, QPainter, QKeyEvent, QCursor, QHoverEvent,
+                           QFontMetrics)
 
 from .player import Player, _CHAPTER_BOUNDARY_EPSILON, _CHAPTER_WALK_TOLERANCE
 from .config import Config
@@ -38,6 +40,9 @@ from .ui.sidebar_hotspot import SidebarHotspot
 from .ui import main_window_builders as builders
 from .db import LibraryDB
 from .library.scanner import LibraryScanner
+from .library import open_check
+from .library.open_retry import OpenRetry, run_check_async
+from .ui.rescan_banner import BannerHoverWatch
 from mpv import ShutdownError
 from .settings_controller import SettingsController
 from .session_recorder import SessionRecorder
@@ -83,6 +88,14 @@ _SPEED_NUDGE_THROTTLE_S = 0.12
 # adjust independently after live testing.
 _CHAPTER_NUDGE_THROTTLE_S = 0.15
 _LONG_SKIP_THROTTLE_S = 0.18
+# The longest a launch holds the window back for the small scan to relink a moved last-played
+# book (folder-watch spec 5.2, Pryme 2026-12-23). After it the window shows the carousel.
+_LAUNCH_REVEAL_WAIT_MS = 1500
+# The change check's launch pass waits this long with no animation or load (Plan_261223).
+_CHANGE_CHECK_QUIET_S = 3.0
+# While the change check's re-read batches run, a closed Library's refresh waits for them,
+# but at most this long, so rows never stay stale for the whole run (Plan_261223 step 7).
+_REREAD_REFRESH_HOLD_S = 10.0
 
 # How long after a physical MouseButtonPress a TabFocusReason focus event is still attributed to
 # that press rather than to real keyboard navigation — see _update_focus_marker's MODALITY
@@ -153,6 +166,7 @@ class UIInterface:
     def hide_carousel(self): self._main._hide_carousel()
     def set_bg_suppressed(self, v): self._main._set_bg_suppressed(v)
     def set_scan_buttons_enabled(self, v): self._main._set_scan_buttons_enabled(v)
+    def show_rescan_result(self, *a): self._main._show_rescan_result(*a)
     def set_prompt_text(self, text): self._main.library_prompt_label.setText(text)
     def set_library_btn_visible(self, v):
         self._main.library_trigger_btn.setVisible(v)
@@ -165,9 +179,11 @@ class AppInterface:
     def get_current_file(self): return self._main.current_file
     def load_cover_art(self, path): self._main._load_cover_art(path)
     def on_book_removed(self): self._main._on_book_removed()
+    def drop_launch_restore(self): self._main._clear_launch_restore()
     def refresh_tag_manager(self) -> None: self._main.tags_panel.refresh_books()
     def refresh_stats(self) -> None: self._main.stats_panel.refresh_current_tab()
     def refresh_excluded_books(self) -> None: self._main._reload_excluded_books()
+    def scan_locations_changed(self) -> None: self._main._sync_watch_locations()
 
 class BrowserInterface:
     def __init__(self, main):
@@ -434,6 +450,25 @@ class PlayerInterface:
 _PENDING_CLEAR_COVER_THEME = object()
 
 
+def restorable_last_book(db, config) -> str:
+    """The path of the book to restore at launch, or "" for none.
+
+    The book is remembered by id (config.last_book_id, 2026-11-18). It is restored only if
+    its row exists, it belongs to an active scan location, and its folder exists. A folder
+    moved while the app was closed fails the last test: no scan runs at launch, so the row
+    still holds the old path. The app then opens in the no-book state with no error; the
+    next Rescan relinks the row, and the launch after that restores it
+    (review/Spec_261118_book_identity.md section 5)."""
+    book = db.get_book_by_id(config.get_last_book_id())
+    if book is None or not book.path:
+        return ""
+    path = book.path
+    locations = db.get_scan_locations()
+    in_location = any(path.startswith(loc if loc.endswith(os.sep) else loc + os.sep)
+                      for loc in locations)
+    return path if in_location and os.path.exists(path) else ""
+
+
 class MainWindow(QWidget):  # QWidget, not QMainWindow
     naming_pattern_changed = Signal(str)
     scroll_mode_changed = Signal(str)
@@ -467,12 +502,20 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         self.current_file = ""
         self.config = Config()
         self.db = LibraryDB()
+        # Per-book settings moved from path keys to books.id keys (2026-11-18). Runs once,
+        # before anything reads a per-book setting; backs the settings file up first.
+        # See review/Spec_261118_book_identity.md section 5.
+        _converted, _dropped = self.config.migrate_path_keys_to_ids(self.db.get_path_id_map())
+        if _converted or _dropped:
+            logger.warning(f"[CONFIG-ID-KEYS] per-book settings re-keyed by book id: "
+                           f"{_converted} converted, {_dropped} dropped (no matching book)")
         self.player = Player(self.db, self.config)
         self._prev_chap_title = ""
         self._next_chap_title = ""
         self.theme_manager = ThemeManager(self)
         self._last_pause_timestamp = None
         self.scanner = LibraryScanner(self.db.db_path)
+        self._open_state_init()
         self._undo_pos = None
         self._paused_time = None
         # Volume before a keyboard mute (m); None = not muted. Any manual move off 0 while
@@ -602,7 +645,59 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         self.refresh_library_btn.clicked.connect(self.library_controller._on_rescan_clicked)
 
         self.scanner.progress.connect(self.library_controller._on_scan_progress)
+        self.scanner.books_relinked.connect(self._on_books_relinked)
+        self.scanner.covers_changed.connect(self._on_relinked_covers_changed)
+        self.library_panel.cover_reloaded.connect(self._on_library_cover_reloaded)
+        self.scanner.files_changed.connect(self._on_files_changed)
+        self.scanner.failed.connect(self.library_controller._on_scan_failed)
         self.scanner.finished.connect(self.library_controller._on_scan_finished)
+        # Failed-open retry (review/Spec_261222_folder_watch.md 5.0). Created after the
+        # books_relinked connection above, so the path swap runs before the retry's answer.
+        self._open_retry = OpenRetry(self.scanner, self)
+        self._open_retry.resolved.connect(self._on_open_retry_resolved)
+        self.scanner.small_scan_result.connect(self._on_small_scan_result)
+        self.scanner.finished.connect(self._on_stale_reread_full_scan)
+        # The folder watcher (review/Spec_261222_folder_watch.md 5.3). Started by the launch
+        # scan (_start_folder_watch), held until that scan ends; stopped in closeEvent.
+        from .library.folder_watch import FolderWatcher
+        from .library.scanner import ScannerWorker
+        self.folder_watcher = FolderWatcher(self.scanner, ScannerWorker.AUDIO_EXTS, parent=self)
+        self._watch_started = False
+        self.scanner.small_scan_result.connect(self.folder_watcher.on_scan_result)
+        self.scanner.small_scan_failed.connect(self.folder_watcher.on_scan_failed)
+        self.scanner.inserted_books.connect(self.folder_watcher.on_inserted_books)
+        # The change check (review/Plan_261223_change_aware_rescan.md): every book's folder
+        # against its stored fingerprint, on its own thread; changed books are re-read in
+        # batches of 20. The launch pass starts after the launch scan (_arm_change_check).
+        from .library.change_check import ChangeCheck
+        self.change_check = ChangeCheck(
+            self.db, self.scanner, ScannerWorker.AUDIO_EXTS,
+            busy=self._change_check_should_wait, playing_path=lambda: self.current_file,
+            locations=self.db.get_scan_locations, parent=self,
+            visible=self._visible_for_check)
+        self._check_quiet_since = None
+        self.library_controller.attach_change_check(self.change_check)
+        # The book-folder watch (round J): a file changed in any book's folder sends that
+        # book to the change check within seconds. Started with the change check; the set
+        # of watches is resynced after anything that can change the library's folders.
+        from .library.book_watch import BookWatcher, make_backend
+        self.book_watcher = BookWatcher(make_backend(), self._book_watch_paths, parent=self)
+        self.book_watcher.changed.connect(self.change_check.check_books)
+        self.book_watcher.lost.connect(self.change_check.check_all)
+        self.change_check.watcher = self.book_watcher
+        self.change_check.location_back.connect(self.book_watcher.resync)
+        self.scanner.small_scan_finished.connect(lambda *_a: self.book_watcher.resync())
+        self.scanner.finished.connect(lambda *_a: self.book_watcher.resync())
+        # Right-click on Rescan: a Full scan (Plan_261223 section 2; README only, no hint).
+        self.refresh_library_btn.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.refresh_library_btn.customContextMenuRequested.connect(
+            self.library_controller._on_rescan_right_clicked)
+        # The Rescan result's "Full scan" link (_show_rescan_result).
+        self._banner_link = None
+        self.status_label.linkHovered.connect(self._on_banner_link_hovered)
+        self.status_label.linkActivated.connect(self._on_banner_link_activated)
+        self._banner_hover = BannerHoverWatch(self._on_banner_pointer)
+        self.status_banner.installEventFilter(self._banner_hover)
         self.quote_timer.timeout.connect(self.library_controller._rotate_quote)
         self.library_controller._refresh_folder_list()
 
@@ -640,17 +735,11 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         self._app_tooltip = app_tooltip.install(QApplication.instance(), self)
 
         # Restore last played book if it exists
-        last_book = self.config.get_last_book()
-        # Verify the book still belongs to an active library location
-        locations = self.db.get_scan_locations()
-        is_valid = any(last_book.startswith(loc if loc.endswith(os.sep) else loc + os.sep) for loc in locations)
-        if last_book and is_valid and os.path.exists(last_book):
-            self.current_file = last_book
-            # No switch SM involvement at startup: phase stays IDLE (in_deadzone False),
-            # so there is no deadzone to clear here.
-            self.player.load_book(self.current_file)
-            self.player.ungate_play()
-            self.library_panel.set_playing_path(self.current_file)
+        last_book = restorable_last_book(self.db, self.config)
+        if last_book:
+            self._load_launch_book(last_book)
+        else:
+            self._launch_restore = self._moved_last_book_id()
         self.chapter_list_widget.set_player(self.player)
         self.chapter_list_widget.set_config(self.config)
 
@@ -738,7 +827,13 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         except Exception:
             pass
 
-        self.show()
+        # A moved last-played book: the window waits for the launch scan, up to
+        # _LAUNCH_REVEAL_WAIT_MS, so it can open straight into the book (Pryme, 2026-12-23).
+        self._reveal_pending = self._launch_restore is not None
+        if self._reveal_pending:
+            QTimer.singleShot(_LAUNCH_REVEAL_WAIT_MS, self._reveal_window)
+        else:
+            self.show()
         self.theme_manager.initialize_fade_overlay()
         # Traveling-border-marker keyboard-focus indicator (ui/focus_marker.py). Wired for the
         # Settings panel's Look tab only this pass; driven from the app-wide eventFilter's
@@ -823,6 +918,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         # Pause the carousel timer during theme fades to prevent freeze/ghost artifacts.
         # stateChanged covers Running (stop), Stopped (resume), and abort paths.
         self.theme_manager._fade_anim.stateChanged.connect(self._on_fade_state_changed)
+        self._arm_launch_scan()
 
     def _on_fade_state_changed(self, new_state, old_state):
         from PySide6.QtCore import QAbstractAnimation
@@ -1308,6 +1404,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             btn.style().unpolish(btn); btn.style().polish(btn)
 
     def _on_sleep_timer_started(self):
+        self._set_wants_playing(True)       # arming unpauses (SleepTimerPanel)
         self._dismiss_eof_prompt()
         self.sleep_trigger_btn.setText("SLEEP")
         self.sleep_cancel_btn.show()
@@ -1327,6 +1424,10 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
 
     def _on_sleep_timer_expired(self):
         """Called only when the sleep timer fires and pauses playback (not user-cancelled)."""
+        self._set_wants_playing(False)
+        waiting = self._waiting_state_for(self._current_book_id())
+        if waiting is not None:
+            waiting["playing"] = False          # fired during a failed-open wait: come back paused
         self._last_pause_timestamp = time.time()
         self._save_current_progress()
         self.library_panel.set_is_playing(False)
@@ -1334,6 +1435,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             self.session_recorder.pause()
 
     def _on_sprint_started(self):
+        self._set_wants_playing(True)       # starting a sprint unpauses (SprintPanel)
         self._dismiss_eof_prompt()
         self.sprint_cancel_btn.show()
         self.sprint_pulse_anim.start()
@@ -1584,15 +1686,21 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         eff.setBlurRadius(radius)
         eff.set_clip_rect(self._carousel_clip_rect() if clip else None)
 
-    def _on_book_removed(self):
-        """Helper for controller when the currently playing folder is removed from library."""
+    def _on_book_removed(self, keep_last_book=False):
+        """Helper for controller when the currently playing folder is removed from library.
+
+        ``keep_last_book``: the book's drive isn't available, so last_book_id stays and it
+        comes back with the drive (spec 5.0)."""
+        self._cancel_open_wait()
         # close() MUST fire while _current_book / current_file are still valid and
         # the player is still live: its get_book_fn lambda reads self._current_book,
         # and its position read reads the live player. Nulling these first made
         # close() receive None for the book and silently discard every active
         # session on removal regardless of duration (confirmed data loss for long
-        # sessions). terminate() still runs after, below.
+        # sessions). terminate() still runs after, below. Under any failed-open guard
+        # the session reads that guard's position, so the guard comes off only after.
         self.session_recorder.close()
+        self._release_open_guard(write=True)
         self.current_file = ""
         self._current_book = None
         if self.audio_tab:
@@ -1638,7 +1746,8 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         self._load_cover_art("")
         self.library_panel.set_playing_path("")
         self.library_panel.set_is_playing(False)
-        self.config.set_last_book("")
+        if not keep_last_book:
+            self.config.set_last_book_id(None)
         # Reconcile chrome now that the book is gone — without this, callers that
         # don't independently re-run the gate (e.g. the book-detail trash button)
         # leave stale player chrome visible.
@@ -1719,6 +1828,9 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
 
     def _update_status_banner_ui(self, text=None, show_banner=None, show_cancel=None, auto_hide=False,
                                  auto_hide_ms=3000, retire_eof_prompt=True):
+        # Any other message replaces the Rescan result, link included.
+        if text is not None or show_banner is not None:
+            self._clear_banner_link()
         # Cancel any pending hide if we are updating text or changing visibility
         if show_banner is not None:
             self.status_hide_timer.stop()
@@ -1727,7 +1839,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             self.status_label.setText(text)
             fade = getattr(self.theme_manager, '_fade_overlay', None)
             if self.status_banner.isVisible() and not (fade and fade.isVisible()):
-                self.status_banner.raise_()
+                app_tooltip.raise_overlay(self.status_banner)
 
         if show_banner is True:
             self._slide_banner_in()
@@ -1773,7 +1885,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         self._banner_anim.stop()
         self.status_banner.setGeometry(0, h, self.width(), 36)
         self.status_banner.show()
-        self.status_banner.raise_()
+        app_tooltip.raise_overlay(self.status_banner)
         self._banner_anim.setStartValue(self.status_banner.pos())
         self._banner_anim.setEndValue(QPoint(0, h - 36))
         self._banner_anim.start()
@@ -1854,6 +1966,85 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             QTimer.singleShot(450, _finish_revert)
 
         self.eof_revert_btn.play_wipe(on_finished=_on_wipe_finished)
+
+    # --- The Rescan result and its "Full scan" link (Plan_261223 section 2) ---------------
+
+    def _banner_text_room(self):
+        """Pixels the status label can have beside the banner's ✕ on one row."""
+        lay = self.status_banner.layout()
+        m = lay.contentsMargins()
+        return (self.width() - m.left() - m.right() - self.eof_close_btn.width()
+                - max(lay.spacing(), 0))
+
+    def _show_rescan_result(self, result, read, copying, locations):
+        """A Rescan's result, " · Full scan" and the ✕. Hides after 3 s if something was
+        found, 8 s if nothing was, never while the pointer is on the banner."""
+        from .ui.rescan_banner import LINK, NO_CHANGES, SEP, rescan_banner_text, rescan_counts
+        self.status_label.ensurePolished()
+        fm = QFontMetrics(self.status_label.font())
+        counts = rescan_counts(result, read, copying)
+        text, shortened = rescan_banner_text(
+            counts, result.get("unreachable", []), self._banner_text_room(),
+            fm.horizontalAdvance, lambda t, px: fm.elidedText(t, Qt.ElideMiddle, px))
+        if shortened:
+            logger.warning(f"[RESCAN] banner shortened ({shortened}): {text!r}")
+        found = text != NO_CHANGES
+        self._update_status_banner_ui(text=text, show_banner=True, show_cancel=False)
+        self._banner_link = {"text": text, "locations": locations,
+                             "ms": 3000 if found else 8000, "sep": SEP, "link": LINK}
+        self.status_label.setTextFormat(Qt.RichText)
+        self.status_label.setTextInteractionFlags(Qt.LinksAccessibleByMouse)
+        self._render_banner_link(False)
+        self._set_eof_close_handler(self._dismiss_status_banner)
+        self.eof_close_btn.show()
+        if not self._banner_hover.inside:
+            self.status_hide_timer.start(self._banner_link["ms"])
+
+    def _render_banner_link(self, hovered):
+        link = self._banner_link
+        if link is None:
+            return
+        color = self.status_label.palette().color(self.status_label.foregroundRole()).name()
+        deco = "underline" if hovered else "none"
+        self.status_label.setText(
+            f"{html.escape(link['text'])}{html.escape(link['sep'])}"
+            f"<a href=\"full\" style=\"color: {color}; text-decoration: {deco};\">"
+            f"{html.escape(link['link'])}</a>")
+
+    def _clear_banner_link(self):
+        if self._banner_link is None:
+            return
+        self._banner_link = None
+        self.status_label.setTextFormat(Qt.PlainText)
+        self.status_label.setTextInteractionFlags(Qt.NoTextInteraction)
+        self.status_label.unsetCursor()
+        self.eof_close_btn.hide()
+
+    def _on_banner_link_hovered(self, href):
+        if self._banner_link is None:
+            return
+        self._render_banner_link(bool(href))
+        if href:
+            self.status_label.setCursor(Qt.PointingHandCursor)
+        else:
+            self.status_label.unsetCursor()
+
+    def _on_banner_link_activated(self, _href):
+        link = self._banner_link
+        if link is None:
+            return
+        locations = link["locations"]
+        self._update_status_banner_ui(show_banner=False)
+        self.library_controller.start_full_scan(locations)
+
+    def _on_banner_pointer(self, inside):
+        """The Rescan result never hides while the pointer is on the banner."""
+        if self._banner_link is None or not self.status_banner.isVisible():
+            return
+        if inside:
+            self.status_hide_timer.stop()
+        else:
+            self.status_hide_timer.start(self._banner_link["ms"])
 
     def _dismiss_status_banner(self) -> None:
         """Plain dismiss for banner states with no DB-affecting action left to
@@ -2222,15 +2413,26 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
                              f"{self._current_book!r} (never restored for this book; "
                              f"see the guard's own comment)")
                 return
+            if self._guard_on_for(self._current_book_id()):
+                return          # a failed open is being resolved: the guard holds the position
+            if not self._position_trusted():
+                return          # a multi-file book's next file hasn't loaded: time_pos is wrong
             pos = self.player.time_pos
             logger.debug(f"[PERSIST-TRACE] _save_current_progress: current_file={self.current_file!r} "
                          f"pos={pos!r} is_seeking={self.player.is_seeking} "
                          f"_logical_pos={self.player._logical_pos!r} _cached_time_pos={self.player._cached_time_pos!r}")
+            pos = self._in_stored_layout(pos)
             if pos is not None:
                 self.db.update_progress(self.current_file, pos)
-                self.config.set_last_position(self.current_file, pos)
+                self.config.set_last_position(self._current_book_id(), pos)
 
     def _get_current_position(self) -> float:
+        # While a failed open is being resolved, the session reads the guarded position,
+        # not the dead player's (time_pos is None there, which used to record 0.0).
+        if self._guard_on_for(self._current_book_id()):
+            return self._open_guard["pos"]
+        if not self._position_trusted():
+            return float(self._last_saved_pos or 0.0)
         try:
             return self.player.time_pos or 0.0
         except (ShutdownError, AttributeError, SystemError):
@@ -2254,7 +2456,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         the player (a Custom override, or a fresh Off, must apply immediately, not just the next
         time the book is reloaded)."""
         if self.audio_tab:
-            self.audio_tab.set_current_book(self.current_file)
+            self.audio_tab.set_current_book(self._current_book_id())
 
     def _on_tag_filter_requested(self, tag: str) -> None:
         self.panel_manager._close_book_detail_flow()
@@ -2265,9 +2467,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         """Book Detail's play button (Stats/Tags context). Same switch as a Library click,
         but no Library slide-out will end the deadzone and ungate playback, so that work
         waits for every panel (Book Detail plus Stats or Tags) to finish sliding out."""
-        switching = path != self.current_file and os.path.exists(path)
-        self._on_book_selected_from_library(path)
-        if not switching:
+        if not self._on_book_selected_from_library(path):
             return
         self._switch.wait_for_panels()
         # Queued behind _on_book_selected_from_library's own singleShot(0), so
@@ -2289,22 +2489,34 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
     def _on_library_detail_requested(self, path: str) -> None:
         self.panel_manager.open_book_detail({"path": path}, tab="stats", context='library')
 
-    def _on_book_selected_from_library(self, path):
-        """Loads a book and closes the library panel."""
-        logger.debug(f"[BOOKSWITCH-TRACE] _on_book_selected_from_library: entry path={path!r} "
-                     f"current_file={self.current_file!r}")
-        if path == self.current_file:
-            self.panel_manager.hide_all_panels()
-            return
+    def _on_book_selected_from_library(self, path, reload=False, start_paused=True):
+        """Loads a book and closes the library panel. Returns True if it switched.
 
-        if not os.path.exists(path):
-            self._update_status_banner_ui(text="Error: File missing!", show_banner=True, auto_hide=True)
-            self.panel_manager.hide_all_panels()
-            self._mark_book_missing(path)
-            return
+        ``reload``: reload the loaded book after a failed open was resolved (spec 5.0): no
+        check, no save, and the listening session is kept (paused, resumed on success)."""
+        logger.debug(f"[BOOKSWITCH-TRACE] _on_book_selected_from_library: entry path={path!r} "
+                     f"current_file={self.current_file!r} reload={reload}")
+        if not reload:
+            self._clear_launch_restore()        # a pick: the user has moved on
+            if path == self.current_file:
+                self.panel_manager.hide_all_panels()
+                return False
+            # The shared check, on the main thread without the per-file part: a pick can't
+            # wait for a thread (_on_book_play_requested queues ungate_play right behind
+            # it); a missing part of a multi-file book is caught when that file opens.
+            result = open_check.check_openable(self.db, path, files=False)
+            if result != open_check.OK:
+                self.panel_manager.hide_all_panels()
+                if result == open_check.UNREACHABLE:
+                    self._drive_unavailable(self.db.get_book_id(path), path)
+                else:
+                    self._begin_select_retry(path)
+                return False
+            self._cancel_open_wait()
+            self._stale_reread_tried = None          # a new open: one re-read allowed
 
         self._dismiss_eof_prompt()
-        if self._post_revert_banner_pending:
+        if self._post_revert_banner_pending and not reload:
             # Live report, 2026-09-21: "If I revert, then load a book though, the
             # banner showing the revert prompt bleeds into the newly loaded book."
             # _dismiss_eof_prompt() alone doesn't catch this — it's gated on
@@ -2314,7 +2526,8 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             # auto-hide timer (_on_revert_finish) that a book switch has no reason
             # to wait out.
             self._dismiss_status_banner()
-        self._save_current_progress()
+        if not reload:
+            self._save_current_progress()
         self._paused_time = None
         # Smart rewind is per-book: a pause timestamp armed on the outgoing book must
         # never survive into the incoming book's first resume (it would rewind the new
@@ -2347,6 +2560,9 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             # when take_chapter_target() later lifts the gate on the still-hidden slider.
             self.chapter_progress_slider.value() if self._chapter_ui_active else None,
         )
+        check = getattr(self, "change_check", None)
+        if check is not None:
+            check.pause_if_busy()             # a book load: hold the change check now
         self.current_chapter_label.setText("")
         self.progress_slider.set_markers([])
         self.chapter_list_widget.clear()
@@ -2365,21 +2581,40 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         self._eof_dur_fallback = None
         self._eof_book_id = None
         self.current_file = path
-        self.session_recorder.close()
+        if not reload:
+            # Closed under any guard of the outgoing book (its position, not the dead
+            # player's), then the guard comes off, writing that position.
+            self.session_recorder.close()
+            self._release_open_guard(write=True)
         self.panel_manager.hide_all_panels()
         QTimer.singleShot(0, lambda: (
             self.db.update_last_played(path),
-            self.config.set_last_book(path),
+            self.config.set_last_book_id(self.db.get_book_id(path)),
             self.library_panel.set_playing_path(path),
             self.library_panel.set_is_playing(False),
-            self._load_cover_art(path),
-            self.player.load_book(path),
+            self._load_cover_art_for_switch(path, reload),
+            self._note_player_load(path),
+            self._set_wants_playing(not start_paused),
+            self.player.load_book(path, start_paused=start_paused),
             # Re-run the chrome gate now that current_file is set: with has_book=True,
             # apply_library_state reveals the player chrome and hides no_book_section.
             # apply_current_state is the compute-and-apply half of _check_library_status,
             # split out so the selection path drives the gate without triggering a scan.
             self.library_controller.apply_current_state(),
         ))
+        return True
+
+    def _note_player_load(self, path):
+        """Record the path handed to player.load_book: a load_failed that arrives while it
+        isn't current_file belongs to the previous book (spec 5.0, late results)."""
+        self._player_book = path
+        self._relinked_since_load = set()
+        check = getattr(self, "change_check", None)
+        if check is not None:
+            check.check_book(path)              # off the main thread; never delays the load
+        self._clear_launch_restore()            # any load: the user has a book now
+        self._load_pos_known = False
+        self._vt_loaded_index = None
 
     def _resume_ui_timer(self):
         """Resume the 200ms UI timer. Idempotent — safe to call if already running.
@@ -2414,6 +2649,10 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         """
         if self.player._seek_target is None:
             self.player.is_seeking = False
+        # The file the player is now on has loaded: its positions are real again.
+        self._vt_loaded_index = getattr(self.player, "_current_vt_index", None)
+        if self._reload_pending is not None:
+            self._reload_succeeded()
 
     def _on_file_ready(self):
         """Called when mpv confirms the file is loaded and ready."""
@@ -2426,22 +2665,41 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             return
         self._switch.clear_file_ready_deferred()
         self.ui_timer.stop()
-        if not os.path.exists(self.current_file):
-            self._update_status_banner_ui(text="Error: File missing!", show_banner=True, auto_hide=True)
-            missing_path = self.current_file
+        # The shared check (spec 5.0), cheap part only: mpv has opened the first file
+        # already; a missing later part is caught when that file opens.
+        result = open_check.check_openable(self.db, self.current_file, files=False)
+        if result != open_check.OK:
             self._resume_ui_timer()
-            self._mark_book_missing(missing_path)
+            if result == open_check.UNREACHABLE:
+                self._drive_unavailable(self._current_book_id(), self.current_file)
+            elif self._reload_pending is not None:
+                self._reload_failed()
+            else:
+                self._begin_current_retry("reload", self._playing_at_failure())
             return
         self._eof_event_written = False # Temporary
         self._current_book = self.db.get_book(self.current_file)
 
+        # A failed seek still pending (spec 5.0): the bars show its target, set at once.
+        # Animating from the clicked point to the guarded position and then jumping back
+        # when the finished seek lands made the bars flow back and forth. Read BEFORE
+        # _restore_position: _reload_succeeded below can issue the seek at once, which
+        # clears _finish_seek.
+        shown = self._pending_seek_display()
         self._restore_position()
+        # A reload counts as done only once mpv has loaded the file: here for a
+        # single-file book; a multi-file book's book_ready fires before its file opens,
+        # so that one waits for the first file_switched (_on_vt_file_switched).
+        if self._reload_pending is not None and self.player._virtual_timeline is None:
+            self._reload_succeeded()
         # Removed self._update_ui_sync() from here.
         # The explicit call often snapped sliders to target values before the
         # flow animation could start from 0, causing the visible "flash" at startup.
 
         book_data = self._current_book
         new_progress = book_data.progress if book_data else 0
+        if shown is not None:
+            new_progress = shown
         pre = self._switch.take_progress_target()
         pre = pre if pre is not None else 0  # startup/EOF-restart: animate from 0
         dur = self.player.duration or (book_data.duration if book_data else None)
@@ -2457,7 +2715,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             new_val = int((new_progress / dur) * 1000)
         if new_val is None:
             self._resume_ui_timer()
-        elif pre != new_val:
+        elif pre != new_val and shown is None:
             self.progress_slider.animate_to(new_val, old_value=pre)
             # _resume_ui_timer fires via _flow_anim.finished
             self._animate_percentage_label(pre, new_val, new_progress, dur)
@@ -2541,6 +2799,11 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
 
         book_data = getattr(self, '_current_book', None)
         new_progress = book_data.progress if book_data else 0
+        # The chapter bar follows the same rule as the progress bar in _on_file_ready: a failed
+        # seek still pending is shown at its target, without animating.
+        shown = self._pending_seek_display()
+        if shown is not None:
+            new_progress = shown
         curr_chap_idx = 0
         if new_progress == 0:
             new_chap_val = 0
@@ -2568,7 +2831,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
                 new_chap_val = int((slider_elapsed / cd) * 1000) if cd > 0 else 0
             else:
                 new_chap_val = 0
-        if pre_chap != new_chap_val:
+        if pre_chap != new_chap_val and shown is None:
             self.chapter_progress_slider.animate_to(new_chap_val, old_value=pre_chap)
         else:
             self.chapter_progress_slider.setValue(new_chap_val)
@@ -2626,9 +2889,48 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         or when _resolve_playlist determined the folder has no audio files, or when
         a VT cross-file seek targeted a file missing from disk
         (Player._abandon_seek_missing_file, reason == "File missing.")."""
-        self._update_status_banner_ui(text=f"Failed to load: {reason}.", show_banner=True, auto_hide=True)
-        if reason in ("no audio files in folder", "File missing.") and self.current_file:
-            self._mark_book_missing(self.current_file)
+        if not self.current_file or self._player_book != self.current_file:
+            # Nothing loaded, or a queued failure of the previous book: not this one's. Its
+            # failed-seek target must not freeze the bars (_pending_seek_display).
+            self.player._failed_seek_target = None
+            logger.warning(f"[OPEN-FAILED] ignored (stale) reason={reason!r} "
+                           f"player_book={self._player_book!r} current={self.current_file!r}")
+            return
+        book_id = self._current_book_id()
+        if self._reload_pending is not None and self._reload_pending["book_id"] == book_id:
+            self.player._failed_seek_target = None
+            self._reload_failed(reason)
+            return
+        if self._waiting_state_for(book_id) is not None:
+            # Already waiting for this book (a seek pressed during the wait failed too): that
+            # seek was dropped by _drop_failed_seek; its target mustn't freeze the bars.
+            self.player._failed_seek_target = None
+            return
+        # Every failure goes through the shared check (spec 5.0), off the main thread: the
+        # guard holds the position meanwhile, and Play/Pause flips "playing" (it counts
+        # as waiting already).
+        self._set_open_guard(book_id)
+        if self.session_recorder.is_active:
+            self.session_recorder.pause()
+        self._failed_check_token += 1
+        token = self._failed_check_token
+        # The target of a user seek whose file failed to open (the player keeps it where
+        # its error paths clear _seek_target). None for a failed file boundary.
+        seek_target = getattr(self.player, "_failed_seek_target", None)
+        self.player._failed_seek_target = None
+        self._pending_failed_check = {"token": token, "book_id": book_id,
+                                      "playing": self._playing_at_failure(),
+                                      "seek_target": seek_target}
+        run_check_async(self.db, self.current_file, token,
+                        lambda t, r: self._on_failed_open_checked(t, r, reason, book_id))
+
+    def _reload_failed(self, reason="File missing."):
+        """The one reload after a relink failed too: show the error and stop (not flagged:
+        the check found the files)."""
+        self._reload_pending = None
+        self._end_failed_open()
+        self._update_status_banner_ui(text=f"Failed to load: {reason.rstrip('.')}.",
+                                      show_banner=True, auto_hide=True)
 
     def _update_chapter_label_clickability(self):
         """Enable the chapter label as a clickable link only when there are 2+ chapters.
@@ -2656,16 +2958,1172 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         else:
             self.progress_slider.set_markers([])
 
+    def _on_books_relinked(self, pairs):
+        """A scan moved books' rows to their new folders (same id). Swap the in-memory copies
+        of those paths at once — no reload, no unload, no deferral (Pryme, 2026-11-18;
+        review/Spec_261118_book_identity.md section 4.1). The library/panel refresh comes
+        from the scan's finished signal, which arrives after this one."""
+        from .library.relink import is_under, swap_prefix
+        open_into = None
+        for book_id, old_path, new_path in pairs:
+            if self._launch_scan_active and book_id == self._launch_restore:
+                # The launch scan found the last-played book's moved folder: load it now,
+                # not at the scan's final result, which waits for any other folder still
+                # settling (up to 30 s).
+                self._launch_restore = None
+                if self._reveal_pending:
+                    open_into = new_path         # after the loop: the window isn't shown yet
+                else:
+                    self._launch_restore_path = new_path
+                    QTimer.singleShot(0, self._try_launch_restore)
+            # Every relinked book, loaded or not: the Library model gets its new path and
+            # cover path now, not at the post-scan refresh (a cover load in between found
+            # nothing: LibraryPanel.on_book_relinked).
+            self.library_panel.on_book_relinked(book_id)
+            if self.current_file and is_under(self.current_file, old_path):
+                self.current_file = swap_prefix(self.current_file, old_path, new_path)
+                if self._player_book and is_under(self._player_book, old_path):
+                    self._player_book = swap_prefix(self._player_book, old_path, new_path)
+                self._relinked_since_load.add(book_id)
+                # Re-read, not patched: the session recorder writes book.path at close and
+                # into its 30 s checkpoint through get_book_fn -> _current_book.
+                book = self.db.get_book_by_id(book_id)
+                if book is not None:
+                    self._current_book = book
+                self.player.swap_book_paths(old_path, new_path)
+                self.library_panel.set_playing_path(self.current_file)
+                logger.warning(f"[RELINK] loaded book {book_id} moved: paths swapped in place, "
+                               f"playback untouched")
+            self.book_detail_panel.on_book_relinked(old_path, new_path)
+        if open_into is not None:
+            self._open_into_relinked_book(open_into)
+
+    # --- A book whose files changed (review/Spec_261222_folder_watch.md 5.3, correction 1) ---
+    #
+    # A scan that re-reads a book with a file added, removed or a different length converts
+    # its saved position (DB and config) by file and offset, then emits files_changed. The
+    # loaded book is still playing its old files: its live position is converted the same
+    # way, saved, and the book reloaded at it, so the listener stays in the same file at the
+    # same offset. No player.py change: the failed-open retry's reload does it.
+
+    def _player_layout(self):
+        """The files the player loaded, as a layout (relink.layout_from_rows): its timeline
+        for a multi-file book, else its one file with the player's length. None if nothing
+        is loaded."""
+        p = self.player
+        vt = getattr(p, "_virtual_timeline", None)
+        if vt:
+            return [(os.path.basename(e["file_path"]), float(e["duration"] or 0.0)) for e in vt]
+        target = getattr(p, "_play_target", None)
+        if not target or os.path.isdir(target):
+            return None
+        try:
+            length = float(p.duration or 0.0)
+        except Exception:
+            length = 0.0
+        return [(os.path.basename(target), length)]
+
+    def _files_differ_from_player(self):
+        """(player's layout, stored layout) if the loaded book's stored file list differs from
+        the one the player loaded, else None. File lists only, never lengths: for a single
+        file the scanner and mpv measure the length differently (Pryme), and that must never
+        stop a book from finishing or make it reload."""
+        from .library.relink import layout_from_rows, layout_names
+        book = self._current_book
+        if book is None or not self.current_file or book.path != self.current_file:
+            return None
+        loaded = self._player_layout()
+        if loaded is None:
+            return None
+        stored = layout_from_rows(self.db.get_book_files(book.path), book.duration)
+        if layout_names(loaded) == layout_names(stored):
+            return None
+        return loaded, stored
+
+    def _in_stored_layout(self, pos):
+        """The loaded book's position ``pos`` (in the files the player loaded) in the stored
+        files, if those differ: a save made after a scan changed them, before the reload
+        (closeEvent between the commit and files_changed, Pryme's point 6)."""
+        diff = self._files_differ_from_player()
+        if diff is None or pos is None:
+            return pos
+        from .library.relink import convert_position
+        converted = convert_position(diff[0], diff[1], pos)
+        logger.warning(f"[FILES-CHANGED] saving the loaded book in its new files: "
+                       f"{pos:.1f} -> {converted:.1f}")
+        return converted
+
+    def _close_resave_state(self):
+        """What closeEvent's second save needs, read before the player is terminated: the
+        loaded book's id, the files the player loaded, the stored file names the first save
+        is made against, and the position in the player's files (the guarded one while a
+        failed open is being resolved). None when there is nothing to save again."""
+        from .library.relink import layout_from_rows, layout_names
+        book = self._current_book
+        if (not self.player or book is None or not self.current_file
+                or book.path != self.current_file):
+            return None
+        loaded = self._player_layout()
+        if loaded is None:
+            return None
+        book_id = self._current_book_id()
+        if self._guard_on_for(book_id):
+            pos = self._open_guard["pos"]
+        elif self._position_trusted():
+            pos = self.player.time_pos
+        else:
+            return None
+        if pos is None:
+            return None
+        stored = layout_from_rows(self.db.get_book_files(book.path), book.duration)
+        return {"book_id": book_id, "path": book.path, "duration": book.duration,
+                "loaded": loaded, "names": layout_names(stored), "pos": pos}
+
+    def _resave_after_scan(self, state):
+        """closeEvent, after the scanner has stopped: if a scan changed the loaded book's
+        stored files since the first save, save its position again, converted from the
+        player's files into the new ones. The first save may have landed after that scan's
+        commit in the old files' terms, over the position the scan converted."""
+        if state is None:
+            return
+        from .library.relink import convert_position, layout_from_rows, layout_names
+        fresh = self.db.get_book_by_id(state["book_id"])
+        duration = fresh.duration if fresh is not None else state["duration"]
+        stored = layout_from_rows(self.db.get_book_files(state["path"]), duration)
+        if layout_names(stored) == state["names"]:
+            return
+        converted = convert_position(state["loaded"], stored, state["pos"])
+        logger.warning(f"[FILES-CHANGED] files changed while quitting: book_id="
+                       f"{state['book_id']} saved again {state['pos']:.1f} -> {converted:.1f}")
+        self._write_position(state["book_id"], converted)
+
+    def _on_files_changed(self, changes):
+        """A scan changed books' files and converted their saved positions. Only the loaded
+        book needs more: it is reloaded in its new files."""
+        book_id = self._current_book_id()
+        for changed_id, _old, new in changes:
+            if changed_id == book_id and self.current_file:
+                if self.scanner.mode == "small" and self._panels_open():
+                    self._hold_files_reload(new)
+                else:
+                    self._adopt_new_files(new)
+
+    def _panels_open(self):
+        pm = self.panel_manager
+        return (pm.is_any_panel_visible() or pm.is_any_panel_animating()
+                or self.library_panel._ui_busy())
+
+    def _hold_files_reload(self, new):
+        """A watcher-triggered re-read changed the loaded book's files while a panel is
+        open (Pryme): the reload closes panels, so it waits until none is open. A Rescan
+        still reloads at once. Meanwhile the tick saves the position converted into the new
+        files (_sync_persistence), never the old files' seconds over the scan's conversion."""
+        loaded = self._player_layout()
+        if loaded is None:
+            return
+        first = self._files_reload_held is None
+        self._files_reload_held = (self._current_book_id(), loaded, new)
+        if first:
+            logger.warning("[FILES-CHANGED] loaded book's files changed; reload held while "
+                           "a panel is open")
+            QTimer.singleShot(200, self._try_held_files_reload)
+
+    def _try_held_files_reload(self):
+        if self._files_reload_held is None:
+            return
+        if self._files_reload_held[0] != self._current_book_id():
+            self._files_reload_held = None          # another book now: nothing to reload
+            return
+        if self._panels_open():
+            QTimer.singleShot(200, self._try_held_files_reload)
+            return
+        new = self._files_reload_held[2]
+        logger.warning("[FILES-CHANGED] panels closed; reloading the loaded book")
+        # The held layout itself, not _check_loaded_files: that compares file names only,
+        # and a file that grew under its own name (a stalled Dolphin copy) has the same
+        # names, so nothing reloaded (Pryme, 2026-12-23).
+        self._adopt_new_files(new)
+
+    def _adopt_new_files(self, new):
+        """Reload the loaded book in the files ``new`` (a layout), at its live position
+        converted from the files the player loaded. At most once per file list."""
+        from .library.relink import convert_position, layout_names
+        book_id = self._current_book_id()
+        loaded = self._player_layout()
+        if book_id is None or loaded is None:
+            return
+        self._files_reload_held = None          # this reload is the one that was held
+        self._files_reloaded_for = (book_id, layout_names(new))
+        waiting = (self._reload_pending is not None
+                   and self._reload_pending["book_id"] == book_id) or (
+            self._open_intent is not None and self._open_intent["book_id"] == book_id)
+        if waiting:
+            # A failed-open retry or reload is already on its way: it restores from the
+            # stored position, so convert the guarded one; _reload_succeeded checks the
+            # files the reload actually loaded.
+            if self._guard_on_for(book_id):
+                self._open_guard["pos"] = convert_position(loaded, new,
+                                                           self._open_guard["pos"])
+                self._write_position(book_id, self._open_guard["pos"])
+            return
+        if self._guard_on_for(book_id):
+            pos = self._open_guard["pos"]
+        elif self._position_trusted() and self.player.time_pos is not None:
+            pos = self.player.time_pos
+        else:
+            pos = float(self._last_saved_pos or 0.0)
+        converted = convert_position(
+            loaded, new, pos, lambda m: logger.warning(f"[FILES-CHANGED] loaded book: {m}"))
+        playing = self._wants_playing
+        logger.warning(f"[FILES-CHANGED] loaded book_id={book_id}: {len(loaded)} -> "
+                       f"{len(new)} files; position {pos:.1f} -> {converted:.1f}; reloading "
+                       f"playing={playing}")
+        # Hold position writes until the reload has loaded (the tick would save the old
+        # files' seconds), as for a failed open.
+        self._set_open_guard(book_id)
+        self._open_guard["pos"] = converted
+        if self.session_recorder.is_active:
+            self.session_recorder.pause()
+        self._reload_current(self.current_file, playing, converted)
+
+    def _check_loaded_files(self):
+        """After a reload: if the stored files still differ from the loaded ones (a scan
+        changed them while the reload was on its way), adopt them, once per file list."""
+        from .library.relink import layout_names
+        diff = self._files_differ_from_player()
+        if diff is None:
+            return
+        key = (self._current_book_id(), layout_names(diff[1]))
+        if self._files_reloaded_for == key:
+            return
+        self._adopt_new_files(diff[1])
+
+    def _eof_files_reload(self):
+        """At the end of the loaded book, before writing "finished": if the stored file list
+        differs from the one the player loaded, the end it reached is the old files' end.
+        Reload in the new files instead (the old last file's end is where the next one
+        starts), at most once per file list (Pryme). True if the finish must wait."""
+        from .library.relink import layout_names
+        book_id = self._current_book_id()
+        if self._reload_pending is not None and self._reload_pending["book_id"] == book_id:
+            return True
+        held = self._files_reload_held
+        if held is not None and held[0] == book_id:
+            # A reload held for an open panel: the end reached is the old files' end, even if
+            # the names are the same (a file grew). Wait; the reload runs when panels close.
+            return True
+        diff = self._files_differ_from_player()
+        if diff is None:
+            return False
+        if self._files_reloaded_for == (book_id, layout_names(diff[1])):
+            return False                 # already reloaded once for these files: finish
+        self._adopt_new_files(diff[1])
+        return True
+
+    # --- Failed opens: guard, retry, reload (review/Spec_261222_folder_watch.md 5.0) ----------
+    #
+    # _open_guard   {"book_id", "pos"} while the loaded book's open has failed and isn't
+    #               resolved: no position writes for that book, and the session reads "pos".
+    # _open_intent  {"token", "kind", "book_id", "path", "playing"} while an OpenRetry runs.
+    #               kind: "select" (a Library pick; the previous book keeps playing),
+    #               "reload" or "restart" (the loaded book).
+    # _reload_pending {"book_id", "playing"} from a reload until mpv has loaded the file.
+    # _player_book  the path last handed to player.load_book: a load_failed that arrives
+    #               while it isn't current_file belongs to the previous book.
+
+    def _open_state_init(self):
+        self._open_guard = None
+        self._open_intent = None
+        self._reload_pending = None
+        # One token per kind of check, so a Play press (resume check) can't cancel a
+        # pending failed-open check. _pending_failed_check: a failed-open check is running;
+        # it counts as waiting (Play/Pause flips its "playing").
+        self._failed_check_token = 0
+        self._restart_check_token = 0
+        self._resume_check_token = 0
+        self._pending_failed_check = None
+        self._player_book = None
+        self._relinked_since_load = set()
+        # The book whose failed open has already asked for a re-read (open_check.STALE):
+        # once per open. Cleared by a pick, a launch load and a Restart, not by the reload.
+        self._stale_reread_tried = None
+        self._stale_reread_token = 0
+        # (book_id, file names) the loaded book was last reloaded for after its files
+        # changed: at most one reload per change (_adopt_new_files).
+        self._files_reloaded_for = None
+        # (book_id, player's layout, stored layout) while a watcher re-read's reload of the
+        # loaded book waits for panels to close (_hold_files_reload).
+        self._files_reload_held = None
+        self._settled_refresh_pending = False
+        self._settled_changes = None                 # merged small-scan reports, not yet shown
+        self._settled_since = 0.0                    # when that refresh started waiting
+        # The small scan at launch (folder-watch spec 5.2). _launch_restore: the id of a
+        # last-played book whose folder moved while the app was closed, to load if the launch
+        # scan relinks it; _launch_restore_path: its new path, waiting for open panels to
+        # close; _restored_path: a restored book whose flow the list refresh waits for.
+        self._launch_restore = None
+        self._launch_restore_path = None
+        self._launch_scan_active = False
+        self._launch_scan_ready_at = None
+        self._reveal_pending = False
+        self._restored_path = None
+        self._restored_deadline = None
+        # True once this load's position is known (restored, or saved by the tick). Until
+        # then _last_saved_pos may be a default, so the guard takes the stored position.
+        self._load_pos_known = False
+        # {"book_id", "target"}: a user seek that failed with the file open, issued after
+        # the retry's reload has restored and settled (spec 5.0, 2026-12-22).
+        self._finish_seek = None
+        # The multi-file index the player last reported as loaded (file_switched). While the
+        # player's current index differs, its next file hasn't loaded: it moves
+        # _current_vt_index and _file_offset BEFORE the load, while _cached_time_pos still
+        # holds the previous file's end, so time_pos reads offset + that file's length.
+        self._vt_loaded_index = None
+        # What the user last asked for: playing or paused. A failure's play state comes from
+        # this, not player.pause (the player's own end-of-file pause can still be on).
+        self._wants_playing = False
+
+    def _position_trusted(self):
+        """False while a multi-file book's current file hasn't loaded (a natural advance or
+        a cross-file seek in flight): time_pos then reads the new offset plus the previous
+        file's end (Pryme, 2026-12-22: [OPEN-GUARD] at 90.0 for two 45 s parts, a reload at
+        the book's end). No position is persisted or handed to the session meanwhile."""
+        p = self.player
+        if getattr(p, "_virtual_timeline", None) is None:
+            return True
+        return self._vt_loaded_index == getattr(p, "_current_vt_index", None)
+
+    def _set_wants_playing(self, value):
+        self._wants_playing = bool(value)
+
+    def _guard_on_for(self, book_id):
+        g = getattr(self, "_open_guard", None)
+        return g is not None and book_id is not None and g["book_id"] == book_id
+
+    def _set_open_guard(self, book_id):
+        """Hold the loaded book's position at what was last saved. Keyed to the book id,
+        so it never affects another book."""
+        if book_id is None or self._guard_on_for(book_id):
+            return
+        if self._load_pos_known:
+            pos = float(self._last_saved_pos or 0.0)
+        else:
+            # Nothing restored or saved since this load (a launch whose load failed, say):
+            # _last_saved_pos may be a default 0.0. Hold the stored position instead.
+            pos = self._stored_position(book_id)
+        self._open_guard = {"book_id": book_id, "pos": pos}
+        logger.warning(f"[OPEN-GUARD] on book_id={book_id} pos={self._open_guard['pos']:.1f}")
+
+    def _stored_position(self, book_id):
+        """The saved position, read the way _restore_position reads it: config first, then
+        the DB."""
+        pos = self.config.get_last_position(book_id) if book_id is not None else 0.0
+        if pos and pos > 0:
+            return float(pos)
+        book = self.db.get_book_by_id(book_id) if book_id is not None else None
+        return float(book.progress) if book is not None and book.progress else 0.0
+
+    def _write_position(self, book_id, pos, allow_zero=False):
+        """Config AND the DB: the slider-release handlers write seek targets straight to
+        config, and _restore_position prefers config, so both must hold ``pos``. Never
+        writes 0 over a stored position unless ``allow_zero`` (a Restart whose check
+        passed): a failure must not cost the saved position."""
+        if not allow_zero and not pos and self._stored_position(book_id) > 0:
+            logger.warning(f"[OPEN-GUARD] refused to write 0 over book_id={book_id}'s "
+                           f"stored position")
+            return
+        book = self.db.get_book_by_id(book_id)
+        self.config.set_last_position(book_id, pos)
+        if book is not None:
+            self.db.update_progress(book.path, pos)
+
+    def _release_open_guard(self, write=True):
+        g, self._open_guard = self._open_guard, None
+        if g is None:
+            return
+        if write:
+            self._write_position(g["book_id"], g["pos"])
+        logger.warning(f"[OPEN-GUARD] off book_id={g['book_id']} write={write}")
+
+    def _end_failed_open(self):
+        """Stop for the loaded book: close its session at the guarded position, then
+        take the guard off (writing that position)."""
+        if self._guard_on_for(self._current_book_id()):
+            self.session_recorder.close()
+        self._release_open_guard(write=True)
+
+    def _playing_at_failure(self):
+        """player.pause can't be trusted here: _mp3_stop_and_load pauses mpv before its
+        loadfile, and the player clears mp3_seek_reload_pending only on a successful load,
+        so while it is still set the play state is what the reload remembered."""
+        # What the user last asked for, not player.pause: the player's own end-of-file
+        # pause can still be on when a failed boundary is handled (Pryme, 2026-12-22: a
+        # guard at 44.9 with playing=False), and _mp3_stop_and_load pauses mpv for its
+        # reload. Not player.sleep_fired either (it stays True after the user resumes); a
+        # sleep pause sets the flag (_on_sleep_timer_expired).
+        return self._wants_playing
+
+    def _show_looking_banner(self):
+        self._update_status_banner_ui(text="Looking for the moved book…", show_banner=True,
+                                      auto_hide=False)
+
+    def _waiting_state_for(self, book_id):
+        """The dict whose "playing" sets how the loaded book comes back, if it is waiting:
+        a running failed-open check, a retry, or a reload not yet loaded. Else None."""
+        if book_id is None:
+            return None
+        pending = self._pending_failed_check
+        if pending is not None and pending["book_id"] == book_id:
+            return pending
+        intent = self._open_intent
+        if intent is not None and intent["kind"] != "select" and intent["book_id"] == book_id:
+            return intent
+        reload = self._reload_pending
+        if reload is not None and reload["book_id"] == book_id:
+            return reload
+        return None
+
+    def _cancel_open_wait(self):
+        """The user moved on (picked another book): forget any check, retry or pending
+        reload. The guard stays until the caller has closed the session and saved."""
+        if self._open_intent is not None:
+            self._open_retry.cancel()
+            self._open_intent = None
+            self._dismiss_status_banner()
+        self._reload_pending = None
+        self._pending_failed_check = None
+        self._finish_seek = None
+        self._failed_check_token += 1
+        self._restart_check_token += 1
+        self._resume_check_token += 1
+
+    def _begin_current_retry(self, kind, playing, seek_target=None):
+        """The loaded book can't be opened: guard its position, pause its session, and
+        ask for a small scan."""
+        book_id = self._current_book_id()
+        if book_id is None:
+            return
+        if self._open_intent is not None and self._open_intent["book_id"] == book_id:
+            return                                  # already waiting for this book
+        self._pending_failed_check = None
+        self._set_open_guard(book_id)
+        if self.session_recorder.is_active:
+            self.session_recorder.pause()
+        self._show_looking_banner()
+        token = self._open_retry.start(book_id)
+        self._open_intent = {"token": token, "kind": kind, "book_id": book_id,
+                             "path": self.current_file, "playing": playing,
+                             "seek_target": seek_target}
+
+    def _begin_select_retry(self, path):
+        """A Library pick of a book that can't be opened (Pryme): the previous book keeps
+        playing, the panel closes, the banner shows, and it switches when the book is found."""
+        book_id = self.db.get_book_id(path)
+        if book_id is None:
+            return
+        # A guard on the loaded book means its open failed and it is dead (waiting, or its
+        # wait is being replaced right here). Keep it guarded: found, the switch closes its
+        # session and takes the guard off; not found, it is unloaded (_open_not_relinked).
+        current = self._current_book_id()
+        dead = current if self._guard_on_for(current) else None
+        self._cancel_open_wait()
+        self._show_looking_banner()
+        token = self._open_retry.start(book_id)
+        self._open_intent = {"token": token, "kind": "select", "book_id": book_id,
+                             "path": path, "playing": False, "dead_loaded": dead}
+
+    def _on_open_retry_resolved(self, token, book_id, new_path):
+        intent = self._open_intent
+        if intent is None or intent["token"] != token:
+            return                                   # moved on since: ignore
+        self._open_intent = None
+        if new_path is None:
+            self._open_not_relinked(intent)
+            return
+        self._dismiss_status_banner()
+        if intent["kind"] == "select":
+            self._on_book_play_requested(new_path)
+            return
+        if book_id != self._current_book_id():
+            self._release_open_guard(write=True)
+            return
+        playing = intent["playing"]
+        restart = intent["kind"] == "restart"
+        pos = 0.0 if restart else self._open_guard["pos"]
+        self._reload_current(new_path, playing, pos, restart=restart,
+                             seek_target=intent.get("seek_target"))
+
+    def _reload_current(self, path, playing, pos, restart=False, seek_target=None):
+        """Reload the loaded book at ``pos`` (written to config and the DB first), once. The
+        guard stays on until mpv has loaded the file (_reload_succeeded)."""
+        book_id = self._current_book_id()
+        if self._open_guard is not None:
+            self._open_guard["pos"] = pos
+        self._write_position(book_id, pos, allow_zero=restart)
+        self._reload_pending = {"book_id": book_id, "playing": playing,
+                                "seek_target": seek_target}
+        self.change_check.pause_if_busy()
+        logger.warning(f"[OPEN-RELOAD] book_id={book_id} path={path!r} pos={pos:.1f} "
+                       f"playing={playing}")
+        self._on_book_selected_from_library(path, reload=True, start_paused=not playing)
+        self._switch.wait_for_panels()
+        QTimer.singleShot(0, lambda: self.panel_manager.call_when_panels_settled(
+            self._on_panels_cleared_for_switch))
+
+    def _reload_succeeded(self):
+        """mpv has loaded the reloaded book's file: the retry is done. A later failure gets
+        its own retry."""
+        pending, self._reload_pending = self._reload_pending, None
+        if pending is None:
+            return
+        self._release_open_guard(write=False)
+        # load_book(start_paused=False) doesn't clear mpv's pause, and _mp3_stop_and_load
+        # set it before the failed loadfile: set it from the app, both ways.
+        self.player.pause = not pending["playing"]
+        # What the user now wants follows the outcome: a Pause pressed during the reload
+        # flipped pending["playing"], while the reload's own load had set "playing".
+        self._set_wants_playing(pending["playing"])
+        logger.warning(f"[OPEN-RELOAD] loaded book_id={pending['book_id']} "
+                       f"playing={pending['playing']}")
+        if pending["playing"]:
+            self._resume_session_when_playing(pending["book_id"])
+        else:
+            self.library_panel.set_is_playing(False)
+        # A scan may have changed this book's files while the reload was on its way.
+        QTimer.singleShot(0, self._check_loaded_files)
+        if pending.get("seek_target") is not None:
+            # Finish the user's seek: reloaded at the guarded position first, so a failure
+            # of this seek's own file still leaves that position standing.
+            self._finish_seek = {"book_id": pending["book_id"], "target": pending["seek_target"],
+                                 "playing": pending["playing"]}
+            self._finish_failed_seek()
+
+    def _pending_seek_display(self):
+        """The target of the loaded book's failed seek while it is still pending (spec 5.0),
+        else None. While it returns a target the bars show it and the 200 ms tick leaves
+        them alone. Covers the whole wait, in order:
+        - the player knows the seek failed, but its queued load_failed isn't handled yet
+          (Player._failed_seek_target);
+        - the shared open check is running (_pending_failed_check);
+        - the small scan is looking for the book (_open_intent; not for a Library pick,
+          where the loaded book isn't the one waiting);
+        - the reload, until mpv has loaded the file (_reload_pending);
+        - until the finished seek is issued (_finish_seek).
+        Starting only at the reload left the check and the scan to the tick, which redrew
+        the old chapter position: a chapter-bar click after a rename went back, then
+        returned (Pryme, 2026-12-23). Derived from those, not a flag of its own, so it can't
+        get stuck: each is cleared on success, failure, timeout, a user seek
+        (_drop_failed_seek) and a book pick (_cancel_open_wait); _on_load_failed takes or
+        clears the player's field on every path."""
+        book_id = self._current_book_id()
+        intent = self._open_intent
+        if intent is not None and intent["kind"] == "select":
+            intent = None               # a Library pick: the loaded book isn't waiting
+        for d, k in ((self._pending_failed_check, "seek_target"), (intent, "seek_target"),
+                     (self._reload_pending, "seek_target"), (self._finish_seek, "target")):
+            if d is not None and d.get(k) is not None and d["book_id"] == book_id:
+                return d[k]
+        # The failure is known to the player but its queued load_failed hasn't been handled.
+        return getattr(self.player, "_failed_seek_target", None)
+
+    def _finish_failed_seek(self, tries=50):
+        """Issue the seek that failed, once the reload's restore has settled (no seek in
+        flight, no multi-file restore pending) and, for a book coming back playing, once the
+        player reports playing: a long MP3 seek's stop-and-load keeps whatever pause state it
+        reads, so issued before the unpause reached player.pause it landed paused (found by
+        the real-app test, 2026-12-22). Polled for up to ~5 s; dropped if the user seeks or
+        picks another book meanwhile."""
+        fs = self._finish_seek
+        if fs is None or fs["book_id"] != self._current_book_id():
+            self._finish_seek = None
+            return
+        # mp3_seek_reload_pending: _restore_position's own stop-and-load (a saved position
+        # more than 60 s in) must have loaded first, or the seek is refused while it runs.
+        settled = (not self.player.is_seeking
+                   and not self.player.mp3_seek_reload_pending
+                   and getattr(self.player, "_vt_restore_pending", None) is None
+                   and (not fs.get("playing") or not self.player.pause))
+        if settled:
+            self._finish_seek = None
+            logger.warning(f"[OPEN-RELOAD] finishing the user's seek to {fs['target']:.1f}")
+            self.player.seek_async(fs["target"])
+        elif tries > 0:
+            QTimer.singleShot(100, lambda: self._finish_failed_seek(tries - 1))
+        else:
+            self._finish_seek = None
+
+    def _resume_session_when_playing(self, book_id, tries=30):
+        """Resume the listening session only once playback has really started: the pause
+        just set reaches player.pause through mpv's property observer, a moment later
+        (measured on the real app, 2026-12-22: read at once it still said paused, and the
+        session never resumed). Polled for up to ~3 s; nothing if the book changed."""
+        if book_id != self._current_book_id():
+            return
+        if not self.player.pause and not self.player.mp3_seek_reload_pending:
+            if self.session_recorder.is_active:
+                self.session_recorder.resume()
+            else:
+                self.session_recorder.open()
+            self.library_panel.set_is_playing(True)
+        elif tries > 0:
+            # A single MP3 restored more than 60 s in: _restore_position's own stop-and-load
+            # read the old pause state, and its load then re-applied it over the unpause in
+            # _reload_succeeded (4 of 8 runs came back paused, the seek dropped). Unpause
+            # again once that load has settled, but only while the user still wants it
+            # playing: a Pause pressed meanwhile sets _wants_playing False.
+            if (self._wants_playing and not self.player.is_seeking
+                    and not self.player.mp3_seek_reload_pending):
+                self.player.pause = False
+            QTimer.singleShot(100, lambda: self._resume_session_when_playing(book_id, tries - 1))
+
+    def _open_not_relinked(self, intent):
+        if intent["kind"] == "select":
+            self._update_status_banner_ui(text="Error: File missing!", show_banner=True,
+                                          auto_hide=True)
+            self._mark_book_missing(intent["path"])
+            dead = intent.get("dead_loaded")
+            if dead is not None and dead == self._current_book_id():
+                # The loaded book's own wait was replaced by this pick: don't leave it
+                # loaded but dead. Unloaded unflagged (its folder was never confirmed
+                # gone); last_book_id kept, so a moved folder comes back after a Rescan.
+                self._end_failed_open()
+                self._on_book_removed(keep_last_book=True)
+            return
+        if intent["book_id"] != self._current_book_id():
+            self._release_open_guard(write=True)
+            return
+        self._end_failed_open()
+        self._update_status_banner_ui(text="Error: File missing!", show_banner=True, auto_hide=True)
+        self._mark_book_missing(self.current_file)
+
+    def _drive_unavailable(self, book_id, path):
+        """The book's location can't be reached: never flag it. A loaded book is unloaded
+        without clearing last_book_id, so it comes back when the drive does."""
+        self._update_status_banner_ui(text="Library drive not available.", show_banner=True,
+                                      auto_hide=True)
+        if book_id is not None and book_id == self._current_book_id():
+            self._set_open_guard(book_id)
+            self._end_failed_open()
+            self._on_book_removed(keep_last_book=True)
+
+    def _on_failed_open_checked(self, token, result, reason, book_id):
+        pending = self._pending_failed_check
+        if (pending is None or token != pending["token"]
+                or book_id != self._current_book_id()):
+            return                                   # moved on since: ignore
+        self._pending_failed_check = None
+        playing = pending["playing"]
+        seek_target = pending.get("seek_target")
+        logger.warning(f"[OPEN-CHECK] book_id={book_id} result={result} reason={reason!r} "
+                       f"path={self.current_file!r} relinked_since_load="
+                       f"{book_id in self._relinked_since_load}")
+        if result == open_check.UNREACHABLE:
+            self._drive_unavailable(book_id, self.current_file)
+        elif result == open_check.MISSING:
+            self._begin_current_retry("reload", playing, seek_target)
+        elif (self._stale_reread_tried != book_id
+              and (result == open_check.STALE
+                   or (result == open_check.OK and self._player_layout() is None))):
+            # STALE: the rows don't match the folder. OK with nothing loaded: they did when
+            # the player resolved the folder, and a scan (the launch comparison) has fixed
+            # them since. Either way a re-read of this one book, then a reload.
+            self._begin_stale_reread(book_id, playing, seek_target, reason)
+        elif book_id in self._relinked_since_load:
+            # The check passes because a relink landed first: reload once, don't flag.
+            self._relinked_since_load.discard(book_id)
+            self._reload_current(self.current_file, playing, self._open_guard["pos"],
+                                 seek_target=seek_target)
+        else:
+            self._end_failed_open()
+            self._update_status_banner_ui(text=f"Failed to load: {reason.rstrip('.')}.",
+                                          show_banner=True, auto_hide=True)
+
+    # --- A failed open whose rows don't match the folder (open_check.STALE) ---------------
+    #
+    # A folder with several audio files but no book_files rows (a single-file book that
+    # gained a file while Fabulor was closed), or rows for only some of them: the player
+    # can't open it. Ask the scanner to re-read that one book, then reload it, once per open
+    # (Pryme, 2026-12-23). The wait is an _open_intent of kind "reread", so it counts as
+    # waiting (Play/Pause flips "playing", a pick cancels it) and files_changed converts the
+    # guarded position when something was loaded (_adopt_new_files' waiting branch).
+
+    _STALE_REREAD_TIMEOUT_MS = 60_000
+
+    def _begin_stale_reread(self, book_id, playing, seek_target, reason):
+        from .library.scanner import REREAD_NOW
+        self._stale_reread_tried = book_id
+        self._stale_reread_token += 1
+        token = self._stale_reread_token
+        self._open_intent = {"token": None, "reread_token": token, "kind": "reread",
+                             "book_id": book_id, "path": self.current_file,
+                             "playing": playing, "seek_target": seek_target,
+                             "loaded": self._player_layout() is not None, "reason": reason}
+        logger.warning(f"[OPEN-REREAD] book_id={book_id} path={self.current_file!r}: its "
+                       f"files don't match the stored rows; re-reading "
+                       f"(loaded={self._open_intent['loaded']})")
+        self._update_status_banner_ui(text="Reading the book's files…", show_banner=True,
+                                      auto_hide=False)
+        self.scanner.start_small(wait=False, flag_gone=False,
+                                 reread={self.current_file: REREAD_NOW})
+        QTimer.singleShot(self._STALE_REREAD_TIMEOUT_MS,
+                          lambda: self._stale_reread_done(token, None))
+
+    def _stale_reread_intent(self, token=None):
+        intent = self._open_intent
+        if intent is None or intent["kind"] != "reread":
+            return None
+        if token is not None and intent["reread_token"] != token:
+            return None
+        return intent
+
+    def _on_stale_reread_result(self, result):
+        intent = self._stale_reread_intent()
+        if intent is None:
+            return
+        if intent["path"] in result.get("reread", []):
+            self._stale_reread_done(intent["reread_token"], True)
+        elif intent["path"] in result.get("reread_skipped", []):
+            self._stale_reread_done(intent["reread_token"], False)
+
+    def _on_stale_reread_full_scan(self, _processed=0, cancelled=False):
+        """A Rescan re-reads every book: if one finished meanwhile, the rows are fresh."""
+        intent = self._stale_reread_intent()
+        if intent is not None and not cancelled:
+            self._stale_reread_done(intent["reread_token"], True)
+
+    def _stale_reread_done(self, token, ok):
+        """``ok``: True re-read, False skipped (still copying), None timed out."""
+        intent = self._stale_reread_intent(token)
+        if intent is None:
+            return                                   # resolved, cancelled or moved on
+        self._open_intent = None
+        self._dismiss_status_banner()
+        book_id = intent["book_id"]
+        if book_id != self._current_book_id():
+            self._release_open_guard(write=True)
+            return
+        if not ok:
+            logger.warning(f"[OPEN-REREAD] book_id={book_id} not re-read (ok={ok})")
+            self._end_failed_open()
+            self._update_status_banner_ui(
+                text=f"Failed to load: {intent['reason'].rstrip('.')}.", show_banner=True,
+                auto_hide=True)
+            return
+        if intent["loaded"] and self._open_guard is not None:
+            pos = self._open_guard["pos"]            # converted by _adopt_new_files
+        else:
+            # Nothing was loaded, so there was nothing to convert from: the saved position,
+            # which the scan converted into the new files when it wrote them.
+            pos = self._stored_position(book_id)
+        logger.warning(f"[OPEN-REREAD] book_id={book_id} re-read; reloading at {pos:.1f}")
+        self._reload_current(self.current_file, intent["playing"], pos,
+                             seek_target=intent.get("seek_target"))
+
+    def _on_small_scan_result(self, result):
+        """A small scan changed something: refresh the lists once animations and panels
+        have settled (spec section 5). The path swap itself already happened."""
+        self._on_stale_reread_result(result)
+        if self.current_file and self.current_file in result.get("reread", ()):
+            self._on_loaded_book_reread(self.current_file)
+        detail = self.book_detail_panel._book_path
+        if (detail and detail != self.current_file and detail in result.get("reread", ())
+                and self.book_detail_panel.isVisible()):
+            self._on_detail_book_reread(detail)
+        keys = ("relinked", "inserted", "reread", "flagged", "unflagged")
+        if not any(result.get(k) for k in keys):
+            return
+        merged = self._settled_changes or {k: [] for k in keys}
+        for k in keys:
+            merged[k] = merged[k] + list(result.get(k, ()))
+        self._settled_changes = merged
+        if self._settled_refresh_pending:
+            return
+        self._settled_refresh_pending = True
+        self._settled_since = time.monotonic()
+        self._refresh_when_settled()
+
+    def _on_loaded_book_reread(self, path):
+        """The loaded book's files were re-read (Plan_261223 section 5). Its new title and
+        author reach the no-cover placeholder, the Library row and an open Book Detail; a
+        different cover picture (compared by content) is reloaded through the usual path,
+        whose theme waits while a panel is open. Waits while an animation runs. Playback is
+        not touched: if the files' layout changed, files_changed reloads it separately."""
+        if path != self.current_file:
+            return
+        if self.library_panel._ui_busy():
+            QTimer.singleShot(200, lambda: self._on_loaded_book_reread(path))
+            return
+        book = self.db.get_book(path)
+        if book is None:
+            return
+        old = self._current_book
+        self._current_book = book
+        if old is None or (old.title, old.author) != (book.title, book.author):
+            if self._cover_placeholder.is_showing:
+                self._show_cover_placeholder(book.title or "", book.author or "")
+        if not self.library_panel.isVisible():
+            # An open Library gets the new row from the queued row update instead, at its
+            # next quiet moment with its click block (Pryme, 2026-12-23: re-sorting here moved
+            # the row under a moving pointer from "Book 518" to "Book 519").
+            self.library_panel._book_model.update_book_metadata(
+                book.id, book.title, book.author, book.narrator, book.year)
+        if self.book_detail_panel.isVisible():
+            self.book_detail_panel.on_book_reread(path)
+        if self._cover_identity(path) != getattr(self, "_shown_cover_identity", None):
+            logger.warning(f"[CHECK] loaded book's cover changed: reloading it")
+            self._load_cover_art(path)
+
+    def _on_detail_book_reread(self, path):
+        """A book open in Book Detail, not the loaded one, was re-read: its header shows the
+        new values (the loaded book goes through _on_loaded_book_reread). Waits while an
+        animation runs; during an inline edit the panel keeps the fields as typed and applies
+        the re-read on Esc or takes it into the save (round I)."""
+        if not self.book_detail_panel.isVisible() or self.book_detail_panel._book_path != path:
+            return
+        if self.library_panel._ui_busy():
+            QTimer.singleShot(200, lambda: self._on_detail_book_reread(path))
+            return
+        self.book_detail_panel.on_book_reread(path)
+
+    def _refresh_when_settled(self):
+        if self._restore_flow_pending():
+            QTimer.singleShot(100, self._refresh_when_settled)
+            return
+        if self.library_panel._preload_paused():
+            QTimer.singleShot(100, self._refresh_when_settled)
+            return
+        if (not self.library_panel.isVisible() and self.change_check.is_active()
+                and time.monotonic() - self._settled_since < _REREAD_REFRESH_HOLD_S):
+            # The change check is still finding and re-reading books: one refresh after it,
+            # not one per batch (each refresh of a closed 5000-book Library took 125-186 ms
+            # offscreen; Plan_261223 step 7).
+            QTimer.singleShot(300, self._refresh_when_settled)
+            return
+        changes, self._settled_changes = self._settled_changes, None
+        if self.library_panel.isVisible():
+            # The open Library updates row by row at its next quiet moment (spec 5.3). Tags,
+            # Stats and Excluded Books refresh now: their panels can't be open with the
+            # Library, so nothing moves on screen. apply_current_state() waits for the Library
+            # to close, as it can restyle the window behind it.
+            if changes:
+                self.library_panel.queue_scan_changes(changes)
+                self._refresh_hidden_lists()
+            QTimer.singleShot(200, self._refresh_when_settled)
+            return
+        self._settled_refresh_pending = False
+        leftover = self.library_panel.take_pending_changes()
+        membership = bool(changes) and any(changes.get(k) for k in
+                                           ("relinked", "inserted", "flagged", "unflagged"))
+        if changes:
+            self._refresh_hidden_lists()
+        if not (membership or leftover):
+            # Only re-read books (round F item 3): update just their rows in the closed
+            # Library. The loaded book was updated by _on_loaded_book_reread, and the
+            # library's state can't have changed, so no full refresh and no state pass
+            # (which restyles content_container through _set_bg_suppressed).
+            if changes:
+                self.library_panel.apply_rereads_closed(changes.get("reread", ()))
+            return
+        self.library_panel.refresh(force=True)
+        self.library_controller.apply_current_state()
+
+    def _refresh_hidden_lists(self):
+        self.tags_panel.refresh_books()
+        self.stats_panel.refresh_current_tab()
+        self._reload_excluded_books()
+
+    # --- The small scan at launch (folder-watch spec 5.2) --------------------------------
+
+    def _load_launch_book(self, path):
+        """Load a book the way a launch does: no flow animation, no switch state machine
+        (phase stays IDLE, so there is no deadzone to clear), playback ungated at once.
+        Used for the last-played book at startup, and for a moved one the launch scan
+        relinks before the window is shown."""
+        self.current_file = path
+        self._note_player_load(path)
+        self._stale_reread_tried = None              # a new open: one re-read allowed
+        # Seed the saved position the way _restore_position reads it (config, then the
+        # DB): if this load fails, the failed-open guard must hold it, not 0.0.
+        self._last_saved_pos = self._stored_position(self._current_book_id())
+        self.player.load_book(path)
+        self.player.ungate_play()
+        self.library_panel.set_playing_path(path)
+
+    def _reveal_window(self):
+        """Show a window held back for the launch scan (see __init__). Called when the scan
+        relinks the book, when it ends without doing so, or at the time limit, whichever
+        comes first; later calls do nothing. After a time limit the scan carries on, and a
+        late relink restores the book through _try_launch_restore as before."""
+        if not self._reveal_pending:
+            return
+        self._reveal_pending = False
+        logger.warning(f"[LAUNCH-SCAN] window shown (book loaded: {bool(self.current_file)})")
+        self.show()
+
+    def _open_into_relinked_book(self, path):
+        """The launch scan relinked the last-played book before the window was shown: load
+        it as a launch does and show the window on the player, never the carousel."""
+        self._load_launch_book(path)
+        self._restored_path = path               # the list refresh waits for it to load
+        self._restored_deadline = time.monotonic() + 10
+        self._load_cover_art(path)
+        self.library_controller.apply_current_state()
+        logger.warning(f"[LAUNCH-SCAN] opening on the relinked last-played book at {path!r}")
+        self._reveal_window()
+
+    def _moved_last_book_id(self):
+        """The last-played book's id if its folder moved while the app was closed: the row
+        exists and isn't deleted or excluded, its location is reachable, and its folder is
+        gone. Anything else (no last book, a removed location, an unmounted drive) gets no
+        launch restore."""
+        book = self.db.get_book_by_id(self.config.get_last_book_id())
+        if book is None or not book.path or os.path.exists(book.path):
+            return None
+        row = self.db.get_book_dict(book.path) or {}
+        if row.get("is_deleted") or row.get("is_excluded"):
+            return None
+        loc = open_check.location_of(book.path, self.db.get_scan_locations())
+        if loc is None or not open_check._reachable(loc, self.db.get_location_identity(loc)):
+            return None
+        logger.warning(f"[LAUNCH-SCAN] last-played book {book.id} moved: restore armed")
+        return book.id
+
+    def _clear_launch_restore(self):
+        if self._launch_restore is not None or self._launch_restore_path is not None:
+            logger.warning("[LAUNCH-SCAN] restore cleared")
+        self._launch_restore = None
+        self._launch_restore_path = None
+
+    def _arm_launch_scan(self):
+        """Start the small scan once startup is done: at least 1.5 s after it, with no flow
+        animation, theme fade or panel slide running (LibraryPanel._ui_busy). The idle cover
+        preloader pauses while any scan runs and only starts after 5 s idle anyway. With a
+        moved last-played book the window is still hidden, waiting for it: start at once."""
+        self._launch_scan_ready_at = time.monotonic() + (0 if self._reveal_pending else 1.5)
+        QTimer.singleShot(100, self._maybe_start_launch_scan)
+
+    def _maybe_start_launch_scan(self):
+        if not self.db.get_scan_locations() or self.scanner.is_full_scan_running():
+            # No library, or a first launch already running its full scan: nothing to do.
+            self._start_folder_watch(held=False)
+            self._clear_launch_restore()
+            self._reveal_window()
+            return
+        if (time.monotonic() < self._launch_scan_ready_at or self.library_panel._ui_busy()
+                or self.scanner.is_running()):
+            QTimer.singleShot(100, self._maybe_start_launch_scan)
+            return
+        self._launch_scan_active = True
+        self.scanner.small_scan_finished.connect(self._on_launch_scan_finished)
+        logger.warning(f"[LAUNCH-SCAN] start (restore armed: {self._launch_restore})")
+        # The roots are watched before the scan lists them (correction 2). With the watcher
+        # on, the scan doesn't wait to settle: unsettled folders are handed to the watcher.
+        # Books that changed while closed are found by the change check afterwards.
+        self._start_folder_watch(held=True)
+        self.scanner.start_small(wait=False)
+
+    def _on_launch_scan_finished(self, _processed, cancelled):
+        """The launch scan ended (finished, cancelled by a Rescan, or failed: failed still
+        ends in finished). A restore it didn't trigger is dropped."""
+        self.scanner.small_scan_finished.disconnect(self._on_launch_scan_finished)
+        self._launch_scan_active = False
+        self._launch_restore = None              # a relink would already have moved it on
+        logger.warning(f"[LAUNCH-SCAN] finished cancelled={cancelled}")
+        self.folder_watcher.release()
+        self._reveal_window()                    # no relink in time: the carousel, as before
+        self._arm_change_check()
+
+    # --- The change check at launch (Plan_261223 section 1) ------------------------------
+
+    def _change_check_should_wait(self):
+        """The checker pauses before its next folder while an animation runs, a book is
+        loading or reloading, or a full scan runs. Animations include the panels' blur
+        (round H item 1): _ui_busy() leaves it out, for the launch scan and the preloader,
+        so _any_panel_animating() is asked as well."""
+        pm = getattr(self, "panel_manager", None)
+        return bool(self.library_panel._ui_busy()
+                    or (pm is not None and pm._any_panel_animating())
+                    or self._switch.is_active
+                    or self._reload_pending is not None
+                    or self.scanner.is_full_scan_running())
+
+    def _wire_change_check_pauses(self):
+        """Pause the change check the moment any animation it waits for starts (round G
+        item 4). The flow animation is made inside animate_to; it only runs during a book
+        switch or reload, which pause it at their own start."""
+        if getattr(self, "_check_pauses_wired", False):
+            return
+        self._check_pauses_wired = True
+        pm = self.panel_manager
+        anims = [pm.sidebar_animation, pm.library_panel_animation,
+                 pm.settings_panel_animation, pm.speed_panel_animation,
+                 pm.sleep_panel_animation, pm.sprint_panel_animation,
+                 pm.stats_panel_animation, pm.tags_panel_animation,
+                 pm.book_detail_panel_animation, self.blur_animation,
+                 getattr(self.theme_manager, "_fade_anim", None)]
+        for anim in anims:
+            if anim is not None:
+                anim.stateChanged.connect(self._on_animation_state_for_check)
+
+    def _on_animation_state_for_check(self, new_state, _old_state=None):
+        if new_state == QAbstractAnimation.State.Running:
+            self.change_check.pause_if_busy()
+
+    def _visible_for_check(self):
+        """What the change check's passes cover (round F item 2: whatever is visible keeps
+        itself up to date). None while minimised; ("all", Book Detail's book) while Book
+        Detail is open; ("all", the loaded book) while the Library, Stats or Tags is open;
+        else ("one", the loaded book)."""
+        if not self.isVisible() or self.isMinimized():
+            return None
+        bd = self.book_detail_panel
+        if bd.isVisible() and getattr(bd, "_book_path", None):
+            return ("all", bd._book_path)
+        if (self.library_panel.isVisible() or self.stats_panel.isVisible()
+                or self.tags_panel.isVisible()):
+            return ("all", self.current_file)
+        return ("one", self.current_file)
+
+    def _arm_change_check(self):
+        self._wire_change_check_pauses()
+        self._check_quiet_since = None
+        QTimer.singleShot(200, self._maybe_start_change_check)
+
+    def _maybe_start_change_check(self):
+        """Start the launch pass once the window is shown, the restore flow is done, and
+        3 s have passed with nothing to wait for."""
+        if self.change_check._stopped:
+            return
+        now = time.monotonic()
+        if (self._reveal_pending or self._restore_flow_pending()
+                or self._change_check_should_wait()):
+            self._check_quiet_since = None
+        elif self._check_quiet_since is None:
+            self._check_quiet_since = now
+        elif now - self._check_quiet_since >= _CHANGE_CHECK_QUIET_S:
+            # The watch first (round K): the launch pass starts once every book folder has
+            # its watch, so a file changed after its folder was checked is still seen.
+            # Connected before start(): a small library's resync can end at once.
+            self.book_watcher.ready.connect(self._start_change_check_passes)
+            if not self.book_watcher.start():
+                self._start_change_check_passes()
+            return
+        QTimer.singleShot(200, self._maybe_start_change_check)
+
+    def _start_change_check_passes(self):
+        """Once per launch (start_launch_pass and start_passes do nothing a second time)."""
+        self.change_check.start_launch_pass()
+        self.change_check.start_passes()
+
+    def _start_folder_watch(self, held):
+        """Watch every scan location's root. ``held``: their events wait for release() (the
+        launch scan's end), then become one scan."""
+        if self._watch_started:
+            return
+        self._watch_started = True
+        self.folder_watcher.start(self.db.get_scan_locations(), held=held)
+
+    def _book_watch_paths(self):
+        """Every book folder to watch (on the watch's thread): the books the change check
+        checks (not deleted, not missing), under a current location."""
+        locs = self.db.get_scan_locations()
+        return [r["path"] for r in self.db.get_fingerprint_rows(locations=locs)]
+
+    def _sync_watch_locations(self):
+        """Settings added or removed a location: watch the new roots, drop the old. A new
+        one isn't scanned by the watcher: the controller's full scan covers it."""
+        self.book_watcher.resync()
+        if not self._watch_started:
+            return
+        locs = set(self.db.get_scan_locations())
+        watched = set(self.folder_watcher.core._roots)
+        for loc in sorted(watched - locs):
+            self.folder_watcher.remove_location(loc)
+        for loc in sorted(locs - watched):
+            self.folder_watcher.add_location(loc, scan=False)
+
+    def _try_launch_restore(self):
+        """Load the relinked last-played book, paused at its saved position, the way Book
+        Detail's play does. Never closes a panel the user opened: while any panel or the
+        sidebar is open or sliding, it waits. A book pick meanwhile clears it."""
+        path = self._launch_restore_path
+        if path is None:
+            return
+        pm = self.panel_manager
+        if pm.is_any_panel_visible() or pm.is_any_panel_animating() or self.library_panel._ui_busy():
+            QTimer.singleShot(200, self._try_launch_restore)
+            return
+        self._launch_restore_path = None
+        self._restored_path = path
+        self._restored_deadline = time.monotonic() + 10
+        logger.warning(f"[LAUNCH-SCAN] restoring the last-played book at {path!r}")
+        self._on_book_play_requested(path)
+
+    def _restore_flow_pending(self):
+        """True while the restore is waiting for panels to close, and then until the restored
+        book has loaded and its flow animation has finished: the lists refresh after the book
+        is in, not during its flow (spec 5.2). Gives up 10 s after the load starts. A book
+        pick clears the waiting restore, and the refresh goes ahead."""
+        if self._launch_restore_path is not None:
+            return True          # the restore is still waiting for the user's panels to close
+        path = self._restored_path
+        if path is None:
+            return False
+        if time.monotonic() > self._restored_deadline:
+            self._restored_path = None
+            return False
+        loaded = (self.current_file == path and self._current_book is not None
+                  and self._current_book.path == path)
+        flowing = (self.progress_slider._flow_anim.state() == QAbstractAnimation.State.Running
+                   or self.chapter_progress_slider._flow_anim.state()
+                   == QAbstractAnimation.State.Running)
+        if loaded and not flowing and not self._switch.flow_pending_progress:
+            self._restored_path = None
+            return False
+        return True
+
+    def _on_relinked_covers_changed(self, changes):
+        """A relink changed books' active cover files, or a re-read wrote a new thumbnail:
+        reload them like any active-cover change (Pryme, 2026-12-22: the Library kept the old
+        picture until a restart while the main window and Book Detail showed the new one;
+        2026-12-24: the same after a Rescan with the Library closed)."""
+        # Not _on_active_cover_changed: for the loaded book that re-applies the main cover,
+        # and so the cover-art theme with fresh jitter, a fade in the middle of playback.
+        # Reloaded in place (no placeholder while the new picture loads, Library open or
+        # closed); Stats and Tags repaint from the shared cache as each one lands
+        # (_on_library_cover_reloaded).
+        self.library_panel.reload_covers_in_place([p for p, _ in changes])
+
+    def _on_library_cover_reloaded(self, book_id, book_path):
+        """A changed cover is in the shared cache: Stats and Tags show it."""
+        self.stats_panel.on_cover_reloaded(book_id, book_path)
+        self.tags_panel.refresh_books()
+
+    def _current_book_id(self):
+        """books.id of the loaded book, or None when nothing is loaded. Per-book settings are
+        keyed by id (config.py, 2026-11-18). Uses _current_book when it belongs to current_file;
+        otherwise (the short window between a selection setting current_file and _on_file_ready
+        setting _current_book) it looks the id up by path."""
+        if not self.current_file:
+            return None
+        book = self._current_book
+        if book is not None and book.path == self.current_file:
+            return book.id
+        return self.db.get_book_id(self.current_file)
+
     def _restore_position(self):
         logger.debug(f"[BOOKSWITCH-TRACE] _restore_position: entry current_file={self.current_file!r} "
                      f"_virtual_timeline_set={self.player._virtual_timeline is not None}")
         QTimer.singleShot(0, lambda: self.player.set_volume_from_slider(self.volume_slider.value()))
-        config_pos = self.config.get_last_position(self.current_file)
+        config_pos = self.config.get_last_position(self._current_book_id())
         if config_pos > 0:
             self.db.update_progress(self.current_file, config_pos)
         book_data = self.db.get_book(self.current_file)
         logger.debug(f"[BOOKSWITCH-TRACE] _restore_position: book_data.progress="
                      f"{book_data.progress if book_data else None!r}")
+        # This load's position is now known (spec 5.0: the failed-open guard holds it).
+        self._last_saved_pos = book_data.progress if book_data and book_data.progress else 0.0
+        self._load_pos_known = True
         if book_data and book_data.progress > 0:
             # Restore to the exact saved position for all book types. This is NOT
             # chapter navigation — there is no boundary to clear — so no epsilon is
@@ -2785,11 +4243,11 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             # Without this, _on_time_pos_change won't auto-clear it (since _seek_target
             # is None) and _sync_progress_sliders would never update the slider.
             self.player.is_seeking = False
-        saved_speed = self.config.get_book_speed(self.current_file)
+        saved_speed = self.config.get_book_speed(self._current_book_id())
         speed = saved_speed if saved_speed is not None else self.config.get_default_speed()
         self._set_speed(speed, save=False)
         if self.audio_tab:
-            self.audio_tab.set_current_book(self.current_file)
+            self.audio_tab.set_current_book(self._current_book_id())
 
     def _hide_popups(self):
         """Closes any open floating menus."""
@@ -2890,7 +4348,8 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             speed = self.player.speed or 1.0
 
             current_time = time.time()
-            self.session_recorder.update_furthest_position(mpv_pos)
+            if self._position_trusted():
+                self.session_recorder.update_furthest_position(mpv_pos)
             is_eof = self.player.eof_reached
 
             # Handle the early return carefully:
@@ -2978,7 +4437,8 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
                 # for agreement before anything derives a book identity from `_current_book`
                 # inside this branch, not assumed to always be in lockstep.
                 if (not self._eof_event_written and self._current_book is not None
-                        and self._current_book.path == self.current_file):
+                        and self._current_book.path == self.current_file
+                        and not self._eof_files_reload()):
                     self.db.write_book_event(self._current_book.path, 'finished', book_id=self._current_book.id, day_start_hour=self.config.get_day_start_hour())
                     self._eof_event_written = True
                     self._eof_book_id = self._current_book.id if self._current_book else None
@@ -3183,6 +4643,8 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             self._set_play_icon("pause" if not self.player.pause else "play")
 
     def _sync_progress_sliders(self, pos, dur, speed):
+        if self._pending_seek_display() is not None:
+            return      # a failed seek is pending: the bars show its target (spec 5.0)
         if dur is not None and dur > 0:
             # Guard: skip setValue while flow animation is running so the timer
             # doesn't fight the animation. Preserve this check on any refactor.
@@ -3206,6 +4668,8 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
                     self.progress_percentage_label.setText(f"{percent:.1f}%")
 
     def _sync_chapter_ui(self, pos, dur, speed):
+        if self._pending_seek_display() is not None:
+            return      # a failed seek is pending: the bars show its target (spec 5.0)
         if self.player and self.player.mp3_seek_reload_pending:
             return
         chap_list = self.player.chapter_list or []
@@ -3261,6 +4725,10 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
                     self.chapter_progress_slider.setValue(int((slider_elapsed / chap_dur) * 1000))
 
     def _sync_persistence(self, pos, dur):
+        if self._guard_on_for(self._current_book_id()):
+            return              # a failed open is being resolved: the guard holds the position
+        if not self._position_trusted():
+            return              # a multi-file book's next file hasn't loaded: time_pos is wrong
         if dur is not None and dur > 0:
             if not self.is_slider_dragging and not self._switch.in_deadzone:
                 # Monotonic guard: while a seek is in flight, mpv can report a
@@ -3286,7 +4754,13 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
                                  f"pos={pos!r} is_seeking={self.player.is_seeking} last_saved_pos(prev)={self._last_saved_pos!r}")
                     self._last_saved_pct = new_pct
                     self._last_saved_pos = pos
-                    self.config.set_last_position(self.current_file, pos)
+                    self._load_pos_known = True
+                    saved = pos
+                    held = self._files_reload_held
+                    if held is not None and held[0] == self._current_book_id():
+                        from .library.relink import convert_position
+                        saved = convert_position(held[1], held[2], pos)
+                    self.config.set_last_position(self._current_book_id(), saved)
                     if self.library_panel.isVisible():
                         self.library_panel.update_current_book_progress()
 
@@ -3303,7 +4777,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
                 self.player.seek_async(new_pos)
                 self.session_recorder.notify_seek(new_pos)
                 # Immediately sync for library reactivity
-                self.config.set_last_position(self.current_file, new_pos)
+                self.config.set_last_position(self._current_book_id(), new_pos)
                 if self.library_panel.isVisible():
                     self.library_panel.update_current_book_progress()
             except (ShutdownError, AttributeError, SystemError):
@@ -3333,6 +4807,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
                 if self.current_file:
                     self.db.update_last_played(self.current_file)
                 self.player.pause = False
+                self._set_wants_playing(True)
                 if not self.session_recorder.is_active:
                     self.session_recorder.open()
                 else:
@@ -3356,7 +4831,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
 
                 self.session_recorder.notify_seek(new_pos)
 
-                self.config.set_last_position(self.current_file, new_pos)
+                self.config.set_last_position(self._current_book_id(), new_pos)
                 if self.library_panel.isVisible():
                     self.library_panel.update_current_book_progress()
             except (ShutdownError, AttributeError, SystemError):
@@ -3383,7 +4858,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
     def _set_speed(self, value, save=True):
         """Applies a specific speed value."""
         if self.speed_panel:
-            self.speed_panel.set_speed(value, self.current_file, save)
+            self.speed_panel.set_speed(value, self._current_book_id(), save)
 
     def _nudge_volume(self, direction):
         """Steps volume by ±5 (direction +1/-1) and routes through the volume slider —
@@ -3937,6 +5412,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         book = self.db.get_book(file_path)
         active = self.db.get_active_cover(file_path)
         self._cover_fit_mode = active['fit_mode'] if active else 'fit'
+        self._shown_cover_identity = self._cover_identity(file_path)
 
         active_path   = active['file_path'] if active else None
         fallback_path = book.cover_path if book else None
@@ -3966,6 +5442,30 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             self._apply_main_cover(pixmap)
         else:
             self._show_no_cover_state(book)
+
+    def _cover_identity(self, file_path):
+        """What the main window's cover shows for this book: (book id, fit mode, an md5 of
+        the picture file's bytes). By content, not path: a relink usually renames the
+        scanner thumbnail while the picture stays the same."""
+        import hashlib
+        book = self.db.get_book(file_path)
+        active = self.db.get_active_cover(file_path)
+        source = (active['file_path'] if active else None) or (book.cover_path if book else None)
+        try:
+            with open(source, 'rb') as fh:
+                digest = hashlib.md5(fh.read()).hexdigest()
+        except (OSError, TypeError):
+            digest = source
+        return (book.id if book else None, active['fit_mode'] if active else 'fit', digest)
+
+    def _load_cover_art_for_switch(self, path, reload):
+        """A reload after a failed open (spec 5.0) skips the cover when the picture is the
+        one already shown: reloading it re-applies the cover-art theme, which is built with
+        random jitter, so it would start a theme fade for nothing (Pryme, 2026-12-22)."""
+        if reload and self._cover_identity(path) == getattr(self, "_shown_cover_identity", None):
+            logger.warning("[OPEN-RELOAD] cover unchanged: not reloaded, no theme fade")
+            return
+        self._load_cover_art(path)
 
     def _show_no_cover_state(self, book) -> None:
         """Clear cover state and show the placeholder + text metadata for a
@@ -4088,7 +5588,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
                 self.status_banner.resize(self.width(), 36)
             else:
                 self.status_banner.setGeometry(0, self.height() - 36, self.width(), 36)
-            self.status_banner.raise_()
+            app_tooltip.raise_overlay(self.status_banner)
 
         self._update_cover_art_scaling()
         # Reposition percentage label
@@ -4165,55 +5665,98 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         self.panel_manager.hide_all_panels()
         if not self.player:
             return
-        
+        waiting = self._waiting_state_for(self._current_book_id())
+        if waiting is not None:
+            # The loaded book's open failed and is being resolved (a check, a retry or a
+            # reload not yet loaded, spec 5.0): Play/Pause sets how it comes back.
+            waiting["playing"] = not waiting["playing"]
+            if self._open_intent is not None:
+                self._show_looking_banner()
+            return
+
         if self.player.eof_reached or self.play_pause_button.text() == "Restart":
-            if not os.path.exists(self.current_file):
-                self._update_status_banner_ui(text="Error: File missing!", show_banner=True, auto_hide=True)
-                self._mark_book_missing(self.current_file)
-                return
-            self._dismiss_eof_prompt()
-            self.session_recorder.close()
-            self.config.set_last_position(self.current_file, 0)
-            self.db.update_progress(self.current_file, 0)
-            # Any pending smart rewind belongs to whatever pause armed it, not to a
-            # fresh restart-from-0 of this book — see the same guard in
-            # _on_book_selected_from_library.
-            self._last_pause_timestamp = None
-            # EOF-restart reloads the same book with no library animation and no
-            # switch begin(); phase is IDLE (in_deadzone False) so no deadzone to clear.
-            self.player.load_book(self.current_file, start_paused=False)
-            self.player.ungate_play()
+            # The shared check, off the main thread, before anything is written: a failed
+            # Restart must not have set the saved position to 0.
+            self._restart_check_token += 1
+            book_id, token = self._current_book_id(), self._restart_check_token
+            run_check_async(self.db, self.current_file, token,
+                            lambda t, r: self._on_restart_checked(t, r, book_id))
             return
         else:
-            was_paused = self.player.pause
-            if was_paused:
-                if self.current_file and not os.path.exists(self.current_file):
-                    self._update_status_banner_ui(text="Error: File missing!", show_banner=True, auto_hide=True)
-                    self._mark_book_missing(self.current_file)
-                    return
-                if self.current_file:
-                    self.db.update_last_played(self.current_file)
+            self._toggle_play_pause_resume_or_pause()
 
-                # Delegate smart rewind logic to Player
-                rewound = self.player.apply_smart_rewind(self._last_pause_timestamp, self.config.get_smart_rewind_wait(), self.config.get_smart_rewind_duration())
-                if rewound:
-                    self._last_pause_timestamp = None
+    def _on_restart_checked(self, token, result, book_id):
+        if token != self._restart_check_token or book_id != self._current_book_id():
+            return                                   # moved on since: ignore
+        if result == open_check.UNREACHABLE:
+            self._drive_unavailable(book_id, self.current_file)
+        elif result == open_check.MISSING:
+            self._begin_current_retry("restart", True)
+        else:
+            self._restart_current_book()
 
-                self.player.pause = False
-                self.library_panel.set_is_playing(True)
-                if not self.session_recorder.is_active:
-                    self.session_recorder.open()
-                else:
-                    self.session_recorder.resume()
+    def _restart_current_book(self):
+        """Restart from 0, once the shared check has passed."""
+        self._dismiss_eof_prompt()
+        self.session_recorder.close()
+        self.config.set_last_position(self._current_book_id(), 0)
+        self.db.update_progress(self.current_file, 0)
+        # Any pending smart rewind belongs to whatever pause armed it, not to a
+        # fresh restart-from-0 of this book — see the same guard in
+        # _on_book_selected_from_library.
+        self._last_pause_timestamp = None
+        self._stale_reread_tried = None              # a new open: one re-read allowed
+        # EOF-restart reloads the same book with no library animation and no
+        # switch begin(); phase is IDLE (in_deadzone False) so no deadzone to clear.
+        self._note_player_load(self.current_file)
+        self._set_wants_playing(True)
+        self.player.load_book(self.current_file, start_paused=False)
+        self.player.ungate_play()
+        return
+
+    def _toggle_play_pause_resume_or_pause(self):
+        was_paused = self.player.pause
+        if was_paused:
+            if self.current_file:
+                # Spec 5.1: resuming isn't a file open, and mpv still has the file open
+                # even if the folder was deleted (Pryme's live check). Resume at once;
+                # if the book can't be opened any more, look for it alongside: a relink
+                # swaps the paths, otherwise the next file open fails and retries.
+                self._resume_check_token += 1
+                book_id, token = self._current_book_id(), self._resume_check_token
+                run_check_async(self.db, self.current_file, token,
+                                lambda t, r: self._on_resume_checked(t, r, book_id))
+            if self.current_file:
+                self.db.update_last_played(self.current_file)
+
+            # Delegate smart rewind logic to Player
+            rewound = self.player.apply_smart_rewind(self._last_pause_timestamp, self.config.get_smart_rewind_wait(), self.config.get_smart_rewind_duration())
+            if rewound:
+                self._last_pause_timestamp = None
+
+            self.player.pause = False
+            self._set_wants_playing(True)
+            self.library_panel.set_is_playing(True)
+            if not self.session_recorder.is_active:
+                self.session_recorder.open()
             else:
-                # Pausing
-                self._last_pause_timestamp = time.time()
-                self._save_current_progress()
-                self.player.pause = True
-                self.library_panel.set_is_playing(False)
-                self.session_recorder.pause()
-                if self.library_panel.isVisible():
-                    self.library_panel.update_current_book_progress()
+                self.session_recorder.resume()
+        else:
+            # Pausing
+            self._last_pause_timestamp = time.time()
+            self._save_current_progress()
+            self.player.pause = True
+            self._set_wants_playing(False)
+            self.library_panel.set_is_playing(False)
+            self.session_recorder.pause()
+            if self.library_panel.isVisible():
+                self.library_panel.update_current_book_progress()
+
+    def _on_resume_checked(self, token, result, book_id):
+        if token != self._resume_check_token or book_id != self._current_book_id():
+            return
+        if result == open_check.MISSING:
+            self.scanner.start_small()
 
     def handle_rewind(self, long_skip=False):
         self.panel_manager.hide_all_panels()
@@ -4319,12 +5862,28 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         # without a _seek_target was the old freeze (native chapter = idx path).
         if force_play:
             self.player.pause = False
+            self._set_wants_playing(True)
             if self.current_file:
                 if not self.session_recorder.is_active:
                     self.session_recorder.open()
                 else:
                     self.session_recorder.resume()
         self._trigger_undo(old_pos, self.player.time_pos or 0)
+
+    def _drop_failed_seek(self):
+        """The user pressed a seek control: a failed seek still waiting to be finished
+        (spec 5.0) is dropped, theirs wins.
+
+        Not the player's _failed_seek_target, which load_failed hasn't delivered yet: that
+        is always the seek this same control just made. load_failed is queued, so a seek
+        that fails at once (the missing-file check inside seek_async) is handled after the
+        control's own _trigger_undo, which several controls call after seek_async (the
+        read-back rule). Clearing it here dropped the chapter bar's own failed seek, and
+        the bar went back (found by the real-app test, 2026-12-23)."""
+        self._finish_seek = None
+        waiting = self._waiting_state_for(self._current_book_id())
+        if waiting is not None:
+            waiting["seek_target"] = None
 
     def _trigger_undo(self, old_pos, new_pos, threshold=None):
         """Slides in the floating undo button.
@@ -4347,7 +5906,11 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         distance" (the long-skip buttons) — passing 0.0 here still routes
         through save_seek_position so the anchor-capture/coalescing behavior
         stays identical, it just never suppresses the overlay.
+
+        Every seek control calls this, so it is also where a failed seek still waiting to
+        be finished after a retry is dropped (_drop_failed_seek, spec 5.0).
         """
+        self._drop_failed_seek()
         duration = self.config.get_undo_duration()
         if threshold is None:
             speed = self.player.speed or 1.0
@@ -6995,19 +8558,27 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         # share this one global pool, so this covers all of them, not just the
         # preloader. See NOTES.md 2026-08-12 "Signal source has been deleted" on close.
         self.library_panel.cancel_preload()
+        # The change check's thread: cancel and join for up to 1 s; if a dead drive holds
+        # it longer, quit anyway (a daemon whose results are never read).
+        self.change_check.stop(1.0)
+        self.book_watcher.stop(0.5)
+        # The watcher's snapshot tasks share the pool: stop it first, so no new one starts
+        # after the wait (a pool thread still running Python at exit can crash it).
+        self.folder_watcher.stop()
         QThreadPool.globalInstance().waitForDone(2000)
+        # Everything is saved BEFORE the scanner is stopped: if its drive hangs, the wait
+        # below never ends, and nothing after it would run (Pryme). A scan that commits
+        # during or after these saves may change the loaded book's files; the second save
+        # after the wait converts the player's position into them (_resave_after_scan).
+        resave = self._close_resave_state()
+        if self._guard_on_for(self._current_book_id()):
+            self._open_guard["pos"] = self._in_stored_layout(self._open_guard["pos"])
         if self.player:
             self.config.set_volume(self.volume_slider.value())
             if self.current_file:
-                self.config.set_last_book(self.current_file)
+                self.config.set_last_book_id(self._current_book_id())
                 self._save_current_progress()
             self.player.terminate()
-        
-        if self.scanner:
-            self.scanner.stop()
-            if self.scanner._worker_thread and self.scanner._worker_thread.isRunning():
-                self.scanner._worker_thread.quit()
-                self.scanner._worker_thread.wait()
 
         # Join the flush thread briefly so the close write lands, then clear the
         # checkpoint synchronously — both before event.accept() (the point of no
@@ -7018,6 +8589,16 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         if flush_thread is not None:
             flush_thread.join(timeout=0.5)
         self.session_recorder.clear_checkpoint()
+        # Quitting while a failed open is being resolved: the session above closed at the
+        # guarded position; write that position too, over any seek target a slider wrote.
+        self._release_open_guard(write=True)
+
+        if self.scanner:
+            self.scanner.stop()
+            if self.scanner._worker_thread and self.scanner._worker_thread.isRunning():
+                self.scanner._worker_thread.quit()
+                self.scanner._worker_thread.wait()
+        self._resave_after_scan(resave)
         event.accept()
 
     def _validate_smart_rewind_settings(self):

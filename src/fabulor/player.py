@@ -6,6 +6,7 @@ import time
 import warnings
 from pathlib import Path
 from PySide6.QtCore import QObject, Signal, QRunnable, QThreadPool
+from .library.scanner import is_hidden_name   # the one hidden-name rule (Pryme, 2026-12-23)
 from PySide6.QtGui import QPixmap
 
 logger = logging.getLogger(__name__)
@@ -58,6 +59,9 @@ _CHAPTER_WALK_TOLERANCE = 0.5
 # instead. Do not reuse this for position->index walks — use
 # _CHAPTER_WALK_TOLERANCE for those.
 _CHAPTER_BOUNDARY_EPSILON = 0.35
+# A multi-file seek kept out of a file's last 2 s lands this far into the next file
+# (Player._vt_keep_off_file_ends; the same margin relink.convert_position uses).
+_NEXT_FILE_MARGIN_S = 0.05
 
 # SEEK-side offset applied to embedded-M4B chapter-nav targets only. Measured
 # 2026-06-13 across 5 M4Bs (67 chapter seeks): mpv's exact seek overshoots the
@@ -143,6 +147,11 @@ class Player(QObject):
         self._cached_pause: bool = True
         self._cached_speed: float = 1.0
         self._seek_target: float | None = None
+        # The target of a seek that failed to open its file (set where the two error paths
+        # clear _seek_target, cleared by load_book): the app finishes that seek after its
+        # failed-open retry reloads the book (folder-watch spec 5.0, 2026-12-22). Nothing in
+        # the player reads it.
+        self._failed_seek_target: float | None = None
         # Logical position tracking (drift fix). _logical_pos is the position the app
         # BELIEVES it's at — always GLOBAL (like _seek_target), decoupled from mpv's raw
         # per-seek landing imprecision. The time_pos getter returns it when set. Adopted
@@ -458,9 +467,12 @@ class Player(QObject):
     _AUDIO_EXTENSIONS = {'.m4b', '.mp3', '.m4a', '.flac'}
 
     def _resolve_playlist(self, path: str) -> tuple:
+        # Hidden files are never the book's audio or cue (macOS "._01.mp3" partners):
+        # the same rule as the scanner and open_check (Pryme, 2026-12-23).
         files = sorted(
             f for f in Path(path).iterdir()
             if f.is_file() and f.suffix.lower() in self._AUDIO_EXTENSIONS
+            and not is_hidden_name(f.name)
         )
         if not files:
             return (path, None)
@@ -469,7 +481,8 @@ class Player(QObject):
             if audio_file.suffix.lower() in ('.m4b', '.m4a'):
                 chapter_source = self._get_chapter_source_setting()
                 if chapter_source == 'cue':
-                    cue_files = [f for f in Path(path).iterdir() if f.suffix.lower() == '.cue']
+                    cue_files = [f for f in Path(path).iterdir()
+                                 if f.suffix.lower() == '.cue' and not is_hidden_name(f.name)]
                     cue_path = self._select_cue_file(cue_files, path)
                     if cue_path:
                         book = self.db.get_book(path)
@@ -686,6 +699,7 @@ class Player(QObject):
         self._cached_time_pos = None
         self._cached_duration = None
         self._seek_target = None
+        self._failed_seek_target = None
         self._logical_pos = None          # new book — getter falls back to raw until first seek/sample
         self._last_raw_global = None
         self._just_settled = False
@@ -695,6 +709,34 @@ class Player(QObject):
         self._seek_state_trace("load_book_after_state_reset")
 
         QThreadPool.globalInstance().start(_ResolveWorker())
+
+    def swap_book_paths(self, old_folder, new_folder):
+        """The loaded book's folder moved (the scanner relinked it): rewrite the paths this
+        player will open LATER — _play_target (reopened by an MP3 stop-and-load long seek),
+        every VT file, and a still-gated _held_play. Nothing is reloaded and no seek state
+        is touched: playback continues on mpv's open file handle, which a same-filesystem
+        move keeps valid, and the next file open reads the new path. Without this a VT
+        cross-file seek would find its file missing and unload the book
+        (review/Spec_261118_book_identity.md section 4.1). Returns how many paths changed."""
+        from .library.relink import swap_prefix
+        changed = 0
+
+        def swap(p):
+            nonlocal changed
+            q = swap_prefix(p, old_folder, new_folder)
+            if q != p:
+                changed += 1
+            return q
+
+        if self._play_target:
+            self._play_target = swap(self._play_target)
+        if self._virtual_timeline:
+            for entry in self._virtual_timeline:
+                entry['file_path'] = swap(entry['file_path'])
+        if self._held_play:
+            target, chapters_file = self._held_play
+            self._held_play = (swap(target), swap(chapters_file) if chapters_file else chapters_file)
+        return changed
 
     def _on_playlist_resolved(self, play_target, chapters_file):
         self._play_target = play_target
@@ -890,6 +932,7 @@ class Player(QObject):
             # nothing pending), so the check is made explicit here instead of assumed.
             if self._is_seeking:
                 self._is_seeking = False
+                self._failed_seek_target = self._seek_target
                 self._seek_target = None
                 self._logical_pos = None
                 self._last_raw_global = None
@@ -908,7 +951,7 @@ class Player(QObject):
         target_file = file_path
         if os.path.isdir(file_path):
             audio_exts = {'.m4b', '.mp3', '.flac', '.m4a'}
-            files = sorted([f for f in os.listdir(file_path) if os.path.splitext(f)[1].lower() in audio_exts])
+            files = sorted([f for f in os.listdir(file_path) if os.path.splitext(f)[1].lower() in audio_exts and not is_hidden_name(f)])
             if not files: return pixmap
             target_file = os.path.join(file_path, files[0])
 
@@ -957,6 +1000,34 @@ class Player(QObject):
         if self.instance:
             self.instance.time_pos = value
             self._eof = False
+
+    def _vt_keep_off_file_ends(self, pos: float) -> float:
+        """A multi-file seek never lands in a file's last 2 s, where mpv hangs and the
+        near-EOF guards drop the seek: opening at 119 in files of 60, 60 and 30 s played
+        02.mp3 from its start (Pryme, 2026-12-23; mpv 0.37 and 0.42). Forward, it goes to the
+        next file's start plus _NEXT_FILE_MARGIN_S, which playback would reach within 2 s
+        anyway. Backward (a target before the believed position), it goes just before that
+        zone instead: sent to the next file, a rewind from just after a file's start would
+        land back where it came from, and repeated rewinds could never leave that file.
+        The last file keeps today's behaviour (the guards refuse the seek)."""
+        vt = self._virtual_timeline
+        current = self.time_pos
+        backward = current is not None and pos < current
+        for _ in range(len(vt)):
+            i = self._resolve_vt_index(pos)
+            f = vt[i]
+            if f['duration'] - (pos - f['cumulative_start']) >= 2.0 or i + 1 >= len(vt):
+                return pos
+            if backward:
+                moved = f['cumulative_start'] + max(0.0, f['duration'] - 2.0 - _NEXT_FILE_MARGIN_S)
+            else:
+                moved = vt[i + 1]['cumulative_start'] + _NEXT_FILE_MARGIN_S
+            logger.warning(f"[VT-FILE-END] seek {pos:.2f} is within 2 s of file {i}'s end; "
+                           f"{'back' if backward else 'forward'} to {moved:.2f}")
+            if backward:
+                return moved
+            pos = moved
+        return pos
 
     def _resolve_vt_index(self, global_pos: float) -> int:
         for i in range(len(self._virtual_timeline) - 1, -1, -1):
@@ -1028,6 +1099,7 @@ class Player(QObject):
         state" (2026-07-14).
         """
         self._is_seeking = False
+        self._failed_seek_target = self._seek_target
         self._seek_target = None
         self._logical_pos = None
         self._last_raw_global = None
@@ -1064,6 +1136,7 @@ class Player(QObject):
         if pos < 0.05:
             pos = 0.05
         if self._virtual_timeline is not None:
+            pos = self._vt_keep_off_file_ends(pos)
             target_idx = self._resolve_vt_index(pos)
             target_file = self._virtual_timeline[target_idx]
             local_pos = pos - target_file['cumulative_start']

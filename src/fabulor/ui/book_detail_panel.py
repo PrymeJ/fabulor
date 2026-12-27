@@ -1,19 +1,21 @@
 # THEME_ANIM_TODO: BookDetailPanel, _ClickableLabel
 import logging
+import time
 import os
 from datetime import datetime, timezone
 from enum import Enum, auto
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QTabWidget,
     QPushButton, QScrollArea, QGridLayout, QLineEdit, QCompleter, QToolButton,
-    QStackedLayout
+    QStackedLayout, QGraphicsOpacityEffect
 )
-from PySide6.QtCore import Qt, Signal, QStringListModel, QTimer, QEvent, Property, QSize, QRect, QRectF, QPointF, QPropertyAnimation, QEasingCurve
+from PySide6.QtCore import Qt, Signal, QStringListModel, QTimer, QEvent, Property, QSize, QRect, QRectF, QPointF, QPropertyAnimation, QEasingCurve, QParallelAnimationGroup, QPoint
 from PySide6.QtGui import QColor, QPainter, QFontMetrics, QPixmap, QIcon, QRegularExpressionValidator, QKeyEvent, QPolygonF
 from PySide6.QtCore import QRegularExpression
 from PySide6.QtWidgets import QApplication
 
 from ..db import parse_year
+from ..themes import file_notice_colors
 from .cover_loader import to_grayscale
 from .stats_panel import _RangeBar
 from .flow_layout import FlowLayout
@@ -21,6 +23,7 @@ from .tag_manager import TAG_COLORS, MAX_TAG_LENGTH
 from .text_context_menu import ContextIconMenu
 from .icon_utils import render_logo_placeholder as _render_logo_placeholder, load_themed_icon
 from .line_edit_dragfix import DragSafeLineEdit
+from .file_notice import FileNotice
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +49,21 @@ class _ElidingLineEdit(DragSafeLineEdit):
         # placeholder. The field stays shown either way, so its blank row is still clickable.
         self.placeholder_at_rest = True
         self._width_sample = ""
+        # The file-details notice (review/Plan_261224_locked_field_notice.md): at rest, the
+        # field can show another version (the file's) in another colour, and can start
+        # partway in, with "…" in front, so a difference past the visible part is seen. The
+        # field's own text stays Pryme's value throughout: editing always starts from it.
+        self._shown_text = None
+        self._shown_color = None
+        self._shown_start = 0
+
+    def set_shown(self, text=None, color=None, start=0) -> None:
+        """At rest, paint ``text`` (None: the field's own) in ``color`` (None: the usual),
+        from character ``start`` with "…" in front when it is above 0."""
+        if (text, color, start) == (self._shown_text, self._shown_color, self._shown_start):
+            return
+        self._shown_text, self._shown_color, self._shown_start = text, color, start
+        self.update()
 
     def set_width_sample(self, sample: str) -> None:
         """Fix the field's width to fit ``sample`` in its current font, re-measured
@@ -91,9 +109,12 @@ class _ElidingLineEdit(DragSafeLineEdit):
         # painting entirely, so without it an emptied title or author renders as a completely
         # blank row at rest, with nothing to say it is an editable field. (Qt only draws
         # placeholders itself, in the non-read-only branch above.)
-        text = self.text()
+        text = self._shown_text if self._shown_text is not None else self.text()
+        if text and self._shown_start > 0:
+            text = "…" + text[self._shown_start:]
         if text:
-            painter.setPen(self.palette().text().color())
+            painter.setPen(self._shown_color if self._shown_color is not None
+                           else self.palette().text().color())
         else:
             if not self.placeholder_at_rest:
                 painter.end()
@@ -166,6 +187,51 @@ class _TagChip(QWidget):
         self.setProperty("keyboard_selected", "true" if selected else "false")
         self.style().unpolish(self)
         self.style().polish(self)
+
+
+class _HeaderWidget(QWidget):
+    """Book Detail's header. While the file-details notice is there, paints a 2 px bar beside
+    each field whose file value differs, in the gap between the cover and the fields
+    (review/Plan_261224_locked_field_notice.md): drawn here, outside the fields, so nothing
+    moves. Positions are read at paint time, after layout."""
+
+    BAR_WIDTH = 2
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.cover = None
+        self.bar_fields = []        # field widgets to mark
+        self.bar_color = QColor()
+
+    def set_bars(self, fields, color) -> None:
+        if list(fields) == self.bar_fields and QColor(color) == self.bar_color:
+            return
+        self.bar_fields, self.bar_color = list(fields), QColor(color)
+        self.update()
+
+    def bar_rects(self) -> list:
+        """One rect per marked field: centred in the cover-to-fields gap, the field's height."""
+        if self.cover is None:
+            return []
+        gap_left = self.cover.geometry().x() + self.cover.geometry().width()
+        rects = []
+        for w in self.bar_fields:
+            if not w.isVisibleTo(self):
+                continue
+            top_left = w.mapTo(self, QPoint(0, 0))
+            x = gap_left + (top_left.x() - gap_left - self.BAR_WIDTH) // 2
+            rects.append(QRect(x, top_left.y() + 2, self.BAR_WIDTH, w.height() - 4))
+        return rects
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        rects = self.bar_rects()
+        if not rects:
+            return
+        p = QPainter(self)
+        for r in rects:
+            p.fillRect(r, self.bar_color)
+        p.end()
 
 
 class _CoverPlayOverlay(QWidget):
@@ -269,6 +335,7 @@ class BookDetailPanel(QWidget):
     cover_error = Signal(str)  # a cover-add failed (too large, unreadable, save/DB failure)
     audio_settings_changed = Signal()  # this book's EQ/balance mode or values changed (EQ tab)
     play_requested = Signal(str)  # play overlay clicked — book_path
+    # The file-details notice: "Use file's" (book_path, {field: value}) and "Keep mine".
 
     def __init__(self, db, config, parent=None):
         super().__init__(parent)
@@ -280,6 +347,8 @@ class BookDetailPanel(QWidget):
         self._locks: dict = {'title': False, 'author': False, 'narrator': False, 'year': False}
         self._duration_show_adjusted: bool = False
         self._editing: bool = False
+        self._reread_during_edit = False        # a re-read came in during this edit
+        self._edit_file_values = {}             # the file values when the edit began
         self._is_archived: bool = False
         self._is_excluded: bool = False  # drives the ghost icon specifically
         self._is_missing: bool = False   # drives the gravestone icon (is_missing OR is_deleted)
@@ -340,8 +409,9 @@ class BookDetailPanel(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
-        header = QWidget()
+        header = _HeaderWidget()
         header.setObjectName("book_detail_header")
+        self._header = header
         header_layout = QHBoxLayout(header)
         header_layout.setContentsMargins(10, 10, 10, 4)
         header_layout.setSpacing(12)
@@ -367,6 +437,7 @@ class BookDetailPanel(QWidget):
         # unconditionally, removing the redistribution Qt would otherwise do on ANY later pass —
         # this is the general fix, not a one-off nudge for this specific book's aspect ratio.
         header_layout.addWidget(self._cover_label, 0, Qt.AlignmentFlag.AlignTop)
+        header.cover = self._cover_label
         self._play_overlay = _CoverPlayOverlay(self._cover_label)
         self._play_overlay.clicked.connect(self._on_play_clicked)
         self._play_offered = False
@@ -589,7 +660,36 @@ class BookDetailPanel(QWidget):
         self._tag_display_label.setOpenExternalLinks(False)
         self._tag_display_label.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
         self._tag_display_label.linkActivated.connect(self._on_tag_display_link_activated)
-        layout.addWidget(self._tag_display_label)
+        # The tag strip and the file-details notice (review/Plan_261224_locked_field_notice.md)
+        # share one slot: a stacked layout in StackAll mode gives both the slot's whole rect,
+        # shown or hidden, so they can cross-fade in one place. Not a notice following the
+        # strip's Move/Resize events: Qt holds those back while a widget is hidden, and the
+        # strip is hidden whenever a notice waits, which left the notice at (0, 0) over the
+        # title on the first opening after launch (2026-12-24).
+        self._tag_slot = QWidget()
+        self._tag_slot.setFixedHeight(38)
+        self._tag_slot_layout = QStackedLayout(self._tag_slot)
+        self._tag_slot_layout.setContentsMargins(0, 0, 0, 0)
+        self._tag_slot_layout.setStackingMode(QStackedLayout.StackingMode.StackAll)
+        self._file_notice = FileNotice()
+        self._tag_slot_layout.addWidget(self._tag_display_label)
+        self._tag_slot_layout.addWidget(self._file_notice)
+        self._tag_slot_layout.setCurrentWidget(self._tag_display_label)
+        self._tag_display_label.show()
+        self._file_notice.hide()
+        self._file_notice.toggle_clicked.connect(self._on_file_notice_toggle)
+        self._file_notice.use_clicked.connect(self._on_file_notice_use)
+        self._file_notice.keep_clicked.connect(self._on_file_notice_keep)
+        layout.addWidget(self._tag_slot)
+        # Where a book's notice comes from: a callable(book_path) -> {field: the file's
+        # value}, by default the database's tag_notice bits and file_* values.
+        self.file_details_provider = getattr(self.db, 'get_file_notice', None)
+        self._file_values = {}          # field -> the file's value, for the notice's fields
+        self._notice_on = False
+        self._last_save_at = float('-inf')    # time.monotonic() of the last inline save
+        self._file_shown = False        # the header shows the file's version
+        self._comparing = False         # "Show file's" has been clicked since the notice came
+        self._notice_fade = None
 
         # "+N more" when tags overflow the two-line strip. A SEPARATE widget, not part of
         # _tag_display_label's own rich text — rendering it inline (as a trailing <a> in the
@@ -993,6 +1093,7 @@ class BookDetailPanel(QWidget):
         # deterministic: the same numbers this method computes are the numbers that
         # actually get rendered, because THIS method decides how many chips go on each
         # line — Qt's word-wrap is only ever asked to lay out content already known to fit.
+        self._lay_out_tag_slot()
         usable_w = self._tag_display_label.width() - (
             self._tag_display_label.contentsMargins().left()
             + self._tag_display_label.contentsMargins().right()
@@ -1009,7 +1110,8 @@ class BookDetailPanel(QWidget):
             rgb = f"{text_qcolor.red()}, {text_qcolor.green()}, {text_qcolor.blue()}"
             self._tag_more_label.setText(f"+{more} more")
             self._tag_more_label.setStyleSheet(f"color: rgba({rgb}, 0.75);")
-            strip_rect = self._tag_display_label.geometry()
+            strip_rect = QRect(self._tag_display_label.mapTo(self, QPoint(0, 0)),
+                               self._tag_display_label.size())
             fm = QFontMetrics(self._tag_more_label.font())
             label_w = fm.horizontalAdvance(self._tag_more_label.text()) + 4
             label_h = fm.height() + 2
@@ -1032,7 +1134,8 @@ class BookDetailPanel(QWidget):
                 label_w,
                 label_h,
             )
-            self._tag_more_label.show()
+            # Not while the file-details notice has the strip's place.
+            self._tag_more_label.setVisible(not getattr(self, '_notice_on', False))
             self._tag_more_label.raise_()
         else:
             self._tag_more_label.hide()
@@ -1548,6 +1651,280 @@ class BookDetailPanel(QWidget):
                           self._narrator_label, self._year_label):
                 field.setCursorPosition(0)
 
+    def on_book_reread(self, path: str) -> None:
+        """A scan re-read this book's files (Plan_261223 section 5): show its new title,
+        author, narrator, year, header cover and duration. While a field is being edited the
+        four fields are left alone, so a re-read never replaces what Pryme is typing; it is
+        remembered, and applied on Esc or taken into the save (round I item 1). The cover
+        and duration don't touch the fields, so they show at once either way."""
+        if not self._book_path or self._book_path != path:
+            return
+        book = self.db.get_book(path)
+        if book is None:
+            return
+        self._apply_reread_extras(book)
+        if self._editing:
+            self._reread_during_edit = True
+            return
+        self._book_data.update({'title': book.title or '', 'author': book.author or '',
+                                'narrator': book.narrator or '', 'year': book.year})
+        self._sync_header_from_fields()
+        self._refresh_file_notice(trigger="re-read")
+
+    def _apply_reread_extras(self, book) -> None:
+        """A re-read's cover and duration: the header cover, the duration label and the
+        Stats tab's Remaining and furthest-position bar."""
+        old_duration = self._book_data.get('duration')
+        self._book_data.update({'cover_path': book.cover_path, 'duration': book.duration})
+        self._reload_header_cover()
+        if book.duration != old_duration:
+            self._update_duration_label()
+            self._refresh_stats(rebuild_history=False)
+
+    # --- The file-details notice (review/Plan_261224_locked_field_notice.md) ----------------
+
+    _NOTICE_FADE_MS = 200
+    _FILE_FIELDS = ('title', 'author', 'narrator', 'year')
+
+    def _file_field(self, field):
+        return {'title': self._title_label, 'author': self._author_label,
+                'narrator': self._narrator_label, 'year': self._year_label}[field]
+
+    def _differing_file_values(self) -> dict:
+        """The file's values that differ from what the header holds (Pryme's)."""
+        return {f: v for f, v in self._file_values.items()
+                if v != self._file_field(f).text()}
+
+    def set_file_details(self, values, animate=False, trigger="set") -> None:
+        """The book's file values for the notice ({field: value}, None or {} for none). With
+        ``animate``, the notice and the tags cross-fade; otherwise it is simply there or not.
+        Newer values replace older ones, also while the file's version is showing."""
+        values = values if isinstance(values, dict) else {}
+        before = sorted(getattr(self, '_file_values', None) or {})
+        self._file_values = {f: str(v) for f, v in values.items()
+                             if f in self._FILE_FIELDS and v not in (None, '')}
+        self._sync_file_notice(animate)
+        after = sorted(self._file_values)
+        if after != before:
+            self._log_meta(f"notice {before} -> {after} ({trigger})")
+
+    def notify_file_details(self, path: str) -> None:
+        """New file values for ``path`` (a re-read): asked of file_details_provider, and shown
+        with a fade if this panel is open on that book."""
+        if not self._book_path or path != self._book_path:
+            return
+        self._refresh_file_notice(trigger="new file values")
+
+    def _refresh_file_notice(self, trigger="refresh") -> None:
+        """The notice as the provider has it now, faded in or out if the panel is open."""
+        provider = getattr(self, 'file_details_provider', None)
+        if provider is None or not self._book_path:
+            return
+        self.set_file_details(provider(self._book_path), animate=self.isVisible(),
+                              trigger=trigger)
+
+    def _sync_file_notice(self, animate) -> None:
+        if not self._differing_file_values():
+            self._file_values = {}
+            self._file_shown = False
+            self._comparing = False
+        self._show_file_notice(bool(self._file_values), animate)
+        self._apply_file_view()
+        self._paint_meta_icon()
+
+    _COMPARE_CONTEXT = 8        # at least this many characters before the first difference
+
+    def _compare_start(self, field, mine: str, theirs: str) -> int:
+        """Where both versions start while comparing: 0 if their first difference already
+        shows, else a word or two before it (at least _COMPARE_CONTEXT characters), as far
+        back as still lets the difference show."""
+        d = 0
+        for a, b in zip(mine, theirs):
+            if a != b:
+                break
+            d += 1
+        fm = QFontMetrics(field.font())
+        avail = field.width() - 5            # the at-rest inset, see _ElidingLineEdit
+        ell = fm.horizontalAdvance("…")
+
+        def shows(text):
+            return (fm.horizontalAdvance(text) <= avail
+                    or fm.horizontalAdvance(text[:d + 1]) + ell <= avail)
+        if shows(mine) and shows(theirs):
+            return 0
+
+        def fits_from(start):
+            return ell + fm.horizontalAdvance(mine[start:d + 1]) + ell <= avail
+        start = d
+        while start > 0:
+            # Back to the start of the previous word.
+            prev = mine.rfind(" ", 0, max(0, start - 1))
+            candidate = prev + 1 if prev >= 0 else 0
+            if not fits_from(candidate):
+                break
+            start = candidate
+            if d - start >= self._COMPARE_CONTEXT:
+                break
+        if start == d:                         # a single long word: characters, not words
+            start = max(0, d - self._COMPARE_CONTEXT)
+            while start < d and not fits_from(start):
+                start += 1
+        return start
+
+    def _apply_file_view(self) -> None:
+        diff = self._differing_file_values()
+        # Changed fields keep their normal text colour in both versions; a bar beside each
+        # marks them for as long as the notice is there.
+        self._header.set_bars([self._file_field(f) for f in self._FILE_FIELDS if f in diff],
+                              QColor(file_notice_colors(self._theme)['bar']))
+        for f in self._FILE_FIELDS:
+            w = self._file_field(f)
+            start = (self._compare_start(w, w.text(), diff[f])
+                     if f in diff and self._comparing else 0)
+            if f in diff and self._file_shown:
+                w.set_shown(diff[f], None, start)
+                w.setToolTip(diff[f] if start else "")
+            else:
+                w.set_shown(None, None, start)
+                w.setToolTip(w.text() if start else "")
+        self._file_notice.set_showing_file(self._file_shown)
+
+    def _lay_out_tag_slot(self) -> None:
+        """Both widgets of the tag slot at the slot's rect now. The slot's own geometry is
+        set by the panel's layout at once, even while hidden; the stacked layout only runs
+        at the slot's Resize event, which Qt holds back while the panel is hidden."""
+        self._tag_slot_layout.setGeometry(self._tag_slot.rect())
+        # The notice's own layout likewise, so its links are in place on its first frame.
+        self._file_notice.layout().setGeometry(self._file_notice.rect())
+
+    def _show_file_notice(self, on: bool, animate: bool) -> None:
+        self._lay_out_tag_slot()
+        if self._notice_fade is not None:
+            self._notice_fade.stop()
+            self._end_notice_fade()
+        if on == self._notice_on:
+            return
+        self._notice_on = on
+        if not animate:
+            self._file_notice.setVisible(on)
+            self._tag_display_label.setVisible(not on)
+            self._rebuild_tag_display(self._tag_display_tags)
+            if on:
+                self._file_notice.raise_()
+            return
+        # Cross-fade in one place: both shown, opacities moving in opposite directions.
+        self._file_notice.show()
+        self._file_notice.raise_()
+        self._tag_display_label.show()
+        if not on:
+            self._rebuild_tag_display(self._tag_display_tags)
+        group = QParallelAnimationGroup(self)
+        fading = [(self._file_notice, on)]
+        fading.append((self._tag_display_label, not on))
+        if self._tag_more_label.isVisible() or not on:
+            fading.append((self._tag_more_label, not on))
+        for widget, fade_in in fading:
+            effect = QGraphicsOpacityEffect(widget)
+            effect.setOpacity(0.0 if fade_in else 1.0)
+            widget.setGraphicsEffect(effect)
+            anim = QPropertyAnimation(effect, b"opacity", group)
+            anim.setDuration(self._NOTICE_FADE_MS)
+            anim.setStartValue(effect.opacity())
+            anim.setEndValue(1.0 if fade_in else 0.0)
+            group.addAnimation(anim)
+        self._notice_fade_widgets = [w for w, _ in fading]
+        group.finished.connect(self._end_notice_fade)
+        self._notice_fade = group
+        group.start()
+
+    def _end_notice_fade(self) -> None:
+        """The fade's end (or its interruption): final visibility, and no effects left."""
+        if self._notice_fade is None:
+            return
+        self._notice_fade = None
+        for w in getattr(self, '_notice_fade_widgets', []):
+            w.setGraphicsEffect(None)
+        self._notice_fade_widgets = []
+        on = self._notice_on
+        self._file_notice.setVisible(on)
+        self._tag_display_label.setVisible(not on)
+        if on:
+            self._tag_more_label.hide()
+        else:
+            self._rebuild_tag_display(self._tag_display_tags)
+
+    def _reset_file_view(self) -> None:
+        """Back to Pryme's version, from the start (on close, and before an edit)."""
+        self._file_shown = False
+        self._comparing = False
+        self._apply_file_view()
+
+    def _on_file_notice_toggle(self) -> None:
+        if self._editing:
+            self._exit_edit_mode(save=False)
+        self._file_shown = not self._file_shown
+        self._comparing = True
+        self._apply_file_view()
+
+    def _on_file_notice_use(self) -> None:
+        """Every differing field takes the file's value and is saved; the notice is
+        cleared and the book stays locked (round G: a later tag change raises a notice
+        again)."""
+        if self._editing:
+            self._exit_edit_mode(save=False)
+        diff = self._differing_file_values()
+        path = self._book_path
+        for f, v in diff.items():
+            self._book_data[f] = parse_year(v) if f == 'year' else v
+        d = self._book_data
+        year = d.get('year')
+        title, author = d.get('title') or '', d.get('author') or ''
+        narrator = d.get('narrator') or ''
+        if self.db.update_book_metadata(path, title, author, narrator,
+                                        str(year) if year is not None else ''):
+            self.db.clear_tag_notice(path)
+            self._log_meta(f"Use file's: {', '.join(diff) or 'nothing'}")
+            self.metadata_saved.emit(d.get('id'), title, author, narrator, parse_year(year))
+        self._file_values = {}
+        self._sync_header_from_fields()
+        self._sync_file_notice(animate=True)
+        if self._meta_state == _MetaActionState.LOCKED and not any(self._locks.values()):
+            self._set_meta_state(_MetaActionState.HIDDEN)
+
+    def _on_file_notice_keep(self) -> None:
+        """Pryme's values stay; no notice until a tag changes again."""
+        if self._editing:
+            self._exit_edit_mode(save=False)
+        self.db.clear_tag_notice(self._book_path)
+        self._log_meta("Keep mine")
+        self._file_values = {}
+        self._sync_file_notice(animate=True)
+
+    def _reload_header_cover(self) -> None:
+        """The header cover resolved as load_book does: the book's active cover (a custom
+        one, or the scanner's thumbnail), read from disk so a rewritten thumbnail shows. If it
+        can't be loaded, the cover showing stays (no placeholder over a real cover)."""
+        cover_path = self.db.get_active_cover_path(self._book_path) if self._book_path else None
+        if not cover_path or not os.path.exists(cover_path):
+            return
+        fresh = QPixmap()
+        fresh.load(cover_path)
+        if not fresh.isNull():
+            self._apply_cover(fresh)
+
+    def on_book_relinked(self, old_path: str, new_path: str) -> None:
+        """The scanner moved a book's row to a new folder. If this panel holds that book,
+        follow the new path: its cover and metadata writes go through _book_path."""
+        if self._book_path and self._book_path == old_path:
+            self._book_path = new_path
+            if isinstance(self._book_data, dict):
+                for key in ('path', 'book_path'):
+                    if key in self._book_data:
+                        self._book_data[key] = new_path
+            # The cover tab keeps its own copy for add/delete/set-active.
+            if getattr(self._cover_panel, '_book_path', None) == old_path:
+                self._cover_panel._book_path = new_path
+
     def load_book(self, book_data: dict, tab: str = 'stats', context: str = '',
                   active_search_text: str = ''):
         # Start the tag-add field empty on every fresh open. Nothing else clears it (it's only
@@ -1566,6 +1943,10 @@ class BookDetailPanel(QWidget):
         self._play_offered = False
         self._play_overlay.set_offered(False)
         self._book_path = book_data.get('path') or book_data.get('book_path')
+        # Per-book settings (speed, EQ) are keyed by books.id (2026-11-18). Library rows carry
+        # 'id', Stats rows 'book_id'; anything else is looked up by path.
+        self._book_id = (book_data.get('id') or book_data.get('book_id')
+                         or self.db.get_book_id(self._book_path))
         self._book_data = book_data
         if 'duration' not in book_data:
             full = self.db.get_book(self._book_path)
@@ -1632,10 +2013,18 @@ class BookDetailPanel(QWidget):
 
         self._rebuild_tag_chips()
 
+        # The file-details notice: a waiting one is simply there when the panel opens.
+        self._file_shown = False
+        self._comparing = False
+        self.set_file_details(
+            self.file_details_provider(self._book_path)
+            if self.file_details_provider is not None and self._book_path else None,
+            animate=False, trigger="opened")
+
         self._select_tab_by_name(tab)
 
         self._cover_panel.load_book(self._book_path)
-        self._eq_tab.load_book(self._book_path)
+        self._eq_tab.load_book(self._book_id)
         self._refresh_stats()
         self._remove_btn.setVisible(not self._is_excluded and not self._is_archived)
         self._ghost_label.setVisible(self._is_excluded)
@@ -1711,7 +2100,7 @@ class BookDetailPanel(QWidget):
             self._duration_label.setCursor(Qt.ArrowCursor)
             return
 
-        speed = self.config.get_book_speed(self._book_path)
+        speed = self.config.get_book_speed(self._book_id)
         if speed is None:
             speed = self.config.get_default_speed()
         is_1x = speed is None or abs(speed - 1.0) < 1e-9
@@ -1739,24 +2128,11 @@ class BookDetailPanel(QWidget):
         if state == _MetaActionState.HIDDEN:
             self._meta_action_btn.setVisible(False)
             self._meta_action_btn.setIcon(QIcon())
-        elif state == _MetaActionState.DIRTY:
+        else:
             self._meta_action_btn.setVisible(True)
-            color = self._theme.get("accent", "#888888")
-            pixmap = load_themed_icon("save.svg", color, 16, 0.7)
-            self._meta_action_btn.setIcon(QIcon(pixmap))
             self._meta_action_btn.setIconSize(QSize(16, 16))
-        elif state == _MetaActionState.LOCKED:
-            self._meta_action_btn.setVisible(True)
-            color = self._theme.get("accent", "#888888")
-            pixmap = load_themed_icon("lock.svg", color, 16, 0.7)
-            self._meta_action_btn.setIcon(QIcon(pixmap))
-            self._meta_action_btn.setIconSize(QSize(16, 16))
-        elif state == _MetaActionState.UNLOCKED:
-            self._meta_action_btn.setVisible(True)
-            color = self._theme.get("accent", "#888888")
-            pixmap = load_themed_icon("lock-open.svg", color, 16, 0.7)
-            self._meta_action_btn.setIcon(QIcon(pixmap))
-            self._meta_action_btn.setIconSize(QSize(16, 16))
+            self._paint_meta_icon(hover=False)
+        if state == _MetaActionState.UNLOCKED:
             self._unlock_timer = QTimer()
             self._unlock_timer.setSingleShot(True)
             self._unlock_timer.setInterval(2500)
@@ -1846,14 +2222,31 @@ class BookDetailPanel(QWidget):
         if self._meta_state == _MetaActionState.DIRTY:
             self._on_inline_save()
         elif self._meta_state == _MetaActionState.LOCKED:
+            if self._lock_held():
+                self._log_meta("lock click ignored: the notice is waiting")
+                return
+            if self._editing:
+                # The lock shows mid-edit once the text matches the original again; it sits
+                # where the save icon was, so a click meant for saving must not unlock.
+                self._log_meta("lock click ignored: editing")
+                return
+            if (time.monotonic() - self._last_save_at
+                    < QApplication.doubleClickInterval() / 1000):
+                # A double-click on the save icon: its second click lands on the lock that
+                # the save just showed (the cause of Pryme's lost lock and notice).
+                self._log_meta("lock click ignored: right after a save")
+                return
             for key in self._locks:
                 self._locks[key] = False
-            self.db.set_metadata_locks(self._book_path, **self._locks)
+            self.db.set_metadata_locks(self._book_path, False)
+            self.db.settle_tag_notice(self._book_path)
+            self._log_meta("unlocked by the lock icon")
+            self._refresh_file_notice(trigger="unlock")
             self._set_meta_state(_MetaActionState.UNLOCKED)
 
     def _toggle_duration(self):
         duration = self._book_data.get('duration') or 0.0
-        speed = self.config.get_book_speed(self._book_path)
+        speed = self.config.get_book_speed(self._book_id)
         if speed is None:
             speed = self.config.get_default_speed()
         is_1x = speed is None or abs(speed - 1.0) < 1e-9
@@ -1870,6 +2263,11 @@ class BookDetailPanel(QWidget):
         QApplication.instance().removeEventFilter(self)
         if self._editing:
             self._exit_edit_mode(save=False)
+        # Closing shows Pryme's version again (the notice itself stays until answered).
+        if self._notice_fade is not None:
+            self._notice_fade.stop()
+            self._end_notice_fade()
+        self._reset_file_view()
         self._cancel_remove()
         self._cancel_finished_confirm()
         self._dismiss_history_confirm()
@@ -2452,8 +2850,16 @@ class BookDetailPanel(QWidget):
         — a click has already said which field the user wants."""
         if self._editing:
             return
+        # Editing starts from Pryme's version: switch back first if the file's is showing.
+        if self._file_shown:
+            self._reset_file_view()
         self._editing = True
         self._pre_edit_meta_state = self._meta_state
+        # What the file said when editing began, and whether a re-read came in since: a
+        # save then takes the unedited fields from the database and raises the notice for an
+        # edited field the file changed meanwhile (round I item 1).
+        self._edit_file_values = self.db.get_file_values(self._book_path)
+        self._reread_during_edit = False
         self._orig_title    = self._title_label.text()
         self._orig_author   = self._author_label.text()
         self._orig_narrator = self._narrator_label.text()
@@ -2472,19 +2878,37 @@ class BookDetailPanel(QWidget):
 
     def _on_meta_action_hover(self, hover: bool):
         """Updates button opacity on hover."""
-        if self._meta_state == _MetaActionState.HIDDEN:
+        self._paint_meta_icon(hover)
+
+    _META_ICONS = {_MetaActionState.DIRTY: "save.svg", _MetaActionState.LOCKED: "lock.svg",
+                   _MetaActionState.UNLOCKED: "lock-open.svg"}
+    _LOCK_HELD_OPACITY = 0.3
+
+    def _log_meta(self, trigger: str) -> None:
+        """Every change to the locks or the notice, with what caused it (round F item 1:
+        Pryme once lost both after an author edit; the log says how if it happens again)."""
+        locked = [f for f, v in (getattr(self, '_locks', None) or {}).items() if v]
+        notice = sorted(getattr(self, '_file_values', None) or {})
+        logger.warning(f"[META-LOCKS] {self._book_path}: {trigger}; locked={locked} "
+                       f"notice={notice}")
+
+    def _lock_held(self) -> bool:
+        """The lock icon does nothing while the file-details notice waits: unlocking would
+        let the next read replace Pryme's values without asking (round F item 1). The notice's
+        own buttons answer it. The save icon is never held."""
+        return (getattr(self, "_meta_state", None) == _MetaActionState.LOCKED
+                and bool(getattr(self, '_file_values', None)))
+
+    def _paint_meta_icon(self, hover: bool = False) -> None:
+        name = self._META_ICONS.get(getattr(self, "_meta_state", None))
+        if name is None:
             return
+        held = self._lock_held()
+        opacity = self._LOCK_HELD_OPACITY if held else (1.0 if hover else 0.70)
         color = self._theme.get("accent", "#888888")
-        opacity = 1.0 if hover else 0.70
-        if self._meta_state == _MetaActionState.DIRTY:
-            pixmap = load_themed_icon("save.svg", color, 16, opacity)
-        elif self._meta_state == _MetaActionState.LOCKED:
-            pixmap = load_themed_icon("lock.svg", color, 16, opacity)
-        elif self._meta_state == _MetaActionState.UNLOCKED:
-            pixmap = load_themed_icon("lock-open.svg", color, 16, opacity)
-        else:
-            return
-        self._meta_action_btn.setIcon(QIcon(pixmap))
+        self._meta_action_btn.setIcon(QIcon(load_themed_icon(name, color, 16, opacity)))
+        self._meta_action_btn.setCursor(Qt.CursorShape.ArrowCursor if held
+                                        else Qt.CursorShape.PointingHandCursor)
 
     def _check_dirty(self):
         if not self._editing:
@@ -2517,38 +2941,80 @@ class BookDetailPanel(QWidget):
             self._sync_header_from_fields()
             if self._pre_edit_meta_state is not None:
                 self._set_meta_state(self._pre_edit_meta_state)
+            if getattr(self, '_reread_during_edit', False):
+                self._reread_during_edit = False
+                self.on_book_reread(self._book_path)     # what arrived while editing
         # setReadOnly(True) does NOT clear Qt focus — whichever field was being edited can
         # still hold real focus after this, leaving MainWindow's dispatcher gate open to
         # global shortcuts instead of this panel's own keyPressEvent (same class of bug fixed
         # in _clear_tag_input above — see its comment for the full mechanism). Reclaim focus
         # for the panel unconditionally; harmless no-op if focus was already elsewhere.
         self.setFocus(Qt.FocusReason.OtherFocusReason)
+        # An edit that made a field equal to the file's value drops it from the notice.
+        if getattr(self, '_file_values', None) is not None:
+            # A save may have dropped fields from the notice (settle_tag_notice), and a
+            # re-read may have changed it while a field was being edited.
+            self._refresh_file_notice(trigger="saved" if save else "edit cancelled")
 
     def _on_inline_save(self):
         self._exit_edit_mode(save=True)
 
     def _commit_inline_save(self):
-        title    = self._title_label.text().strip()
-        author   = self._author_label.text().strip()
-        narrator = self._narrator_label.text().strip()
-        year_str = self._year_label.text().strip()
+        typed = {'title': self._title_label.text().strip(),
+                 'author': self._author_label.text().strip(),
+                 'narrator': self._narrator_label.text().strip(),
+                 'year': self._year_label.text().strip()}
+        orig = {'title': self._orig_title, 'author': self._orig_author,
+                'narrator': self._orig_narrator, 'year': self._orig_year}
+        changed = [f for f in typed if typed[f] != orig[f]]
+        if changed:
+            # Any saved change locks the whole book (Pryme, round G): title, author,
+            # narrator and year together, so no field keeps following the file.
+            for f in self._locks:
+                self._locks[f] = True
 
-        if title != self._orig_title: self._locks['title'] = True
-        if author != self._orig_author: self._locks['author'] = True
-        if narrator != self._orig_narrator: self._locks['narrator'] = True
-        if year_str != self._orig_year: self._locks['year'] = True
+        # Only the fields Pryme changed are his; the others are taken from the database as
+        # it is now, so a re-read that came in during the edit isn't written over (round I).
+        book = self.db.get_book(self._book_path)
+        if book is not None:
+            now = {'title': book.title or '', 'author': book.author or '',
+                   'narrator': book.narrator or '',
+                   'year': str(book.year) if book.year is not None else ''}
+        else:
+            now = typed
+        values = {f: typed[f] if f in changed else now[f] for f in typed}
+        # Fields whose file value changed while he was editing them: his text wins, and the
+        # notice offers the file's value. A notice he could see when he started editing a
+        # field is answered by the edit, as before.
+        before = getattr(self, '_edit_file_values', None) or {}
+        file_now = self.db.get_file_values(self._book_path)
+        moved = {f for f in typed if file_now.get(f) != before.get(f)}
+        answered = [f for f in changed if f not in moved]
+        offered = [f for f in changed if f in moved and file_now.get(f) is not None
+                   and str(file_now[f]) != values[f]]
 
-        year_int = parse_year(year_str)
-        if self.db.update_book_metadata(self._book_path, title, author, narrator, year_str):
-            self.db.set_metadata_locks(self._book_path, **self._locks)
+        year_int = parse_year(values['year'])
+        self._last_save_at = time.monotonic()
+        if self.db.update_book_metadata(self._book_path, values['title'], values['author'],
+                                        values['narrator'], values['year']):
+            self.db.set_metadata_locks(self._book_path, any(self._locks.values()))
+            self.db.clear_tag_notice_fields(self._book_path, answered)
+            self.db.raise_tag_notice_fields(self._book_path, offered)
+            self.db.settle_tag_notice(self._book_path)
+            self._log_meta(f"saved an edit of {', '.join(changed) or 'nothing'}"
+                           + (f"; the file changed {', '.join(offered)} meanwhile"
+                              if offered else ""))
             self._book_data.update({
-                'title': title, 'author': author, 'narrator': narrator, 'year': year_int
+                'title': values['title'], 'author': values['author'],
+                'narrator': values['narrator'], 'year': year_int
             })
-            self.metadata_saved.emit(self._book_data.get('id'), title, author, narrator, year_int)
+            self.metadata_saved.emit(self._book_data.get('id'), values['title'],
+                                     values['author'], values['narrator'], year_int)
             if any(self._locks.values()):
                 self._set_meta_state(_MetaActionState.LOCKED)
             else:
                 self._set_meta_state(_MetaActionState.HIDDEN)
+        self._reread_during_edit = False
         self._sync_header_from_fields()
 
     def _on_close_clicked(self):
@@ -2568,7 +3034,7 @@ class BookDetailPanel(QWidget):
             if book:
                 duration = book.duration
 
-        speed = self.config.get_book_speed(self._book_path) or 1.0
+        speed = self.config.get_book_speed(self._book_id) or 1.0
 
         # Re-read progress from DB so Remaining reflects the latest saved position
         # even if the panel was opened before the most recent pause/book-switch write.
@@ -3015,6 +3481,7 @@ class BookDetailPanel(QWidget):
         self._update_finished_icon(self._is_finished)
         self._cover_panel.on_theme_changed(theme)
         self._rebuild_tag_display(self._tag_display_tags)
+        self._apply_file_view()
         self._ctx_menu.apply_theme(theme)
         if self._ghost_label.isVisible():
             pixmap = load_themed_icon("ghost.svg", theme.get("accent", "#888888"), 16, 0.7)

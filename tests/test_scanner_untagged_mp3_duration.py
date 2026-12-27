@@ -117,8 +117,9 @@ def test_extract_metadata_falls_back_to_folder_name_when_tags_are_absent(untagge
 
 
 class _RecordingDB:
-    """Same as _FakeDB but records upsert_book_files calls instead of asserting they never
-    happen — used by the multi-file VT test below, where upsert_book_files SHOULD fire."""
+    """Same as _FakeDB but records upsert_book_files calls instead of failing on them — used
+    by the multi-file VT test below. Extraction no longer calls it (the scan's transaction
+    writes book_files), which the test checks."""
 
     def __init__(self):
         self.upsert_book_files_calls = []
@@ -171,8 +172,10 @@ def test_multi_file_vt_book_keeps_every_untagged_part_in_book_files(tmp_path):
     db = _RecordingDB()
     result = worker._extract_metadata(book_dir, extensions={".mp3"}, db=db)
 
-    assert len(db.upsert_book_files_calls) == 1
-    _, book_files = db.upsert_book_files_calls[0]
+    # Extraction hands book_files to the scan's transaction (2026-12-23) instead of writing
+    # them itself.
+    assert db.upsert_book_files_calls == []
+    book_files = result["book_files"]
     assert len(book_files) == 5, (
         "all 5 parts must land in book_files, not just the one part that happened to carry a "
         "tag — a sparse book_files here is exactly what breaks VT stitching for the whole book"

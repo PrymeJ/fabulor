@@ -502,7 +502,7 @@ Use this file to locate which window discussed a given topic before pulling it u
 ## 38. `Game tracking apps and websites` (Fabulor mini-player discussion) — Jun 22 2026
 **URL:** https://claude.ai/chat/f7adb638-f018-4297-94b1-79d2627f964e
 
-- Folder watch and rating system: both ditched
+- Folder watch and rating system: both ditched (folder watch revived 2026-12-22, locations only: review/Spec_261222_folder_watch.md)
 - Mini-player: Claude Code friction audit revealed chapter progress routes through most tripwire-dense subsystem; decision deferred, leaning cut
 - VT progress under 50% not persisting and resetting to 0% — new bug identified
 - In-game photography platform idea evaluated and parked (2-3 year net-negative bet)

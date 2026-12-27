@@ -1,3 +1,4 @@
+import os
 import sqlite3
 from pathlib import Path
 from datetime import datetime, timedelta
@@ -31,6 +32,49 @@ def parse_year(value) -> "int | None":
         return None
     return year if YEAR_MIN <= year <= YEAR_MAX else None
 
+
+
+# The file-details notice's fields and their bits in books.tag_notice (Plan_261224 section 5).
+FILE_NOTICE_BITS = {"title": 1, "author": 2, "narrator": 4, "year": 8}
+
+# Which reading rules produced a book's file_* values (books.file_rules). 0: not read since
+# those columns were added. A read under newer rules stores its values silently the first
+# time, so a value that differs only because the rules changed raises no notice (round G).
+FILE_RULES = 4                 # 2: multi-file titles from all files' tags; 3: tag
+                               # years 1000-2100, was 1800-2030 (round G); 4: a file
+                               # that can't be read has no say in the title (round H)
+
+
+def _tag_notice_case(field, bit, text):
+    """One field's bit after a read, from the old row (books.*) and the new tag
+    (excluded.file_*): none unless the book is locked; kept as it was when the tag is
+    absent; cleared when the tag now equals the locked value; set when the last read was
+    under the same rules and its tag was absent or different (a tag appearing for the first
+    time counts); else kept as it was (never read, or read under older rules: silent)."""
+    if text:
+        new = f"NULLIF(excluded.file_{field}, '')"
+        mine = f"TRIM(COALESCE(books.{field}, ''))"
+    else:
+        new = f"excluded.file_{field}"
+        mine = f"books.{field}"
+    return (f"(CASE WHEN NOT books.{field}_locked THEN 0 "
+            f"WHEN {new} IS NULL THEN (books.tag_notice & {bit}) "
+            f"WHEN {new} = {mine} THEN 0 "
+            f"WHEN books.file_rules = excluded.file_rules "
+            f"AND (books.file_{field} IS NULL OR {new} <> books.file_{field}) THEN {bit} "
+            f"ELSE (books.tag_notice & {bit}) END)")
+
+
+# Shared by upsert_book and upsert_books_batch, which must stay identical (CLAUDE.md).
+# SET expressions read the old row, so tag_notice compares with the previous file_* values.
+_UPSERT_FILE_NOTICE_SET = (
+    "file_title=COALESCE(NULLIF(excluded.file_title, ''), books.file_title),\n"
+    "                file_author=COALESCE(NULLIF(excluded.file_author, ''), books.file_author),\n"
+    "                file_narrator=COALESCE(NULLIF(excluded.file_narrator, ''), books.file_narrator),\n"
+    "                file_year=COALESCE(excluded.file_year, books.file_year),\n"
+    "                file_rules=COALESCE(excluded.file_rules, books.file_rules),\n"
+    "                tag_notice=" + " | ".join(
+        _tag_notice_case(f, b, f != "year") for f, b in FILE_NOTICE_BITS.items()) + ",")
 
 class LibraryDB:
     """Handles all SQLite database operations for the audiobook library."""
@@ -271,6 +315,81 @@ class LibraryDB:
                     "ALTER TABLE books ADD COLUMN is_missing INTEGER NOT NULL DEFAULT 0"
                 )
 
+            # Book identity across folder moves (review/Spec_261118_book_identity.md).
+            # content_sig: fingerprint of the folder's files (name, size, mtime_ns),
+            # for change-aware scanning; never used for identity.
+            if "content_sig" not in col_names:
+                conn.execute("ALTER TABLE books ADD COLUMN content_sig TEXT")
+            # content_shape: the same fingerprint with mtimes modulo 15 minutes, so a
+            # FAT/exFAT clock shift doesn't read as a change (Plan_261223 section 4).
+            if "content_shape" not in col_names:
+                conn.execute("ALTER TABLE books ADD COLUMN content_shape TEXT")
+
+            # The file-details notice (review/Plan_261224_locked_field_notice.md section 5):
+            # what the tags said at the last read (never the folder-name fallback), and the
+            # locked fields whose tags changed since, as bits (FILE_NOTICE_BITS). Added empty:
+            # a NULL file value means "nothing to compare with", so no book already in the
+            # library gets a notice from the update.
+            for col, kind in (("file_title", "TEXT"), ("file_author", "TEXT"),
+                              ("file_narrator", "TEXT"), ("file_year", "INTEGER")):
+                if col not in col_names:
+                    conn.execute(f"ALTER TABLE books ADD COLUMN {col} {kind}")
+            if "tag_notice" not in col_names:
+                conn.execute("ALTER TABLE books ADD COLUMN tag_notice INTEGER NOT NULL DEFAULT 0")
+            # file_rules (round G): the reading rules behind file_*. Books read before the
+            # column existed were read under rules 1 if any tag value was stored; the rest
+            # count as never read, so their first read is silent.
+            if "file_rules" not in col_names:
+                conn.execute("ALTER TABLE books ADD COLUMN file_rules INTEGER NOT NULL DEFAULT 0")
+                conn.execute("UPDATE books SET file_rules = 1 WHERE file_title IS NOT NULL "
+                             "OR file_author IS NOT NULL OR file_narrator IS NOT NULL "
+                             "OR file_year IS NOT NULL")
+            # The four locks go together (Pryme, round G): a book with any field locked has
+            # all four locked. Values and notices stay as they are. Runs at every start, so
+            # a mixed state written by an older build is evened out too.
+            conn.execute("UPDATE books SET title_locked = 1, author_locked = 1, "
+                         "narrator_locked = 1, year_locked = 1 "
+                         "WHERE (title_locked OR author_locked OR narrator_locked OR year_locked) "
+                         "AND NOT (title_locked AND author_locked AND narrator_locked "
+                         "AND year_locked)")
+
+            # st_dev / fs_id: which filesystem a location was on at its last walk
+            # that found folders. An EMPTY location counts as reachable only if
+            # either value still matches (spec 3.1); fs_id 0 means "no information".
+            sl_cols = {row[1] for row in conn.execute("PRAGMA table_info(scan_locations)").fetchall()}
+            if "st_dev" not in sl_cols:
+                conn.execute("ALTER TABLE scan_locations ADD COLUMN st_dev INTEGER")
+            if "fs_id" not in sl_cols:
+                conn.execute("ALTER TABLE scan_locations ADD COLUMN fs_id INTEGER")
+
+            # One row per relink (a gone row's path moved to a new folder). A wrong
+            # relink can't be undone by a later scan, so this is the audit trail.
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS book_relinks (
+                    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                    book_id     INTEGER NOT NULL,
+                    old_path    TEXT    NOT NULL,
+                    new_path    TEXT    NOT NULL,
+                    relinked_at TEXT    NOT NULL
+                )
+            """)
+
+            # A new book that may be an earlier copy's successor (same title, but a
+            # duration mismatch or an ambiguous match). Recorded only; the merge UI
+            # is deferred. Foreign keys are OFF on normal connections (_get_conn
+            # doesn't enable them), so delete/merge paths remove these rows
+            # explicitly; the CASCADE clauses are documentation.
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS book_copy_candidates (
+                    new_book_id INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+                    old_book_id INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+                    reason      TEXT    NOT NULL,
+                    created_at  TEXT    NOT NULL,
+                    resolved    INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (new_book_id, old_book_id)
+                )
+            """)
+
             # Populate tags table from existing book_tags (idempotent, safe to run each startup)
             conn.execute("""
                 INSERT OR IGNORE INTO tags (name)
@@ -288,6 +407,22 @@ class LibraryDB:
             return True
         except sqlite3.IntegrityError:
             return False
+
+    def get_location_identity(self, path):
+        """(st_dev, fs_id) recorded for a scan location at its last walk that found folders,
+        or (None, None) when nothing is recorded (or the path isn't a scan location)."""
+        with self._get_conn() as conn:
+            row = conn.execute(
+                "SELECT st_dev, fs_id FROM scan_locations WHERE path = ?", (str(path),)
+            ).fetchone()
+        return (row[0], row[1]) if row else (None, None)
+
+    def set_location_identity(self, path, st_dev, fs_id):
+        with self._get_conn() as conn:
+            conn.execute(
+                "UPDATE scan_locations SET st_dev = ?, fs_id = ? WHERE path = ?",
+                (st_dev, fs_id, str(path)),
+            )
 
     def restore_books_under_path(self, path):
         """Un-soft-deletes books under `path` whose location was previously
@@ -337,6 +472,17 @@ class LibraryDB:
             "progress": book_data.get("progress"),
             "cover_path": book_data.get("cover_path"),
             "year": book_data.get("year"),
+            # None keeps the stored fingerprint; "" clears it; "!"+sig marks a book whose
+            # files couldn't all be read (scanner.stored_sig).
+            "content_sig": book_data.get("content_sig"),
+            "content_shape": book_data.get("content_shape"),
+            # The tags alone, never the folder-name fallback (None: no tag read).
+            "file_title": book_data.get("file_title"),
+            "file_author": book_data.get("file_author"),
+            "file_narrator": book_data.get("file_narrator"),
+            "file_year": book_data.get("file_year"),
+            # None: this write read no tags, so the stored file_* and their rules stay.
+            "file_rules": book_data.get("file_rules"),
         }
 
         cleaned = {
@@ -346,8 +492,8 @@ class LibraryDB:
         # COALESCE(:progress, 0) ensures new records start at 0 if no progress is supplied.
         # COALESCE(excluded.progress, books.progress) ensures updates don't overwrite saved progress with NULL.
         query = """
-            INSERT INTO books (path, folder_name_raw, title, author, narrator, duration, progress, cover_path, year)
-            VALUES (:path, :folder_name_raw, :title, :author, :narrator, :duration, COALESCE(:progress, 0), :cover_path, :year)
+            INSERT INTO books (path, folder_name_raw, title, author, narrator, duration, progress, cover_path, year, content_sig, content_shape, file_title, file_author, file_narrator, file_year, file_rules)
+            VALUES (:path, :folder_name_raw, :title, :author, :narrator, :duration, COALESCE(:progress, 0), :cover_path, :year, :content_sig, :content_shape, NULLIF(:file_title, ''), NULLIF(:file_author, ''), NULLIF(:file_narrator, ''), :file_year, COALESCE(:file_rules, 0))
             ON CONFLICT(path) DO UPDATE SET
                 folder_name_raw=COALESCE(excluded.folder_name_raw, books.folder_name_raw),
                 title=CASE WHEN books.title_locked THEN books.title ELSE excluded.title END,
@@ -357,19 +503,24 @@ class LibraryDB:
                 progress=COALESCE(NULLIF(excluded.progress, 0.0), books.progress),
                 cover_path=excluded.cover_path,
                 year=CASE WHEN books.year_locked THEN books.year ELSE COALESCE(excluded.year, books.year) END,
+                content_sig=COALESCE(excluded.content_sig, books.content_sig),
+                content_shape=COALESCE(excluded.content_shape, books.content_shape),
+                {file_notice}
                 is_deleted=0,
                 is_excluded=CASE WHEN books.is_excluded THEN 1 ELSE 0 END,
                 is_missing=0
-        """
+        """.replace("{file_notice}", _UPSERT_FILE_NOTICE_SET)
         with self._get_conn() as conn:
             conn.execute(query, cleaned)
 
-    def upsert_books_batch(self, book_data_list):
+    def upsert_books_batch(self, book_data_list, conn=None):
+        """``conn``: run inside a caller's transaction (apply_scan_writes) instead of
+        opening one. Same SQL either way — keep it in sync with upsert_book."""
         if not book_data_list:
             return
         query = """
-            INSERT INTO books (path, folder_name_raw, title, author, narrator, duration, progress, cover_path, year)
-            VALUES (:path, :folder_name_raw, :title, :author, :narrator, :duration, COALESCE(:progress, 0), :cover_path, :year)
+            INSERT INTO books (path, folder_name_raw, title, author, narrator, duration, progress, cover_path, year, content_sig, content_shape, file_title, file_author, file_narrator, file_year, file_rules)
+            VALUES (:path, :folder_name_raw, :title, :author, :narrator, :duration, COALESCE(:progress, 0), :cover_path, :year, :content_sig, :content_shape, NULLIF(:file_title, ''), NULLIF(:file_author, ''), NULLIF(:file_narrator, ''), :file_year, COALESCE(:file_rules, 0))
             ON CONFLICT(path) DO UPDATE SET
                 folder_name_raw=COALESCE(excluded.folder_name_raw, books.folder_name_raw),
                 title=CASE WHEN books.title_locked THEN books.title ELSE excluded.title END,
@@ -379,22 +530,146 @@ class LibraryDB:
                 progress=COALESCE(NULLIF(excluded.progress, 0.0), books.progress),
                 cover_path=excluded.cover_path,
                 year=CASE WHEN books.year_locked THEN books.year ELSE COALESCE(excluded.year, books.year) END,
+                content_sig=COALESCE(excluded.content_sig, books.content_sig),
+                content_shape=COALESCE(excluded.content_shape, books.content_shape),
+                {file_notice}
                 is_deleted=0,
                 is_excluded=CASE WHEN books.is_excluded THEN 1 ELSE 0 END,
                 is_missing=0
-        """
+        """.replace("{file_notice}", _UPSERT_FILE_NOTICE_SET)
         cleaned_list = [
             {k: (v.strip() if isinstance(v, str) else v) for k, v in {
                 "path": d.get("path"), "folder_name_raw": d.get("folder_name_raw"),
                 "title": d.get("title"), "author": d.get("author"),
                 "narrator": d.get("narrator"), "duration": d.get("duration"),
                 "progress": d.get("progress"), "cover_path": d.get("cover_path"),
-                "year": d.get("year"),
+                "year": d.get("year"), "content_sig": d.get("content_sig"),
+                "content_shape": d.get("content_shape"),
+                "file_title": d.get("file_title"), "file_author": d.get("file_author"),
+                "file_narrator": d.get("file_narrator"), "file_year": d.get("file_year"),
+                "file_rules": d.get("file_rules"),
             }.items()}
             for d in book_data_list
         ]
+        if conn is not None:
+            conn.executemany(query, cleaned_list)
+            return
         with self._get_conn() as conn:
             conn.executemany(query, cleaned_list)
+
+    def get_relink_candidate_rows(self):
+        """Every books row (any flags) with the fields the relink matcher reads."""
+        with self._get_conn() as conn:
+            return [dict(r) for r in conn.execute(
+                "SELECT id, path, folder_name_raw, title, author, duration, content_sig "
+                "FROM books")]
+
+    def apply_scan_writes(self, inserts, relinks, candidates, convert=None):
+        """Write one scan's results in ONE transaction (spec 3.5): relinks, then the batch
+        insert, then the relink log and the earlier-copy candidates (which need the new rows'
+        ids). A crash can't leave half a scan written.
+
+        ``relinks``: [(meta, row)] — ``row`` is the gone books row (id, path), ``meta`` the
+        new folder's extracted metadata. ``candidates``: [(new_path, old_id, reason)].
+        Returns (orphaned, cover_changes): the scanner-thumbnail files the relinks orphaned (to
+        delete after commit), and [(new_path, active_file_path)] for each relinked book whose
+        active cover file changed, so the Library can reload its picture.
+
+        Each meta's ``book_files`` (a list, [] for a single file) replaces that path's rows;
+        None or absent leaves them. ``convert``: {path: fn} for books whose files changed;
+        ``books.progress`` becomes fn(progress), read and written inside this transaction
+        (folder-watch spec 5.3, correction 1). For a relink the path is the new one.
+        """
+        from datetime import datetime
+        from .library.relink import swap_prefix
+        now = datetime.now().isoformat()
+        orphaned_thumbs = []
+        cover_changes = []
+        with self._get_conn() as conn:
+            for meta, row in relinks:
+                old, new, book_id = row["path"], meta["path"], row["id"]
+                # 1. Keep the id: move the row to the new path, then let the normal upsert
+                #    apply the extracted metadata with its lock guards (is_excluded stays,
+                #    is_deleted/is_missing clear).
+                conn.execute("UPDATE books SET path = ? WHERE id = ?", (new, book_id))
+                self.upsert_books_batch([meta], conn=conn)
+                # 2. History follows by book_id already; rewrite the text copies too.
+                for table in ("listening_sessions", "book_events", "book_tags"):
+                    conn.execute(f"UPDATE {table} SET book_path = ? "
+                                 f"WHERE book_id = ? OR book_path = ?", (new, book_id, old))
+                # 3. book_files: the new folder's rows are written with the inserts below;
+                #    nothing references a book_files row (spec 3.5), so the old ones just go.
+                conn.execute("DELETE FROM book_files WHERE book_path = ?", (old,))
+                # 4. Covers. Extraction gave the new path a locked slot 0 (its thumbnail) if
+                #    the folder has art. The old row's covers are the ones to keep (active flag,
+                #    user covers); the extraction-made rows only donate their thumbnail path.
+                new_rows = [dict(r) for r in conn.execute(
+                    "SELECT id, file_path, is_locked, is_active FROM book_covers "
+                    "WHERE book_path = ?", (new,))]
+                old_rows = [dict(r) for r in conn.execute(
+                    "SELECT id, file_path, is_locked, is_active FROM book_covers "
+                    "WHERE book_path = ?", (old,))]
+                if old_rows:
+                    new_thumb = next((r["file_path"] for r in new_rows if r["is_locked"]), None)
+                    conn.execute("DELETE FROM book_covers WHERE book_path = ?", (new,))
+                    for r in old_rows:
+                        old_fp = r["file_path"] or ""
+                        # A rename must not change the picture (Pryme, 2026-12-22: Doctor
+                        # Zhivago's locked cover went from thumbnails/<hash>.jpg, the art inside
+                        # the MP3s, to thumbnails_v2/<hash>.jpg, made from the folder's
+                        # cover.jpg). The new thumbnail replaces the locked one only when that
+                        # one is itself a current-scanner thumbnail (thumbnails_v2, made from
+                        # the same files in the same order) or its file is gone. A book added
+                        # before 89f0595 keeps its thumbnails/ file.
+                        take_new = (r["is_locked"] and new_thumb and new_thumb != old_fp
+                                    and ("thumbnails_v2" in old_fp or not os.path.exists(old_fp)))
+                        if take_new:
+                            if "thumbnails_v2" in old_fp:
+                                orphaned_thumbs.append(old_fp)
+                            path_now = new_thumb
+                        else:
+                            path_now = swap_prefix(r["file_path"], old, new)
+                        if r["is_active"] and path_now != r["file_path"]:
+                            cover_changes.append((new, path_now))
+                        conn.execute("UPDATE book_covers SET book_path = ?, file_path = ? "
+                                     "WHERE id = ?", (new, path_now, r["id"]))
+                    # A new thumbnail that wasn't taken is kept: books.cover_path points to it
+                    # (the upsert just wrote it), and get_all_cover_paths would otherwise
+                    # return a missing file (Pryme, 2026-12-22).
+                else:
+                    cover_changes += [(new, r["file_path"]) for r in new_rows if r["is_active"]]
+                # 5. The audit trail: a wrong relink can't be undone by a later scan.
+                conn.execute("INSERT INTO book_relinks (book_id, old_path, new_path, relinked_at) "
+                             "VALUES (?, ?, ?, ?)", (book_id, old, new, now))
+
+            self.upsert_books_batch(inserts, conn=conn)
+
+            for meta in [m for m, _ in relinks] + list(inserts):
+                files = meta.get("book_files")
+                if files is None:
+                    continue
+                conn.execute("DELETE FROM book_files WHERE book_path = ?", (meta["path"],))
+                conn.executemany(
+                    "INSERT INTO book_files (book_path, file_path, sort_order, duration_ms, "
+                    "cumulative_start_ms, title) VALUES (:book_path, :file_path, :sort_order, "
+                    ":duration_ms, :cumulative_start_ms, :title)",
+                    [{"book_path": meta["path"], **f} for f in files])
+
+            for path, fn in (convert or {}).items():
+                r = conn.execute("SELECT progress FROM books WHERE path = ?", (path,)).fetchone()
+                if r is not None and r[0]:
+                    conn.execute("UPDATE books SET progress = ? WHERE path = ?",
+                                 (fn(r[0]), path))
+
+            for new_path, old_id, reason in candidates:
+                r = conn.execute("SELECT id FROM books WHERE path = ?", (new_path,)).fetchone()
+                if r is None:
+                    continue
+                conn.execute(
+                    "INSERT OR IGNORE INTO book_copy_candidates "
+                    "(new_book_id, old_book_id, reason, created_at) VALUES (?, ?, ?, ?)",
+                    (r[0], old_id, reason, now))
+        return orphaned_thumbs, cover_changes
 
     def get_book(self, path):
         """Retrieves a single book's metadata by its path."""
@@ -402,6 +677,25 @@ class LibraryDB:
             cursor = conn.execute("SELECT * FROM books WHERE path = ?", (str(path),))
             row = cursor.fetchone()
             return Book.from_dict(dict(row)) if row else None
+
+    def get_book_by_id(self, book_id):
+        """Retrieves a single book by its id (any flags), or None."""
+        if book_id is None:
+            return None
+        with self._get_conn() as conn:
+            row = conn.execute("SELECT * FROM books WHERE id = ?", (int(book_id),)).fetchone()
+            return Book.from_dict(dict(row)) if row else None
+
+    def get_book_id(self, path) -> int | None:
+        """The id of the book at ``path`` (any flags), or None."""
+        with self._get_conn() as conn:
+            row = conn.execute("SELECT id FROM books WHERE path = ?", (str(path),)).fetchone()
+            return row[0] if row else None
+
+    def get_path_id_map(self) -> dict:
+        """Every books.path -> id, regardless of flags (for the config key migration)."""
+        with self._get_conn() as conn:
+            return {p: i for p, i in conn.execute("SELECT path, id FROM books")}
 
     def get_book_dict(self, book_path: str) -> dict | None:
         with self._get_conn() as conn:
@@ -424,6 +718,22 @@ class LibraryDB:
         with self._get_conn() as conn:
             cursor = conn.execute(f"SELECT * FROM books WHERE is_deleted = 0 AND is_excluded = 0 AND is_missing = 0 ORDER BY {sort_by}{collate} {order}")
             return [Book.from_dict(dict(row)) for row in cursor.fetchall()]
+
+    def get_visible_books_by_paths(self, paths) -> list:
+        """The visible books (not deleted, excluded or missing) among ``paths``, in one query
+        per 500 paths: the open Library's row-by-row update fetches only what a scan changed
+        (folder-watch spec 5.3), so its cost doesn't grow with the library."""
+        paths = [str(p) for p in paths]
+        books = []
+        with self._get_conn() as conn:
+            for i in range(0, len(paths), 500):
+                chunk = paths[i:i + 500]
+                marks = ",".join("?" * len(chunk))
+                rows = conn.execute(
+                    f"SELECT * FROM books WHERE path IN ({marks}) AND is_deleted = 0 "
+                    f"AND is_excluded = 0 AND is_missing = 0", chunk).fetchall()
+                books += [Book.from_dict(dict(r)) for r in rows]
+        return books
 
     def get_stats_history_only_books(self) -> list:
         """Books referenced by Stats period history (listening_sessions/book_events)
@@ -618,15 +928,82 @@ class LibraryDB:
             ).fetchall()
             return [row[0] for row in rows]
 
-    def set_metadata_locks(self, book_path: str, title: bool, author: bool, narrator: bool, year: bool) -> None:
-        """Updates all four metadata lock columns for the given book path."""
+    def set_metadata_locks(self, book_path: str, locked: bool) -> None:
+        """Locks or unlocks the book's title, author, narrator and year together (Pryme,
+        round G: all four or none). The four columns stay, so an older build can still
+        open the database; this is the only writer, so they never disagree."""
+        v = int(bool(locked))
         with self._get_conn() as conn:
             conn.execute(
-                """UPDATE books 
-                SET title_locked=?, author_locked=?, narrator_locked=?, year_locked=? 
-                WHERE path=?""",
-                (int(title), int(author), int(narrator), int(year), book_path)
-            )
+                "UPDATE books SET title_locked=?, author_locked=?, narrator_locked=?, "
+                "year_locked=? WHERE path=?", (v, v, v, v, book_path))
+
+    def get_file_notice(self, book_path: str) -> dict:
+        """{field: the file's value} for the fields whose notice bit is set (Plan_261224
+        section 5), {} if none. Year as text, as Book Detail shows it."""
+        with self._get_conn() as conn:
+            row = conn.execute(
+                "SELECT tag_notice, file_title, file_author, file_narrator, file_year "
+                "FROM books WHERE path=?", (book_path,)).fetchone()
+        if row is None or not row['tag_notice']:
+            return {}
+        out = {}
+        for field, bit in FILE_NOTICE_BITS.items():
+            value = row[f'file_{field}']
+            if row['tag_notice'] & bit and value is not None:
+                out[field] = str(value)
+        return out
+
+    def get_file_values(self, book_path: str) -> dict:
+        """{field: the file's value as last read} for all four fields, None where the read
+        found no tag (or the book isn't there). Year as an int."""
+        with self._get_conn() as conn:
+            row = conn.execute(
+                "SELECT file_title, file_author, file_narrator, file_year FROM books "
+                "WHERE path=?", (book_path,)).fetchone()
+        return {f: (row[f'file_{f}'] if row else None) for f in FILE_NOTICE_BITS}
+
+    def raise_tag_notice_fields(self, book_path: str, fields) -> None:
+        """The notice for these fields: Pryme saved his own text in a field whose file value
+        changed while he was editing it (round I item 1). His text stays; the file's waits."""
+        mask = 0
+        for f in fields:
+            mask |= FILE_NOTICE_BITS.get(f, 0)
+        if not mask:
+            return
+        with self._get_conn() as conn:
+            conn.execute("UPDATE books SET tag_notice = tag_notice | ? WHERE path=?",
+                         (mask, book_path))
+
+    def clear_tag_notice(self, book_path: str) -> None:
+        """No notice for this book until a tag changes again ("Keep mine", and after "Use
+        file's"). The file values stay: the next read with the same tags raises nothing."""
+        with self._get_conn() as conn:
+            conn.execute("UPDATE books SET tag_notice = 0 WHERE path=?", (book_path,))
+
+    def clear_tag_notice_fields(self, book_path: str, fields) -> None:
+        """Pryme answered the notice for these fields by editing them: their bits go; the
+        notice's other fields keep waiting (Plan_261224, round F item 1)."""
+        mask = 0
+        for f in fields:
+            mask |= FILE_NOTICE_BITS.get(f, 0)
+        if not mask:
+            return
+        with self._get_conn() as conn:
+            conn.execute("UPDATE books SET tag_notice = tag_notice & ~? WHERE path=?",
+                         (mask, book_path))
+
+    def settle_tag_notice(self, book_path: str) -> None:
+        """After Pryme saves a field or changes a lock: a field that is no longer locked, or
+        whose value now equals the file's, drops out of the notice (Plan_261224 section 5)."""
+        drops = []
+        for field, bit in FILE_NOTICE_BITS.items():
+            mine = "year" if field == "year" else f"TRIM(COALESCE({field}, ''))"
+            drops.append(f"(CASE WHEN NOT {field}_locked OR {mine} = file_{field} "
+                         f"THEN {bit} ELSE 0 END)")
+        with self._get_conn() as conn:
+            conn.execute(f"UPDATE books SET tag_notice = tag_notice & ~({' | '.join(drops)}) "
+                         "WHERE path=? AND tag_notice <> 0", (book_path,))
 
     def get_metadata_locks(self, book_path: str) -> dict:
         """Returns current lock states for a book. Defaults to all False if not found."""
@@ -683,16 +1060,17 @@ class LibraryDB:
                     else:
                         title, author = raw.strip(), ""
 
-                    # Respect lock flags — a user-edited (locked) title/author must
-                    # survive a naming-pattern re-parse, mirroring the CASE WHEN
-                    # guards in upsert_book/upsert_books_batch. folder_name_raw is
-                    # the raw source string (not user-editable metadata) so it
-                    # always re-stores. A book with only title_locked keeps its
-                    # title but gets a fresh author, and vice versa.
+                    # Respect the lock — a locked book keeps both its title and its
+                    # author through a naming-pattern re-parse (the four fields are
+                    # locked together, round G), mirroring the upserts' CASE WHEN
+                    # guards. folder_name_raw is the raw source string (not
+                    # user-editable metadata) so it always re-stores.
+                    locked = ("(title_locked OR author_locked OR narrator_locked "
+                              "OR year_locked)")
                     conn.execute(
                         "UPDATE books SET "
-                        "title  = CASE WHEN title_locked  THEN title  ELSE ? END, "
-                        "author = CASE WHEN author_locked THEN author ELSE ? END, "
+                        f"title  = CASE WHEN {locked} THEN title  ELSE ? END, "
+                        f"author = CASE WHEN {locked} THEN author ELSE ? END, "
                         "folder_name_raw = ? "
                         "WHERE id = ?",
                         (title, author, raw, row["id"])
@@ -899,7 +1277,9 @@ class LibraryDB:
             agg = conn.execute("""
                 SELECT
                     COUNT(*) as total_sessions,
-                    COUNT(DISTINCT book_path) as books_started,
+                    -- By book_id (2026-11-18), the path only for any pre-migration row
+                    -- that never got an id.
+                    COUNT(DISTINCT COALESCE(book_id, book_path)) as books_started,
                     SUM(COALESCE(listened_seconds, (julianday(session_end) - julianday(session_start)) * 86400)) as total_seconds,
                     AVG(COALESCE(listened_seconds, (julianday(session_end) - julianday(session_start)) * 86400)) as avg_seconds
                 FROM listening_sessions
@@ -931,7 +1311,7 @@ class LibraryDB:
             # finishes count. Unfenced by soft-delete flags, matching every other
             # query in this method — see CLAUDE.md's stats-query rule.
             finished = conn.execute("""
-                SELECT COUNT(DISTINCT book_path) as n FROM book_events WHERE event_type = 'finished'
+                SELECT COUNT(DISTINCT COALESCE(book_id, book_path)) as n FROM book_events WHERE event_type = 'finished'
             """).fetchone()
 
             # Sprint stats — separate scalar queries against sprint_attempts/
@@ -1484,10 +1864,19 @@ class LibraryDB:
         if not tag:
             return "empty"
         with self._get_conn() as conn:
-            count = conn.execute(
-                "SELECT COUNT(*) FROM book_tags WHERE book_path=?",
-                (book_path,)
-            ).fetchone()[0]
+            if book_id is None:
+                row = conn.execute("SELECT id FROM books WHERE path = ?", (book_path,)).fetchone()
+                book_id = row[0] if row else None
+            # Per-book limit counted by book_id (2026-11-18); by path only when the book has
+            # no row, which the tag UI never reaches.
+            if book_id is not None:
+                count = conn.execute(
+                    "SELECT COUNT(*) FROM book_tags WHERE book_id=?", (book_id,)
+                ).fetchone()[0]
+            else:
+                count = conn.execute(
+                    "SELECT COUNT(*) FROM book_tags WHERE book_path=?", (book_path,)
+                ).fetchone()[0]
             if count >= 5:
                 return "book_limit"
             # Only enforce global limit for new tags not already in use
@@ -1635,10 +2024,14 @@ class LibraryDB:
         return [dict(r) for r in rows]
 
     def get_paths_for_tag_prefix(self, prefix: str) -> set[str]:
-        """Returns the set of book paths that have any tag starting with prefix."""
+        """Returns the set of book paths that have any tag starting with prefix.
+
+        The path is read from the book's own row via book_id (2026-11-18), not from
+        book_tags.book_path, so it is always the book's current path."""
         with self._get_conn() as conn:
             rows = conn.execute(
-                "SELECT DISTINCT book_path FROM book_tags WHERE tag LIKE ?",
+                "SELECT DISTINCT b.path FROM book_tags bt JOIN books b ON b.id = bt.book_id "
+                "WHERE bt.tag LIKE ?",
                 (f"{prefix}%",)
             ).fetchall()
         return {r[0] for r in rows}
@@ -1838,6 +2231,111 @@ class LibraryDB:
                 "UPDATE books SET is_missing = 1 WHERE path = ?",
                 [(p,) for p in paths]
             )
+
+    # A readable fingerprint in SQL: what scanner.is_readable_sig says in Python (non-empty,
+    # without the "!" mark of a book whose files couldn't all be read).
+    _READABLE_SIG_SQL = ("content_sig IS NOT NULL AND content_sig <> '' "
+                         "AND substr(content_sig, 1, 1) <> '!'")
+
+    def get_content_sig_map(self, paths) -> dict:
+        """path -> content_sig for the given paths whose fingerprint is readable ("", NULL
+        and a "!"-marked value are not). Used by the small scan to spot a renamed folder
+        and a flagged book back unchanged."""
+        wanted = set(paths)
+        if not wanted:
+            return {}
+        with self._get_conn() as conn:
+            rows = conn.execute("SELECT path, content_sig FROM books WHERE "
+                                + self._READABLE_SIG_SQL).fetchall()
+        return {p: s for p, s in rows if p in wanted}
+
+    def get_content_shape_map(self, paths) -> dict:
+        """path -> content_shape for the given paths with a readable fingerprint and a
+        shape: get_content_sig_map's twin for a clock-shifted folder (Plan_261223 4)."""
+        wanted = set(paths)
+        if not wanted:
+            return {}
+        with self._get_conn() as conn:
+            rows = conn.execute("SELECT path, content_shape FROM books WHERE content_shape "
+                                "IS NOT NULL AND " + self._READABLE_SIG_SQL).fetchall()
+        return {p: s for p, s in rows if p in wanted}
+
+    def get_fingerprint_rows(self, locations=None, paths=None) -> list:
+        """[{id, path, content_sig, content_shape, last_played}] of every book that is not
+        deleted or missing, for the change check (Plan_261223 section 1). Excluded books
+        are included: a re-read keeps them excluded. ``locations``: only those under them;
+        ``paths``: only those books."""
+        sql = ("SELECT id, path, content_sig, content_shape, last_played FROM books "
+               "WHERE is_deleted = 0 AND is_missing = 0")
+        args = ()
+        if paths is not None:
+            paths = list(paths)
+            if not paths:
+                return []
+            sql += f" AND path IN ({','.join('?' * len(paths))})"
+            args = tuple(paths)
+        with self._get_conn() as conn:
+            rows = conn.execute(sql, args).fetchall()
+        out = [dict(r) for r in rows]
+        if locations is not None:
+            prefixes = [loc if loc.endswith(os.sep) else loc + os.sep for loc in locations]
+            out = [r for r in out if any(r["path"].startswith(p) for p in prefixes)]
+        return out
+
+    def get_fingerprint_page(self, after, limit) -> list:
+        """The rows get_fingerprint_rows() returns, ``limit`` at a time in path order, those
+        after ``after`` ("" for the first page): a pass is built in slices (round H)."""
+        with self._get_conn() as conn:
+            rows = conn.execute(
+                "SELECT id, path, content_sig, content_shape, last_played FROM books "
+                "WHERE is_deleted = 0 AND is_missing = 0 AND path > ? ORDER BY path LIMIT ?",
+                (after, limit)).fetchall()
+        return [dict(r) for r in rows]
+
+    def set_fingerprints(self, rows) -> None:
+        """[(path, content_sig, content_shape)] or [(path, content_sig, content_shape,
+        expected)]: rewrite stored fingerprints without a re-read (a clock shift on a FAT
+        drive, or a shape seeded for an unchanged book). With ``expected``, only a row
+        whose content_sig is still that value is changed, so a re-read that landed after
+        the check isn't overwritten."""
+        if not rows:
+            return
+        plain = [(r[1], r[2], r[0]) for r in rows if len(r) == 3]
+        guarded = [(r[1], r[2], r[0], r[3]) for r in rows if len(r) == 4]
+        with self._get_conn() as conn:
+            if plain:
+                conn.executemany("UPDATE books SET content_sig = ?, content_shape = ? "
+                                 "WHERE path = ?", plain)
+            if guarded:
+                conn.executemany("UPDATE books SET content_sig = ?, content_shape = ? "
+                                 "WHERE path = ? AND content_sig IS ?", guarded)
+
+    def get_missing_book_paths(self) -> set:
+        """Paths of books flagged is_missing=1, regardless of the other flags.
+        The scanner re-reads any of these whose folder it finds again (a normal
+        scan otherwise skips known paths): the upsert clears the flag and the
+        extraction rebuilds book_files, so a book flagged because one of its files
+        vanished doesn't come back with that file still listed. Called from the
+        scanner worker thread."""
+        with self._get_conn() as conn:
+            rows = conn.execute("SELECT path FROM books WHERE is_missing = 1").fetchall()
+        return {r[0] for r in rows}
+
+    def get_layout_sources(self, paths) -> dict:
+        """{path: (duration, book_files rows)} for the given book paths that have a books
+        row, in one connection (a forced Rescan asks for every book). Rows as get_book_files
+        returns them."""
+        out = {}
+        with self._get_conn() as conn:
+            for path in paths:
+                r = conn.execute("SELECT duration FROM books WHERE path = ?", (path,)).fetchone()
+                if r is None:
+                    continue
+                rows = conn.execute(
+                    "SELECT file_path, sort_order, duration_ms, cumulative_start_ms, title "
+                    "FROM book_files WHERE book_path = ? ORDER BY sort_order", (path,)).fetchall()
+                out[path] = (r[0], [dict(x) for x in rows])
+        return out
 
     def get_book_files(self, book_path: str) -> list[dict]:
         """

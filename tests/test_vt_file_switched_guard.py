@@ -42,6 +42,9 @@ class _FakePlayer:
 class _FakeMW:
     def __init__(self, *, is_seeking, seek_target):
         self.player = _FakePlayer(is_seeking, seek_target)
+        # Read since 2026-12-22: a reload after a failed open counts as done at the first
+        # file_switched of a multi-file book (folder-watch spec 5.0). None: no reload.
+        self._reload_pending = None
 
 
 def test_clears_is_seeking_when_no_seek_pending():

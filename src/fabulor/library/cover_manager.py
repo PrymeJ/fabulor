@@ -10,6 +10,20 @@ def get_covers_dir() -> Path:
     return COVERS_DIR
 
 
+def unused_cover_path(book_hash: str, slot_index: int) -> Path:
+    """A filename in the covers dir that no file uses: ``<hash>_<slot>.jpg``, else
+    ``<hash>_<slot>_2.jpg`` and so on. The hash is of the book's path when the cover was
+    added; after a rename the old name stays in use, so a different book that later sits at
+    that path must not reuse it and overwrite the first book's picture (2026-12-22)."""
+    covers = get_covers_dir()
+    candidate = covers / f"{book_hash}_{slot_index}.jpg"
+    n = 2
+    while candidate.exists():
+        candidate = covers / f"{book_hash}_{slot_index}_{n}.jpg"
+        n += 1
+    return candidate
+
+
 def save_cover_image(book_hash: str, slot_index: int, source_path: str) -> str | None:
     """
     Copies source image into the covers data dir.
@@ -17,7 +31,7 @@ def save_cover_image(book_hash: str, slot_index: int, source_path: str) -> str |
     Slot index 1–3 (slot 0 is scanner-managed).
     """
     try:
-        dest = get_covers_dir() / f"{book_hash}_{slot_index}.jpg"
+        dest = unused_cover_path(book_hash, slot_index)
         shutil.copy2(source_path, dest)
         return str(dest)
     except Exception:
