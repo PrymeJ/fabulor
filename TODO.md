@@ -1064,7 +1064,7 @@ isolation.
 
 ### Volume / transport UI
 - [2026-11-16] Play silently does nothing after the audio server restarts (lost audio stream, no warning)
-- [2026-12-28] Earbud gestures: built on `feature/earbud-gestures`; waiting for a test with the real earbuds
+- [2026-12-28] Earbud gestures: done on Linux; a Windows version and two small extras left
 - [2026-12-25] Mini player: fold the window to a small strip — feature, low priority, not started
 
 ### Misc UI polish
