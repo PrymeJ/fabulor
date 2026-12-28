@@ -1,6 +1,6 @@
-## Session Summary — 2026-12-28 Session 8 — a missing book copied back returns by itself
+## Session Summary — 2026-12-28 Session 9 — a missing book copied back returns by itself
 
-Branch `fix/watch-returning-missing-book`, not merged.
+Branch `fix/watch-returning-missing-book`; live checks passed (Pryme), merged to `main` 2026-12-29.
 
 - **Bug (Pryme):** a book flagged missing and copied back from another drive (Dolphin) stayed
   missing until a Rescan.
@@ -24,6 +24,27 @@ Branch `fix/watch-returning-missing-book`, not merged.
   that stay afterwards are not held by Fabulor.
 - **Side effect:** a Rescan counts such a folder as still being copied, which is also what it says
   for up to 30 minutes about a missing book whose folder was only emptied.
+
+## Session Summary — 2026-12-28 Session 8 — carousel blur when the playing book is removed
+
+Branch `fix/carousel-blur-after-removal` (`cc228c9`); live checks passed (Pryme), merged to `main`
+2026-12-29.
+
+- **Bug (TODO, 2026-09-17):** with Frosty on and a panel open, removing the playing book left the
+  no-book carousel half frozen and half unblurred. Two separate causes, told apart by patching one
+  at a time:
+  - **Frozen part:** `force_refresh_now` grabbed the old transport-bar area again although the
+    controls had just been hidden, so a picture of the carousel stayed on top of it. It now works
+    the area out again from the controls still visible, moves the overlay to match, and hides it if
+    nothing is left (at volume 0 the mute icon is still there).
+  - **Unblurred part:** the carousel's clip was read while the carousel was off-screen or part-way
+    in. It is read again when its slide-in ends.
+- **No clip for a panel sliding in or out**, including the re-clip in `_on_book_removed`.
+- **Book Detail closing after a removal** keeps the blur at full strength: `d52be3a`'s ramp from
+  zero is gone, and the clip follows the panel under Book Detail.
+- **August's "garbled backdrop" entry stays open:** its cause is still unconfirmed. The code from
+  before `63838bc` wasn't tested.
+- `panels.md` now loads with `app.py` too. Tests: `tests/test_realapp_carousel_blur.py`.
 
 ## Session Summary — 2026-12-28 Session 7 — rules load with the code they protect
 

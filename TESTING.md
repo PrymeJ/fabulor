@@ -1,3 +1,15 @@
+## Carousel blur when the playing book is removed — 2026-12-28 Session 8 — passed, Pryme, 2026-12-29
+
+Frosty backdrop, a multi-file book playing. Pryme reported the live checks passed as a whole, not
+line by line; these are the cases the fix covers.
+
+- [x] Stats or Speed open, delete the book's folder, wait until its next file is needed: the book
+      unloads, and the carousel behind the panel is blurred and scrolling over its full height.
+- [x] The same at volume 0: only the mute icon's area is left of the transport bar.
+- [x] Exclude the playing book from Book Detail over Stats, then close Book Detail: the blur stays at
+      full strength while it slides away, and the strip beside Stats stays sharp.
+- [x] Remove the book while the panel slides out: the main window ends up sharp.
+
 ## Earbud gestures and media keys — 2026-12-28 Session 6 — passed, Pryme, 2026-12-28
 
 Start the app from the branch first. Double tap = Next, triple tap = Previous in Galaxy Buds Manager.

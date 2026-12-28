@@ -5,6 +5,24 @@ list scannable. Kept, not deleted, per the project's normal practice of not thro
 that isn't fully duplicated in NOTES.md/SESSION.md/a commit message. Order is the same relative
 order these entries had in TODO.md before the split (2026-07-30).
 
+- [2026-12-29, DONE] Carousel blur after the playing book is removed. The entry as it stood:
+  - [2026-09-17] BUG, visual, minor: the no-book carousel's blur shows half-static/half-scrolling
+    when the currently-active book is deleted. **Reproduced and fixed 2026-12-28 (`cc228c9`),
+    live-checked by Pryme and merged to `main` 2026-12-29.**
+    - Repro: Frosty, a multi-file book playing, Stats or Speed open; delete the book's folder. It
+      plays on until its next file is needed, then unloads under the open panel.
+    - Frozen lower part: `TransportBarBlurOverlay.force_refresh_now` grabbed the old transport-bar
+      rect again although the controls had just been hidden, so a picture of the carousel stayed on
+      top of it. It now recomputes the rect (at volume 0 the mute icon is still there).
+    - Unblurred upper part: the carousel's clip was read while it was off-screen, or part-way in
+      when a panel was opening. It is now read again when its slide ends, and no clip is set for a
+      panel that is sliding in or out.
+    - Folder back while the panel was still open: the book returned, the stale half stayed until the
+      panel closed. A panel closed and reopened, or the book played again, was always clean.
+    - Overlap with "Garbled backdrop after excluding the playing book from Book Detail" in TODO.md (its
+      August cause is still unconfirmed): the same function and the same carousel clip, reached without Book Detail. See the note there.
+    - Tests: `tests/test_realapp_carousel_blur.py`.
+
 - [2026-12-28, DONE] Earbud gestures tested by Pryme and merged. The entry as it stood:
   - **[2026-12-28] Earbud gestures: test with the real earbuds, then merge.** Built on
     `feature/earbud-gestures`; checks in TESTING.md, most passed. Still open:
