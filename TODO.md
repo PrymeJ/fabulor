@@ -1144,7 +1144,9 @@ isolation.
   - Triple tap (previous track): rewind.
   - Double tap on the earbud's edge changes the volume by itself; nothing to build.
   - First version: controls only, no cover, title or position for KDE's media widget.
-  - Open: whether skip and rewind use the regular skip length or the long skip.
+  - Skip and rewind use the regular skip length by default.
+  - Settings > Controls has space for a few options (Pryme). Which ones isn't settled; suggested:
+    one row for what double and triple tap do, Skip (default) / Long skip / Chapter.
 
   **First step:** confirm that the three commands reach the desktop over MPRIS.
 
