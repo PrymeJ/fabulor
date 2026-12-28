@@ -74,7 +74,7 @@ Newest entries at the top within each section, matching SESSION.md/NOTES.md conv
 
 ## Code structure / drift risk
 
-- **`day_start_hour` date adjustment has no named helper** — `(datetime.now() - timedelta(hours=N)).date()` duplicated identically at 5 call sites (`db.py:784`, `db.py:1031`, `app.py:320`, `stats_panel.py:2615`, `stats_panel.py:2628`). Candidate for extraction to `_adjusted_today(day_start_hour)` when any site next needs touching. See CLAUDE.md "Pending / Known Debt".
+- **`day_start_hour` date adjustment has no named helper** — `(datetime.now() - timedelta(hours=N)).date()` written out in `db.py`, `app.py` and `stats_panel.py`. Candidate for extraction to `_adjusted_today(day_start_hour)` when any site next needs touching. See CLAUDE.md "Pending / Known Debt".
 - **`path_to_index()` lives on `LibraryPanel`, not `BookModel`** — noted as a location quirk, not yet a problem. See CLAUDE.md "Pending / Known Debt".
 - **`library_panel_animation.finished` duplicate connection risk** — `_start_library_entry`/`_close_library_flow` (panels.py) connect `finished` with no guard against double-connection if called twice before the animation completes. Low frequency (most paths already guarded). See NOTES.md "`library_panel_animation.finished` duplicate connection risk".
 

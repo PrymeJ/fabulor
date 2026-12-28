@@ -17,6 +17,12 @@ real earbuds (TESTING.md).
 - `player.py` is untouched. Tests: `tests/test_media_controls.py`, on a private bus. Also run in the
   real app (offscreen, scratch library) with the calls KDE sends.
 - Full suite on the branch: 1987 passed, 2 skipped, 0 failed.
+- **First live test: the taps went to the phone** (KDE Connect's players). They did reach the
+  computer; Fabulor's D-Bus replies were wrapped in one list too many (`createReply([value])` sends
+  the list itself), KDE couldn't read them and skipped Fabulor. The probe's output showed it and it
+  was missed, because the test looked for substrings. Fixed in `_reply()`; the test now compares
+  whole lines.
+- The outdated passages found by the split are corrected. The seeking rules stay in CLAUDE.md.
 
 ## Session Summary — 2026-12-28 Session 5 — CLAUDE.md split
 
@@ -30,7 +36,7 @@ Branch `docs/split-claude-md`. Docs only, no code changed.
   passages with rules stated nowhere else are also in the rule files.
 - **Kept in full:** the general rules, debugging discipline, and the mpv, player and seeking rules.
 - **Text moved, not rewritten.** A script compared it with the old file: no line lost, every rule still whole.
-  Outdated passages found on the way are listed in TODO.md.
+  Outdated passages found on the way were corrected in Session 6.
 - **Loading tested** with separate Claude sessions, one source file each: 10 of 10 loaded exactly the
   expected rule files. The Read tool always loads them, and so does a simple shell command on one
   file. A script edit, a recursive or multi-file grep and a chained command do not, so CLAUDE.md says

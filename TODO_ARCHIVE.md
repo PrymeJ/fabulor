@@ -5,6 +5,28 @@ list scannable. Kept, not deleted, per the project's normal practice of not thro
 that isn't fully duplicated in NOTES.md/SESSION.md/a commit message. Order is the same relative
 order these entries had in TODO.md before the split (2026-07-30).
 
+- [2026-12-28, DONE] Outdated passages corrected (Pryme's OK). The entry as it stood:
+  - [2026-12-28] Outdated or contradictory text found while splitting CLAUDE.md. Moved as it stood, not
+    corrected; each point was checked against the code. Pryme decides what to correct.
+    - WHATS_BUILT.md, Chapter list overlay: says a click on an embedded M4B uses native
+      `chapter = idx`. It uses `Player.activate_chapter_index`, and the rule in CLAUDE.md forbids the
+      native way. The most harmful one: following it brings an old freeze back.
+    - WHATS_BUILT.md, Wheel zones: chapter slider step `chap_dur × 0.05`; the code has 0.10.
+    - WHATS_BUILT.md, Logging: "no call sites yet", "silent". There are well over 100 logging calls.
+    - WHATS_BUILT.md, Scanner: 226×344 thumbnails; the code makes 320×480.
+    - WHATS_BUILT.md, Book Detail: four tabs; there are five (EQ).
+    - WHATS_BUILT.md, Audio tab: describes normalisation; the equalizer replaced it.
+    - `.claude/rules/database.md`: `get_visible_book_count()` is quoted without `is_missing = 0`.
+    - `.claude/rules/themes.md`: the swatch hover delay is given as 80 ms; it is 150.
+    - CLAUDE.md, Files and Responsibilities: seven files are missing (`library/open_check.py`,
+      `library/open_retry.py`, `library/relink.py`, `ui/focus_marker.py`, `ui/no_focus_rect_style.py`,
+      `ui/ramp_highlight_fade.py`, `ui/rescan_banner.py`).
+    - CLAUDE.md, line numbers that moved: `setFixedSize` (app.py:379) and the five `day_start_hour`
+      places under Pending / Known Debt.
+- [2026-12-28, DECIDED: no] The seeking rules stay in CLAUDE.md (Pryme). The entry as it stood:
+  - [2026-12-28] CLAUDE.md could shrink from 111 to about 68 KB: move the player and seeking rules
+    (43 KB) to a rule file that loads with `player.py` and `app.py`. Left in place on purpose, because a
+    script edit or a multi-file grep doesn't load rule files and these rules guard the riskiest code.
 - [2026-12-28, BUILT on `feature/earbud-gestures`] Earbud gestures and media keys. The entry as it stood:
   - **[2026-12-21] Earbud gestures and media keys via MPRIS — feature, not designed.** Pryme asked
     whether earbud gestures (double tap → skip forward, triple tap → rewind) could control Fabulor.

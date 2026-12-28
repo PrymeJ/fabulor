@@ -126,8 +126,8 @@ silently never convert into an applied preview (confirmed live 2026-07-22: a gen
 the time, `pool_container.leaveEvent` were bare `lambda _: mw.theme_manager._on_theme_unhovered()`
 lambdas with no equivalent of `ThemeItem`'s own `_last_leave_was_synthetic` suppression (see the
 2026-07-21 heartbeat fix above), so a grab-fired synthetic leave called
-`_hover_debounce_timer.stop()` unconditionally. A grab tick landing inside the swatch's 80ms
-`_HOVER_DEBOUNCE_MS` window — likely at that cadence — killed the debounce before it could fire.
+`_hover_debounce_timer.stop()` unconditionally. A grab tick landing inside the swatch's
+`_HOVER_DEBOUNCE_MS` window (80ms then, 150ms now) — likely at that cadence — killed the debounce before it could fire.
 
 Fixing only the OUTER container was insufficient, confirmed live rather than assumed from the shared
 lambda shape: a caller-identifying trace showed 133 of 134 calls in one hover session came from
@@ -150,7 +150,7 @@ attempts shipped a regression:
 2. Position vs. the last LEAVE (rolling reference) — consecutive synthetic leaves are ~65ms apart,
    so a cursor merely MOVING ACROSS the swatch area travels 4-14px between them, past the jitter
    threshold. Every one read as genuine, and `_on_theme_unhovered`'s `_hover_debounce_timer.stop()`
-   killed the 80ms debounce ~15x/sec — previews never fired while the cursor was in motion. That is
+   killed the debounce (80ms then) ~15x/sec — previews never fired while the cursor was in motion. That is
    consequence 1's bug, reopened by a different route.
 
 Both share one root error: inferring "did the user leave?" from cursor deltas when the widget's own
