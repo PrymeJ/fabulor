@@ -5,6 +5,9 @@
 - [ ] Frosty backdrop. Book Detail over Stats, then over Tags: close it and click the cover or press
       play right away. Everything closes and the main window is sharp.
 - [ ] Close Book Detail over Stats and don't click: Stats still has its blur behind it.
+- [ ] Open Sprint and press the Speed button: Sprint closes, Speed opens, other panels still open.
+- [ ] Frosty. Close Settings and click another tab while it slides out: the main window is sharp.
+      Open Settings again: that tab is showing, with its blur.
 
 ## Launch small scan, relinked cover, failed-seek bar — 2026-12-23 Session 1
 

@@ -26,9 +26,10 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
     Settings close by some path other than the debounce. The backstop held, but find the path.
   See `review/Spec_261030_settings_close_hover_leak.md`.
   - `BLUR-WITHOUT-PANEL`: everything had settled with no panel open, but the blur was still up.
-    `PanelManager._clear_blur_without_panel` cleared it. The one known route is fixed
-    (2026-12-28, see "Transport-bar blur got visibly stuck" below), so a line here means there
-    is another: note the time and read `fabulor.log*` before it rotates.
+    `PanelManager._clear_blur_without_panel` cleared it. The three known routes are fixed
+    (2026-12-28: see "Transport-bar blur got visibly stuck" below, and SESSION.md for a Settings
+    tab clicked during the close and Book Detail over a closing panel), so a line here means
+    there is another: note the time and read `fabulor.log*` before it rotates.
   When adding a new tripwire, add its tag here.
 
 ### Book watching: leftovers after the merge of 2026-12-28
@@ -474,8 +475,8 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
   - Fixed: a panel on its way out gets no blur back. `BLUR-WITHOUT-PANEL` in `TRIPWIRES.txt`
     records and clears any other route.
 - [2026-12-28] The harness asked for below exists: `tests/test_realapp_click_races.py` (right clicks
-  while each panel slides in; cover, beside, right click and Space while each slides out; Book
-  Detail over Stats and Tags).
+  while each panel slides in; cover, beside, right click and Space while each slides out, and
+  from the very start of both slides; Book Detail over Stats and Tags; Settings tabs).
 - Original entry:
 - [2026-09-23] Pryme's own report, verbatim: "I was trying to open Settings or the Library, my
   finger slipped and I pressed right click too fast by mistake. Blur got stuck in the background. I
@@ -502,14 +503,6 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
     check whether it's a gap in that gate specifically, or something in `transport_bar_blur.py`'s
     own hide/show/grab sequence racing against a panel teardown that the gate doesn't cover.
   - No repro yet. Do not schedule fix work until one exists. (Superseded 2026-12-28, see above.)
-
-### The Speed button with Sprint open breaks every panel until a restart
-- [2026-12-28] Found by reading, then confirmed in the real app (offscreen): `switch_to_speed_panel`
-  (`ui/panels.py`) has no `"sprint"` entry in its `closer` table, so the click raises
-  `KeyError('sprint')` after `_pending_panel_open` was set to `"speed"`. Nothing clears that, so
-  `is_overlay_open_or_committed()` stays True and no panel opens again. Older than the click-race
-  fixes. Likely fix: add `"sprint": self._close_sprint_flow`; a test over every `_CLOSE_ANIMS` key
-  would have caught it.
 
 ### General app sluggishness — intermittent stutter, cause NOT found despite four measurement approaches and a two-month bisect
 - [2026-09-22/23] Superseded both of this section's prior entries ("Transport-bar blur's
