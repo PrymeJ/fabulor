@@ -17945,6 +17945,650 @@ The condition `state["mode"] == "empty" or not state["has_indexed_books"]` conta
 
 ---
 
+## CLAUDE.md changelog tail, extracted 2026-12-28
+
+All update entries that were left at the end of CLAUDE.md (2026-09-04 to 2026-11-16), word for word.
+The entries that held rules stated nowhere else are also in `.claude/rules/` (`keyboard-focus.md`,
+`keyboard-marker.md`, `settings-panel.md`).
+
+*Reorganization note (2026-07-13): the "Critical Architecture Rules" section was restructured to remove repetition — it previously existed as two passes (a full-prose section and a later condensed second pass covering many of the same rules). The two were merged: rules that appeared in both now appear once, under whichever fact they share, with no information dropped. Rules unique to either pass are unchanged. See the note directly under the "Critical Architecture Rules" heading for detail.*
+
+*Last updated: 2026-11-16 Session 1 — Tooltips moved in-window (`ui/app_tooltip.py`): Qt's popup
+spilled past the window and can't be moved back on Wayland, and never appeared inside panels with
+the blur grab running. New rule "DO NOT show a tooltip in the main window with `QToolTip`". Tag
+list hover dead after reopening Tags with a tag open: fixed in `refresh()`. Audio-server-restart
+silent play logged in TODO. See SESSION.md.*
+
+*Previously: 2026-11-09 Session 1 — Book Detail's play button and `P` key (Stats/Tags
+context): `BookSwitchState.waits_for_panels` and `_on_panels_cleared_for_switch` let a load end the
+switch deadzone without a Library slide (see the book-switch state machine rule). TODO and triage
+page staleness pass; restart icon outline halved. See SESSION.md.*
+
+*Previously: 2026-11-02 Session 1 — mute/unmute animate (drain/fill + bar fade), survive
+spamming `m`, and stay clean during a theme fade: `vol_stack` is punched out of the fade overlay
+with `_CrossfadeBacking` behind it, and theme rotation and the deferred panel restyle wait for a
+volume transition. New Debugging-discipline bullet on backing a punch-out. 2026-10-30 Session 5:
+the SQLite 3.51.0 startup deadlock, the Excluded Books box restyle. See SESSION.md.*
+
+*Previously: 2026-10-30 Session 4 — the Settings-close hover-preview leak fixed
+(`settings_accepts_hover_preview` gates `_fire_pending_hover` and hover calls in
+`_on_theme_changed`); new Debugging-discipline bullet on `_is_closing` being True during an open
+slide; the sidebar-over-panel race fixed; caught races recorded in an untracked `TRIPWIRES.txt`.
+See SESSION.md.*
+
+*Previously: 2026-10-30 Session 3 — streak and library colors tuned for every theme (theme dicts
+now in docstring order, hex uppercase); eight themes got library colors (The Color Purple's
+library keys in `_NO_BASE_INHERIT_KEYS`), Slow Regard copper; List hover boost and fixed-length
+trail; Book Detail's stats rows laid out before the slide-in grab. Sidebar-over-panel race traced,
+logged in TODO. See SESSION.md.*
+
+*Previously: 2026-10-30 Session 2 — Timeline streak grid: six optional color keys
+(`streak_grid_outline`/`streak_grid_dot` renamed to `longest_streak_cell`/`regular_streak_dot`),
+L*-based fallbacks, and days before the first listening day faded to near-background. Tests
+isolated from the real config (the "Library switches to List by itself" cause). The Settings-close
+hover-preview leak logged in TODO.md as blocking, not fixed. See SESSION.md.*
+
+*Previously: 2026-10-30 Session 1 — Library "Last added" sort (`l`, closed box reads "Added") on
+the existing `books.date_added`; Book Detail Stats gains an Added row and hides rows that don't
+apply, merging Added · Started for finished books. See SESSION.md.*
+
+*Previously: 2026-10-28 Session 1 — placeholder title/author colours (`themes.placeholder_colors`,
+optional `placeholder_title`/`placeholder_author` keys, 18 themes set them) and repaint after a Book
+Detail metadata edit; branch merged (`1e4fd33`). TESTING.md trimmed to headings and checks. Book
+Detail: empty narrator/year clickable, year field sized to its longest value. See SESSION.md.*
+
+*Previously: 2026-10-27 Session 1 — the no-cover placeholder now paints the
+title (François One, 1-2 lines) and author (Saira Semi Condensed ExtraBold, 14px, all caps) under
+the logo. Versa, the author font in Pryme's mockup, was dropped because its license forbids
+redistributing the file. Per-string font chains: author Saira → Exo 2 ExtraBold (Cyrillic) → Roboto
+Black 13px (Greek), title François One → Roboto Medium. Author spacing is 0.5px and tightens to 0
+only if that fits the whole name. Greek all-caps drops accents. See NOTES.md 2026-10-27 and the
+new Qt-font Debugging discipline bullet.*
+
+*Previously: 2026-10-20 Session 1 — Book Detail's backdrop grab stopped hiding the panel
+(`exclude_by_move`), and its grab gates became Frosty-only. Fixes edits reverting, tag suggestions
+closing and the exclusion confirm self-dismissing every ~10s in Frosty/Opaque. See the "DO NOT hide
+Book Detail to grab its backdrop" rule.*
+
+*Previously: 2026-09-19 Session 2 — Book Detail's Tags tab tag chip grid gained full keyboard
+navigation (design settled in TODO.md the same day, implemented directly against it): Down
+enters the grid at the first chip; Left/Right wrap reading-order across rows, Up/Down move
+column-aware (clamped to shorter rows), both derived from real `FlowLayout` geometry rather than
+a bin-packing cache; the tag-add text field stays Tab-only, never arrow-reachable; Right/Down off
+the last chip reaches "Tag management" (Up/Left returns); Del removes the selected tag via the
+same call the mouse's × uses; Space/Enter filters via the same signal and inert-tag check a mouse
+click uses; digits 1-5 jump to a chip. A real mechanism problem was caught before shipping:
+`BookDetailPanel.keyPressEvent` only fires while the PANEL ITSELF holds real Qt focus (this class
+never uses Qt's native per-widget focus/Tab order), so granting "Tag management" real focus (the
+original plan) would have silently killed all further keyboard dispatch — fixed with a plain
+virtual-cursor flag instead, same shape as the chip-selection index. Neither the chip grid nor
+"Tag management" can use the traveling marker (neither holds real focus, so the marker has
+nothing to trace) — found live right after first shipping, fixed with a dedicated QSS
+keyboard-selected fill, the same structural answer the Themes swatch grid already uses for the
+identical gap. New `tests/test_book_detail_tag_chips_keys.py` (22 tests) against real multi-row
+`FlowLayout` geometry — a first draft's zero-size test chips would have silently made every
+multi-row test meaningless, caught before commit by inspecting real chip geometry rather than
+trusting green tests alone. Live-verified by Pryme. Commit `1a268a7`.
+
+*Previously: 2026-09-19 Session 1 — EQ/balance sliders got gradient fills, replacing the flat
+fill color (`ClickSlider.gradient_style`, a `_center_fill_brush` helper returning a
+`QLinearGradient` anchored to the slider's PHYSICAL edges rather than the current fill boundary —
+anchoring to the fill boundary instead would compress the whole dark-to-bright range into whatever
+short strip is drawn, flashing full brightness at even a 1px deflection, which is exactly the
+"single fill color that changes with the level" look this was built to avoid). Balance is
+symmetric (brighter toward either edge, darker toward center); EQ is directional (right = boost =
+brighter, left = cut = darker — deliberately not mirror images), both tunable via one
+`_GRADIENT_STOPS` table. Audio tab reordered (Voice boost / Stereo-Mono / Channel swap / Equalizer
+/ L/R balance — EQ deliberately not first, to keep Voice boost one keypress from the tab's top);
+EQ sliders now full-width, balance stays a shorter fixed width so it doesn't blend into the cover
+art. Two real bugs found while polishing (not design requests): the 5 EQ rows were unreachable by
+arrow-key Up/Down (a `QVBoxLayout` wrapper invisible to `panels.settings_tab_button_rows()`'s
+single-level walk — flattened to match every other row's shape), and none of the 6 Audio sliders
+had mouse-wheel support (`ClickSlider.wheel_step`, opt-in so the three transport sliders' own
+wheel handling in `MainWindow.wheelEvent` isn't disturbed). A third gap, found investigating how
+sliders should read under the "fill highlight" keyboard-nav style, turned out to be "nothing at
+all" (the QSS-only fill can't match a custom-painted widget) — sliders were first given the
+traveling marker as a fallback under both styles (SUPERSEDED same session, see below). All
+live-verified by Pryme across multiple themes. Commits `3dcab5c`, `9ce9e83`.
+
+**Same session, continued (`718b466`, `7b8af25`):** three more rounds of live feedback. The EQ
+freq labels were left-aligned in a fixed-width box, leaving visibly more space on the right side
+of each slider than the left — fixed via right-alignment plus narrowing the label box from 20 to
+16px so the slider (`stretch=1`) reclaims the freed width. The traveling-marker fallback for
+sliders under "fill highlight" (just above) didn't read right in practice — Pryme: "not too happy
+with the traveling marker... brighten the slider background slightly... just barely lighter to
+signal that it is active" — replaced with `ClickSlider.kbd_fill_active`/`set_kbd_fill_active`, a
+widget-local flag `paintEvent` reads to paint `bg_color.lighter(120)` instead of the marker;
+`MainWindow._update_focus_marker` syncs it directly on the focused slider (tracked via
+`self._kbd_fill_slider`, since the panel-wide `kbdnav_fill_active` QSS property every other
+control uses is scoped to `QPushButton:focus` and structurally can't reach a custom-painted
+widget). Finally, wheel/arrow-key stepping had no equivalent of the mouse's existing
+`snap_to_center` — a step could jump straight past a slider's midpoint without ever landing on it
+exactly. `ClickSlider.step_by(delta)` (now shared by `wheelEvent` and `app.py`'s arrow-key
+handler) lands exactly on the midpoint first whenever the CURRENT value is closer to it than one
+full step, then continues by full steps on subsequent presses — a one-time waypoint, not a
+magnet. Verified by hand against Pryme's own worked example (step=5, value=3, stepping toward
+center: 3 → 0 → -5) before shipping.
+
+*Previously: 2026-09-18 Session 3 — Fixed mono/swap/L/R balance (silently broken against mpv's
+own native `pan` filter shadowing ffmpeg's filter of the same name — confirmed live against a real
+`ao='pulse'` mpv instance, fixed by wrapping as `lavfi=[pan=...]`); added a 5-band EQ to Settings >
+Audio replacing Normalization (100/300/1000/3000/8000 Hz, ±6dB, tuned for narration not music,
+reusing the confirmed-working `equalizer=f=...` syntax voice_boost already used); fixed a Settings
+tab-to-tab header-pitch drift (`#settings_header`'s un-pinned height varied 1-2px per label from
+font-metric descenders, independent of available space — proven via a live empirical test padding a
+spacious tab with dummy groups to rule out space-driven compression, then fixed by pinning
+`min-height`/`max-height: 18px`) and a Themes-tab button-row spacing outlier (a stray
+`setSpacing(4)` override, the only one across every Settings button row); and fixed a same-day
+regression where the cover-art-theme hover preview (closed earlier the same session) applied
+synchronously with no debounce, unlike every theme swatch's 150ms queue — a brief pass-over
+committed the preview instantly, fixed by routing it through the same debounce mechanism. All
+live-verified by Pryme. Commits `97b5b38`, `119a2e6`, `1cc3ba9`, `b4f1325`, `5757f4e`.
+
+*Previously: 2026-09-16 Session 2 — Volume wheel-scroll, mute click-to-restore, and a chain of
+six hand-cursor/hitzone fixes, all live-verified by Pryme. Several widgets in the vol_stack area
+and the chapter label are laid out wider than their visible content (a small icon centered in a
+much larger label, centered text in a wider transparent-background button, a scrolling label in a
+stretch=1 layout cell) — click/cursor gated on the WIDGET's bounds reached well past what was
+actually on screen. Fixed, in order, each triggering live-testing that surfaced the next: the
+muted icon's click/wheel/cursor zone (`_muted_icon_rect`, from the pixmap's real 14x14 size); a
+stale hand cursor left over after a scroll-to-mute page swap under a stationary mouse
+(`_resync_muted_icon_cursor`, called from `_settle_vol_stack`); `progress_slider`/`volume_slider`
+never having a hand cursor at all (only `chapter_progress_slider` did, traced to an incidental
+side effect of an unrelated feature, not a deliberate choice); the sleep/sprint countdown label's
+full-button hitzone (confirmed NOT a routing bug — `QPushButton`'s whole rect is legitimately
+clickable by convention when its background is transparent — narrowed anyway via
+`_indicator_label_text_rect`, a font-metrics rect, per Pryme's preference); and the chapter label's
+`ScrollingLabel` class-level fix (`_text_rect`, covering all three `paintEvent` cases: scrolling,
+elided, static), including a follow-up stale-cursor bug found immediately after — advancing
+chapters via keyboard while hovering a scrolling title's edge, landing on a short non-scrolling
+chapter, left the cursor stuck until the mouse moved. That one's resync lives INSIDE
+`ScrollingLabel.setText` itself (the one choke point every text change already routes through)
+rather than requiring each external caller to remember a resync call, the more fragile shape the
+muted-icon/sleep-label fixes used. Unrelated to the Undo/smart-rewind entries below (same day,
+earlier conversation) — this entry is scoped to the vol_stack/chapter-label cursor chain only.
+Commits `f2526d7`, `0370816`. Also resolved a SESSION.md structural issue: two separate
+"2026-09-16 Session 1" headers had accumulated from two different conversations — merged into one
+Session 1 and renumbered this work as Session 2.
+
+*Previously: 2026-09-16 Session 1 — Extended the standard Undo distance gate to regular
+skip taps/holds, live-verified by Pryme. `handle_rewind`/`handle_forward` previously only called
+`_trigger_undo` for `long_skip=True` — a single regular-skip tap (`</>` buttons, or Left/Right,
+default `skip_duration` 10s) or a held button/key (both auto-repeat) never armed or showed Undo
+regardless of cumulative distance. Now calls `_trigger_undo` unconditionally: a single tap stays
+silent on its own (10s is well under the 60s gate), but a spree of taps or a held key/button
+accumulates via `save_seek_position`'s coalescing anchor and earns Undo once cumulative displacement
+crosses 60s — the same mechanism the chapter-slider wheel fix already uses, now covering a fourth
+input modality. Keyboard Left/Right and Shift+Left/Shift+Right route through these same methods, so
+no separate keyboard-side change was needed. Commit `df1923e`. TODO.md's `[2026-07-15] Undo doesn't
+return to true origin after rapid repeat Next/Prev` entry — which had narrowed the bug's scope to
+Next/Prev specifically — was closed and moved to TODO_ARCHIVE.md with a correction: today's
+investigation found the real root cause was general to every distance-gated call site, not
+Next/Prev-specific; Next/Prev was just the easiest repro.
+
+*Previously: 2026-09-16 Session 1 — Two follow-up Undo fixes, both live-verified by Pryme, closing
+gaps the same-day anchoring fix below left open: the long-skip buttons and `|<`-to-restart
+(`threshold=0.0`, "always show") showed Undo for a forward long-skip silently refused near EOF by
+`seek_async`'s own guard (nothing moved) and for a backward long-skip/restart already near the start
+of the book (a real but trivial move) — fixed with the standard `60 * speed` distance gate, measured
+against `self.player.time_pos` read back AFTER `seek_async` returns rather than the pre-computed
+target, since only the read-back correctly reads "zero" for the near-EOF silent-refusal case.
+Commit `651c557`. The chapter-slider wheel scrub (`skip = max(10.0, chap_dur * 0.10)`, ~24s for a
+4m04s chapter) had the identical `threshold=0.0` issue for its own reason — a 2026-05-30 commit
+message's belief that the existing coalescing timestamp guard alone would "prevent spam" was never
+actually true (that guard stabilizes the anchor, not whether the overlay shows) — fixed the same
+way. Commit `1a6e633`. **Both retract a claim in the "Undo must anchor to a seek spree's start" rule
+below stating these three sites "never had a distance gate before and must not gain one" — see that
+rule's own correction note before trusting anything it says about `threshold=0.0` sites.**
+
+*Previously: 2026-09-16 Session 1 — Fixed a separate undo-anchoring bug, live-verified by Pryme:
+`Player.save_seek_position` now captures the undo anchor unconditionally on every call within a
+coalescing spree, gating only whether the overlay is SHOWN on cumulative distance from that anchor
+— not, as before, gating the anchor capture itself on each individual seek's own displacement. That
+had let a spree of small seeks (e.g. Next through a short chapter, into a longer one) skip capturing
+the true spree-start anchor on any non-qualifying press, so Undo landed on a mid-spree position
+instead. New `tests/test_undo_position.py` (6 tests, no mpv/QApplication). See the "Undo must anchor
+to a seek spree's start" rule under "Critical Architecture Rules" for full detail (now corrected —
+see the entry directly above). Commits `3fe85a0`, `693274f` (date-typo follow-up).
+
+*Previously: 2026-09-16 Session 1 — Fixed two smart-rewind bugs, both live-verified by Pryme:
+`Player.apply_smart_rewind` no longer leaks across a book switch (`MainWindow._last_pause_timestamp`
+is now cleared in `_on_book_selected_from_library`, the EOF-restart branch of `toggle_play_pause`,
+and `_on_book_removed` — it lives on `MainWindow`, not `Player`, so `load_book`'s own per-book reset
+never reached it), and its chapter-boundary clamp now walks `chapter_list` with
+`_CHAPTER_WALK_TOLERANCE` instead of reading `self.chapter` (a confirmed third violation of the
+"DO NOT use `self.player.chapter`" rule below). New `tests/test_smart_rewind.py` (7 tests, no
+mpv/QApplication). See both rules under "Critical Architecture Rules" for full detail, including a
+separate pre-existing mpv seek-landing-drift issue (chapter-start clipping) surfaced but not
+actioned during this testing. Commit `1cffb90`.
+
+*Previously: 2026-09-16 Session 1 — Removed the dead "dot" and "gradient" paint styles from
+`ui/focus_marker.py`'s `TravelingFocusMarker`, keeping only the shipped "rotate" style (the
+separate, QSS-driven `fill_highlight` config option is untouched — a different mechanism
+entirely, not a fourth marker style). `_MARKER_STYLE`'s three-way dispatch, `_paint_dot`,
+`_paint_gradient_trail`, and their style-only tunables (`_DOT_RADIUS`,
+`_TRAIL_LENGTH_PX`/`_TRAIL_SAMPLES`/`_TRAIL_WIDTH`) are gone; `paintEvent` now calls
+`_paint_rotating_border` unconditionally. Docstrings/comments describing a three-way style choice
+were rewritten to describe the rotate-only mechanism, with one note pointing at git history if
+either removed style is wanted again. `themes.py`'s `focus_marker`/`focus_marker_alpha` GROUP 9
+doc lines, which called themselves "dot style only," were corrected — both keys are still live as
+the rotate sweep's plain base color/alpha ceiling, used when no palette position applies. Full
+narrative: SESSION.md, 2026-09-16 Session 1. Commit `8f6e24b`.
+
+*Previously: 2026-09-15 Session 1 — Hover-pickup keyboard navigation (keys picking up from
+wherever the mouse is hovering) shipped for Settings/Speed/Sleep/Sprint/Stats, and mouse-reclaim-
+from-keyboard shipped for Settings'/Stats' tab bars — closing two TODO items that had been paused
+since 2026-09-08/2026-09-10. Also gave Tags' thumbnail grid mouse/keyboard hover reconciliation for
+the first time. Three live-reported rounds of bugs, each traced to a distinct, confirmed cause
+rather than patched on inference. Full trace-by-trace narrative: SESSION.md and NOTES.md, both
+2026-09-15. Commit `513631e`.
+
+**Two generalizable facts worth keeping separate from the session narrative:**
+
+1. **`_kbdnav_cursor_anchor` cannot be shared by any second consumer, even read-only, even with
+   care.** It answers one specific question — "where was the mouse when keyboard mode BEGAN" — and
+   `_set_keyboard_nav_active(True)` fires on EVERY qualifying keypress, not just the first; its
+   early-return only skips the anchor WRITE once already active, so the very FIRST arrow press
+   after a panel opens (the `False`→`True` transition) always re-stamps this anchor to the mouse's
+   CURRENT position before any handler that reads it runs. A hover-pickup feature needing "has the
+   mouse moved since I last checked" needs its OWN anchor (`_pickup_cursor_anchor`, added this
+   session) — this is the THIRD independently-discovered failure from assuming these two questions
+   could share one variable (TODO_ARCHIVE.md's "Attempt 1"/"Attempt 2" for the first two, in a
+   different form each time).
+2. **`QTabBar`'s native `:hover` is driven by real `HoverEnter`/`HoverMove`/`HoverLeave` events
+   (`WA_Hover`), not `MouseMove`.** A synthetic `QMouseEvent(MouseMove)` dispatched via
+   `QApplication.sendEvent` does NOT update `State_MouseOver` (confirmed directly — matches this
+   file's documented Wayland/KDE synthetic-event unreliability elsewhere, e.g. the Themes swatch
+   grid), but a synthetic `QHoverEvent(HoverMove)` DOES, cleanly and correctly. While the keyboard
+   suppresses native hover via QSS (`[kbdnav="true"]...`), the mouse resting elsewhere never
+   delivers such an event to the bar, so Qt's internal hover state goes stale and does NOT
+   self-correct even on later genuine mouse movement (leaving and re-entering the bar doesn't fix
+   it — only a click does). `MainWindow._resync_tab_bar_hover` dispatches one corrective
+   `QHoverEvent(HoverMove)` at the real cursor position the instant keyboard mode releases — this
+   is what finally makes Settings' two pre-existing tab-bar hover-suppression QSS rules safe to
+   port to Stats (two earlier 2026-09-10 attempts broke reclaim in exactly this way and were
+   reverted with "no mechanism confirmed" — see NOTES.md 2026-09-10 and 2026-09-15).
+
+*Previously: 2026-09-13 Session 1 — Tab/Shift+Tab added to the Tags list, followed by a chain of
+keyboard bugs in a tag's detail view, one genuinely data-loss-adjacent (Enter silently removing a
+book from a tag) and one caused by the fix for it (the whole panel dismissing itself). Full
+trace-by-trace narrative: SESSION.md, 2026-09-13 Session 1. Commits `3e21fc7`, `dc4e176`, `ae8bc9d`,
+`44e0b63`.
+
+**New, generalizable Qt fact worth keeping separate from the session narrative:** a `QLineEdit`
+slot connected to `returnPressed` that changes focus SYNCHRONOUSLY (e.g. `clearFocus()`) causes Qt
+to redeliver the SAME physical Return keypress to an app-wide event filter a SECOND time, once
+focus has already moved — confirmed with a live offscreen harness before any fix was written on top
+of the claim, precisely because it was the load-bearing fact behind a destructive bug (Enter
+removing a book from a tag with no undo). Neither event identity (`id(event)`/`is`) nor
+`event.spontaneous()` reliably distinguishes this phantom redelivery from a genuinely separate,
+second real keypress — both were tested empirically and both failed as a detection signal. The only
+robust fix found was requiring the ACTUAL widget the key is meant to act on to genuinely hold real
+Qt `hasFocus()` at the moment of acting, not merely inferring intent from some other piece of state
+(a non-`None` cached position, in this case) that a phantom redelivery could still satisfy. Where
+that alone isn't enough — because the redelivery arrives AFTER a deliberate focus hand-off to the
+very widget that's supposed to act next — the more robust fix is removing the destructive action's
+ability to fire from an unselected/neutral state at all, rather than adding a guard against one more
+way to reach it: TagManagerWidget's thumbnail grid now only lets Left/Right/Up/Down seed a keyboard
+cursor from `None`, never Enter/Space, closing the whole class of "a bare Enter with nothing visibly
+selected does something destructive" by construction. A companion, narrower Qt fact from the same
+investigation: `MainWindow._focus_allows_global_shortcuts()`'s `focus is None` case (correct for "no
+panel is open at all") is NOT safe once a panel IS open but a widget inside it has merely dropped
+focus without another panel-local widget claiming it — a bare `clearFocus()` with no follow-up
+`setFocus()` onto a sibling can silently leave a panel one arrow-key press away from calling
+`hide_all_panels()` via the volume shortcut, the exact old bug the "Keyboard focus ownership"
+section already documents, reachable here through a brand-new path. Any future `clearFocus()` call
+inside an open panel should have a matching `setFocus()` onto some other panel-local widget in the
+same breath, not left to drop to `None`.
+
+*Previously: 2026-09-09 Session 1 — App-wide confirmation-dialog keyboard consistency: audited
+all nine "arm a destructive confirmation, auto-revert after 7s" sites (Book Detail's four, Tag
+Manager's delete-a-tag, Stats' reset-all-stats, Sprint's reset-all-sprint-data + a generic
+conflict-confirm overlay, Sleep's own conflict-confirm overlay), then unified them on two rules:
+Escape (or ANY key other than Space/Enter/Return) cancels just the confirmation and swallows that
+press — never falling through to close the whole panel or perform the key's normal action — and,
+at three of them, Delete now arms the confirmation from anywhere on the relevant surface.
+Committed `dd3b0e6`, `fc29062`, `9eeddbc`, `ca9036f`.
+
+**New load-bearing fact, discovered twice independently in the same pass, worth stating once
+here rather than leaving it implicit in two separate commit messages:** a `keyPressEvent`
+override on a panel WIDGET is not reliably reachable for every key that widget's own confirm
+logic needs to intercept — TWO different keys failed this way, for two different underlying
+reasons, at three different confirmations, before the actual fix landed.
+
+- **Escape, at Sprint's and Sleep's conflict-confirm overlays.** Neither panel's widget ever
+  holds real Qt focus (`PanelManager._claim_panel_focus` targets a child button instead —
+  see the "Keyboard focus ownership" section above), so a `keyPressEvent` override on the
+  PANEL itself was silently dead code regardless of what it contained. Confirmed via a direct
+  synthetic test (not assumed) that `QObject::installEventFilter`'s documented reverse-install
+  order is real: the MOST RECENTLY installed filter runs first, so `MainWindow`'s own
+  `__init__`-time `QApplication`-wide filter — installed before any panel exists — runs BEFORE
+  a panel's `keyPressEvent` would ever get the chance, for any key that filter chain claims
+  first. The fix is the same shape Stats' `StatsPanel.eventFilter` already used correctly:
+  install the panel's OWN `QApplication`-wide filter in `showEvent` (i.e. AFTER `MainWindow`'s),
+  so it intercepts first. Any future confirm/dismiss logic on Sprint, Sleep, or a similar panel
+  that doesn't itself hold real focus must go in `eventFilter`, not `keyPressEvent`.
+- **Tab, at three Book Detail confirmations and separately at Tags' delete-tag confirm.**
+  Different root cause, same shape of bug: Tab is deliberately dispatched entirely inside
+  `BookDetailPanel.eventFilter` (sealed there specifically to stop it leaking to the library
+  underneath — see that branch's own long-standing comment), which runs before
+  `BookDetailPanel.keyPressEvent` is ever reached — so a swallow-and-dismiss check added to
+  `keyPressEvent`/`_history_key_event` could never see a Tab press at all. Found live, THREE
+  separate times, all traced to the one root cause and fixed in ONE place: the top of
+  `eventFilter`'s own Tab branch, ahead of every tab-specific thing that branch already does
+  (entering metadata edit mode, the Tags-tab field-focus toggle) — covering all four Book
+  Detail confirms (two top-level: remove/mark-finished; two History-tab-local: bulk delete,
+  per-row delete) in that one place, since the branch runs regardless of which tab is active.
+  The IDENTICAL root cause was independently found and fixed the same session for Tags' own
+  delete-tag confirm (`tag_manager.py`'s `_handle_tag_detail_keys`), where Tab was checked
+  unconditionally ahead of the `_confirming_delete` swallow block, for the same underlying
+  reason: Tab and "every other key" were never actually the same dispatch path to begin with.
+
+**The transferable lesson, stated once for future reuse:** a swallow/dismiss check placed inside
+one method only protects the keys that are ACTUALLY DISPATCHED THROUGH that method. Before
+declaring a "catch every key except X/Y/Z" rule complete at any site, check whether every key in
+that catch-all genuinely reaches the code doing the catching — Tab, Escape, and any
+app-installed-`eventFilter`-intercepted key are the recurring exceptions in this codebase, not a
+one-off, having now caused this same class of gap at four confirmations across two files.
+
+**Design note on the swallow-vs-navigate question itself:** the confirm-dismiss rule chose
+"swallow the triggering key entirely" (pure dismiss, no side navigation on that same press) over
+"dismiss AND also perform the key's normal action" — the ONE pre-existing site that already had
+any such behavior (Tags' delete-tag confirm) already swallowed, and it was kept as the reference
+design rather than switched to match click-outside's own "dismiss AND land on the click target"
+behavior. The two aren't actually parallel: a click's meaning is inherently spatial (it always
+lands somewhere concrete), while a key's meaning is entirely contextual — letting Down both
+cancel a confirm and silently move a row selection underneath it was judged a busier, less
+predictable side effect than a click landing somewhere visible. Live-check list: TESTING.md's
+new "Confirmation-dialog keyboard consistency" section. Full narrative, including the two failed
+first attempts (an unreachable `keyPressEvent` override; a widened-but-still-incomplete Delete
+scope corrected twice from live feedback) and the exact live reports that caught each gap:
+SESSION.md, 2026-09-09 Session 1.
+
+*Previously: 2026-09-08 Session 4 — Stats Day/Week/Month row-list keyboard-nav follow-through
+from live testing (branch `feature/traveling-focus-marker`, still NOT merged): a pre-existing
+pointing-hand-cursor-over-dead-space bug, a mouse/keyboard hover fight that took two failed ad hoc
+attempts before being rewritten as a real port of the traveling marker's own poll mechanism, and a
+focus-strand bug that made the marker bleed onto Book Detail. Committed `6845317`, `929cc85`.
+
+**Mouse/keyboard hover fight — the fix is now the reference implementation for this app's
+"most-recent-input-wins" principle on a `QAbstractItemView`, and TWO EARLIER ATTEMPTS at the
+identical Stats bug both failed live before this one shipped.** Keyboard Up/Down/PgUp/PgDn/
+Home/End on `StatsRowListView` (Day/Week/Month) move `_hovered_row` — the SAME state mouse hover
+writes, by explicit live design call ("down arrow goes to the first row, highlights using the
+current mouse hover"). `keyPressEvent`'s own `self.scrollTo(...)` moves row content under a
+stationary cursor, and Qt still re-evaluates what's under it and can re-fire `entered` for
+whatever row the mouse now occupies — even with zero real movement. Attempt 1 (exact
+`QCursor.pos()` equality, refreshed on every `mouseMoveEvent`) failed live: this desktop's
+cursor-position reporting is not reliably exact-equal across two reads even with the physical
+mouse untouched (matches this file's own existing Wayland/KDE cursor-and-hover-quirk catalog), so
+the gate was a near-always-true "moved" reading — "goes back to mouse... more aggressively"
+(worse than before the fix, since the accompanying cursor-shape fix made Qt's hover
+re-evaluation fire more reliably). Attempt 2 (a flat 150ms suppression window after every
+keyboard move) never addressed the deeper problem: reacting to `entered` AT ALL inherits its
+firing-order ambiguity relative to `scrollTo()`, which is a Qt internal, not a contract.
+
+**The fix that actually worked ports `MainWindow._kbdnav_cursor_poll`/`_KBDNAV_CURSOR_JITTER_PX`
+verbatim in shape** (the traveling-focus-marker's own, proven mechanism, already used by
+Settings/Speed/Sleep/Sprint) rather than inventing a fourth mechanism: `StatsRowListView` gets its
+own `QTimer` (`_kbdnav_hover_poll`, same 60ms/3px constants as the app-level version, see
+`_STATS_KBDNAV_HOVER_POLL_MS`/`_STATS_KBDNAV_HOVER_JITTER_PX`) that independently samples
+`QCursor.pos()` on its own clock — never reacting to any Qt hover SIGNAL while keyboard mode is
+active (`_on_entered` is silenced outright) — and only hands control back to the mouse once it has
+moved past jitter tolerance AND is genuinely resting over a real, DIFFERENT row (mirrors
+`_cursor_over_navigable_control`'s two-part test: moved, AND actually over something). **If any
+future panel needs this same "keyboard wins unless the mouse genuinely moved onto something else"
+behavior, start from this poll design — an anchor-refresh design (the shape both failed Stats
+attempts used, and the shape the still-paused Settings/Speed/Sleep/Sprint hover-pickup TODO item
+tried and abandoned twice, see TODO.md) has now failed at this exact problem three separate
+times.** Pryme's own framing, worth keeping verbatim for any future session extending this:
+"Make the keys pickup from where the mouse is, and make the keys win unless the mouse hovered over
+something else. This principle should be observed throughout the app with a holistic approach" —
+named explicitly as not-yet-applied to Library's own pagination (same symptom: "Library doesn't
+get it correctly either. Pagination makes it jump to the mouse"), deferred to TODO.md.
+
+A SECOND, related bug surfaced from the same live re-test once the poll shipped: `showEvent` and
+`leaveEvent` (both pre-existing, from the 2026-08-09 blur-grab hover-flicker fix) fire on EVERY
+one of `TransportBarBlurOverlay._grab_and_blur`'s 5-15x/sec hide/show ticks while blur is enabled
+and a book plays, completely unrelated to real mouse input — and both were unconditionally
+re-deriving/blanking `_hovered_row` from the current cursor position on every single tick,
+defeating the poll's exclusivity entirely. Pryme's own diagnosis pinned it directly: "The problem
+is the blur. If I turn it off, I can navigate there with arrows. If it is on, mouse always wins."
+Fixed by making both handlers defer to keyboard-hover mode exactly like `_on_entered` does — an
+EARLIER version of the `showEvent` fix had called `_exit_kbdnav_hover_mode()` unconditionally
+there, reasoning (wrongly) that a blur-grab-triggered visibility change was "unrelated to keyboard
+state" and should always win; it is in fact the opposite, being the highest-frequency source of
+spurious hover reclaims in the whole system.
+
+**Third bug, found live during the SAME re-test session, not part of any original report: the
+marker bled onto Book Detail when opened over Stats with blur on.** Traced to
+`TransportBarBlurOverlay.frost_panel_backdrop`'s one-shot backdrop grab (fires once, when Book
+Detail's slide-in finishes) passing Book Detail itself as the `panel` to hide for
+`_grab_and_blur`'s grab (a deliberate self-exclusion, so the panel BEHIND it shows through the
+frost) — Book Detail had just been given real Qt focus by `_claim_panel_focus` moments earlier at
+open-start, and `_grab_and_blur`'s bare `panel.hide()`/`panel.show()` had no focus handling around
+either call. Per this file's own already-documented Qt gotcha (hide() on a still-focused widget
+silently re-grants focus to whatever else is around — see the "Keyboard focus ownership" section's
+consequence 3), this hide handed focus back to whatever was focused in Stats BEFORE Book Detail
+opened, firing a genuine FocusIn there that re-triggered the marker via the normal
+`TabFocusReason`/`_update_focus_marker` path — and `panel.show()` never reclaimed focus
+afterward, so it could stay stranded on the underlay rather than only flickering. Fixed by
+saving/restoring focus around the hide, joining the two OTHER known side effects
+`_grab_and_blur` already compensates for at the exact same hide/show pair: cursor shape
+(2026-07-21 fix) and mouse hit-testing (2026-08-01 fix). **Any future addition to
+`_grab_and_blur`'s hide/show block should check whether the hidden panel could plausibly hold real
+Qt focus at that moment — this is now the third independently-discovered side effect of the same
+two lines, not a one-off.** Confirmed working live: "I confirm it fixed. It doesn't reappear."
+Also confirmed in the same pass that Session 3's `[STATS-FOCUS-TRACE]` diagnostic probe (armed for
+a separate, unrelated intermittent stuck-focus bug) stopped reproducing once the
+`_on_tab_changed`-tab-bar-reclaim fix from earlier this session landed — the probe was removed as
+no-longer-needed. Live-check list: TESTING.md's new "Stats Day/Week/Month row-list keyboard nav"
+section. Full trace, including the exact wording of both failed attempts and Pryme's own
+mid-session correction about not extending working logic between panels: SESSION.md 2026-09-08
+Session 4.
+
+*Previously: 2026-09-08 Session 3 — Fill-highlight follow-up fixes, and a theme-key rename.
+Two real regressions found in Session 2 earlier the same day: `kbdnav_fill_active` could get stuck
+`"true"` on a panel after switching from "fill_highlight" back to "traveling" — nothing ever
+cleared it under traveling style, since it's written only from the fill_highlight branch — fixed
+via `MainWindow.clear_all_kbdnav_fill_active()`, the mirror-image of the existing switch-TO-
+fill_highlight clear that only handled one direction. Also: **`_set_kbdnav_property`'s repolish
+loop never walked the settings `QTabBar` itself, only `QPushButton` children** — `QTabBar`'s
+`::tab` sub-controls cache their own style state and don't re-resolve from an ancestor's
+unpolish/polish alone (the exact same fact `_set_keyboard_nav_active` already has its own
+tab-bar-specific repolish block for, 2026-09-04 — the newer, more general helper never got the
+same treatment). This made a new `kbdnav_tab_focused` property's own QSS rule (added this session
+so fill_highlight shows a highlight on the tab bar itself, not just inside a tab) appear to work
+only when an UNRELATED event — a theme switch, which does its own full repolish — happened to
+also repolish the tab bar; reported live as "worked for some themes, then didn't on the same
+themes again." **Any future property whose QSS rule targets a `QTabBar`/`::tab` must repolish the
+tab bar explicitly — repolishing an ancestor is not enough**, joining the existing "polishing a
+parent does not re-resolve a child's cached style" rule in this file's Debugging discipline
+section as a second, tab-bar-specific instance of it. Also fixed: `kbdnav_fill_highlight` was
+missing from `_NO_BASE_INHERIT_KEYS`, so every theme silently inherited The Color Purple's
+override; and — per live color-consistency feedback comparing a Look-tab pattern-button screenshot
+against a Library-tab tab-bar screenshot — keyboard focus on the tab bar was switched from the
+pattern-button fill color to the SAME color mouse hover already uses, surfacing that the relevant
+key was already shared across Settings/Stats/Book Detail despite its `settings_tab_hover_*`
+name — renamed to `tab_hover_bg`/`_opacity`/`_text` (all ~30 theme entries, both stylesheet
+functions, and a stray reference in `cover_theme.py`'s cover-art generator that the rename grep
+caught). Mouse hover on a different tab is now also suppressed once keyboard focus lands on the
+tab bar (narrow fix, not the full hover-pickup consolidation — that stays paused, see TODO.md).
+Theme-key doc groups renumbered (GROUP 8 had shrunk to one entry, folded into GROUP 9/MISC UI).
+Also this session: Look/Controls tab reordering, a Themes-tab label/spacing fix, and dimming the
+theme-pool bulk buttons when they'd be a no-op — all direct live-feedback fixes, no new mechanism.
+Full trace: SESSION.md, 2026-09-08 Session 3. Commits `ac0c9f1`, `8eedb00`.
+
+*Previously: 2026-09-08 Session 2 — Added a second, alternate keyboard-nav marker style:
+"fill highlight" (Settings > Look toggle, alongside the existing "Traveling marker", default
+unchanged) tints the focused control's own background toward a lighter/desaturated accent instead
+of drawing the separate `TravelingFocusMarker` overlay widget. `config.get_keyboard_marker_style()`
+("traveling" | "fill_highlight"). New: `themes.derive_lighter_accent_rgb()` (Qt-free, `colorsys`,
+same hue/lighten-desaturate design as `StreakGrid._derive_longest_fill` but independently tuned —
++12/255 value boost after two live tune-downs from +60/255, since a single global boost read wrong
+on some themes' accents regardless of tuning); `kbdnav_fill_highlight` (Group 10 optional
+per-theme hex override, for exactly the themes where the derived color still doesn't fit — see the
+theme-key doc block); `kbdnav_fill_active` (a THIRD kbdnav QSS property, deliberately distinct
+from the pre-existing `kbdnav_marker_active` — the two must never be conflated, see below);
+`kbdnav_style` (a new, always-set property recording which style is active, needed because the
+two style-specific properties above are each written only by their own style's code path and are
+therefore unreliable to gate an "is NOT this style" check on).
+
+**Four live-reported bugs in one feature, escalating in subtlety, each requiring the fix to be
+re-opened rather than a fresh guess layered on top:** a genuinely novel QSS combinator
+(`QTabBar:focus::tab:selected`, a pseudo-state chained ahead of a sub-control — nothing else in
+this codebase's stylesheets does this) caused paint artifacts on Settings tab switch and was
+removed outright rather than debugged blind; the new fill rule was first gated on the PRE-EXISTING
+`kbdnav_marker_active` property, which is the traveling style's own "is the marker's patrol
+visible" flag — conflating the two made the fill paint on top of the real traveling marker
+whenever it was genuinely showing ("traveling marker still everywhere" after supposedly switching
+to fill_highlight — the two style names were briefly swapped in the live bug report itself, caught
+and corrected mid-diagnosis); a missing `QPushButton:focus:hover` compound (this codebase's
+established pattern for a control that's simultaneously hovered and keyboard-focused) was a real
+but INSUFFICIENT fix for "fill skips painting when the mouse rests on the target button" — the
+actual, deeper cause was a set of pre-existing, style-unaware `[kbdnav="true"] #pattern_button:hover
+{ background: transparent; }` suppression rules (2026-09-03/04 vintage, written when only the
+traveling style existed) whose ID-selector specificity beat even the `:focus:hover` fix; fixing
+that split the ramp-preset buttons' own separate highlight (`kbdnav_marker_active` no longer went
+true at all under fill_highlight, since it's normally set only by the marker's own dormant-state
+callbacks) — closed by also driving that property off the same active/inactive value
+`kbdnav_fill_active` gets. Full trace-by-trace narrative, including which fixes were later shown
+incomplete rather than wrong: SESSION.md, 2026-09-08 Session 2.
+
+*Previously: 2026-09-07 Session 1 — Full keyboard navigation added to the Speed, Sleep and
+Sprint panels (branch `feature/traveling-focus-marker`, still NOT merged) — the three panels
+that were never tab-based, so this also required GENERALIZING the traveling-marker modality
+machinery (`_set_keyboard_nav_active`, `_focus_marker_in_scope`, the `kbdnav` QSS property,
+the cursor hand-back poll) beyond Settings for the first time, via a new
+`_kbdnav_active_panel_key` that parameterizes on the active panel rather than rewriting the
+Settings-only logic — Settings' own path stayed byte-for-byte reachable throughout, verified
+against the full 504-test suite plus no live regression reports. `PanelManager.
+flat_panel_rows()`/`grid_layout_for()` are the new row source for a tabless panel — a third row
+shape (a real `QGridLayout`, unlike anything on a Settings tab) is represented as one opaque
+stop, same architecture as Themes' `swatch_box`, that hands off to `MainWindow.
+_handle_panel_grid_arrows` for real 2-D grid movement read straight from Qt's own row/column/
+span structure. **Five live-found bugs, several requiring a second correction after an
+initially-plausible fix was shown wrong by direct evidence**: Sprint's entire grace-period
+submenu was unreachable (`flat_panel_rows`'s walk had no case for a bare `QWidget` row-wrapper —
+added recursive handling that tells a `QHBoxLayout` wrapper, one row, apart from a `QVBoxLayout`
+wrapper, several rows); plain Space did nothing because the code explicitly swallowed it instead
+of deferring to Qt's own native Space-click; Right/Left at any row boundary could silently jump
+to an unrelated row because deferring to Qt's native inter-sibling arrow stepping is NOT actually
+scoped to the visual row — it follows construction order — the exact same shape
+`_handle_settings_arrows` also uses and has "never shown live, but only out of luck," now flagged
+in TODO.md rather than left implicit; a keyboard-focus QSS rule written as a bare
+`QPushButton:focus` type selector leaked onto every plain button in the panel including
+`stats_reset_btn` (a wrong in-code claim that its own ID rule would "outrank" the generic one —
+it had no competing `:focus` rule at all), fixed by giving the grid's one non-ramped button
+(`end_chap_btn`/`_eoc_btn`) a dedicated objectName; and the marker visibly slid off-panel with a
+closing panel's slide-out on Speed/Sleep/Sprint (Settings already had this exact fix from an
+earlier session, just never generalized) — now one shared `_clear_focus_marker_for_close`
+helper instead of three near-copies. Also fixed: Sprint was completely missing from Tab/
+Shift+Tab cycling, a pre-existing gap unrelated to this session's own work. Design corrections
+applied live, not deferred: a text field's Left/Right went from "defer to native" (wrong — moves
+the text cursor) to "swallow" (also rejected — "just let them continue the navigation") to
+remapping Left/Right onto Up/Down for a one-item row; Sprint's duration field gained the same
+digit-redirect Sleep already had, with an explicit rule that a bare digit always means duration,
+never the second, conditional grace-custom field. Full narrative, including every live report
+that caught each bug, in SESSION.md 2026-09-07 Session 1; live checks in TESTING.md; the
+now-closed TODO.md item is removed, with the Settings-side Left/Right risk newly flagged there
+instead of left implicit.
+
+*Previously: 2026-09-06 Session 2 — Full keyboard navigation added to Settings' Themes tab
+(branch `feature/traveling-focus-marker`, still NOT merged), closing out keyboard nav for the
+whole Settings panel — Themes was the one tab deferred across every prior pass because its swatch
+grid is bin-packed (a variable item count per row), not a fixed button row. `PanelManager.
+themes_tab_rows()` is a Themes-specific row source (the generic `settings_tab_button_rows()` walk
+can't see inside `pool_container`, which nests the bulk/interval rows); the swatch grid itself is
+ONE opaque row (`swatch_box`, same shape as `folder_list_widget`) that owns its own internal
+Left/Right/Up/Down (`MainWindow._handle_themes_swatch_arrows`) once focus reaches it. Left/Right
+wrap in reading order across rows; Up/Down move by column, clamped — deliberately different
+gestures. Arrival at a swatch previews it automatically through the existing 150ms hover-debounce
+pipeline; Space toggles pool membership (left-click equivalent), Enter selects and activates
+immediately (right-click equivalent) — these were briefly built identical and split apart after a
+live design correction. **Two new "plausible QSS property, silently inert on this widget" gotchas
+found by direct pixel comparison, joining the QComboBox/QListWidget ones already documented**:
+`Qt.WA_UnderMouse` (even paired with `unpolish`/`polish`, even via a real dispatched
+`QEnterEvent`) does NOT drive `:hover` QSS matching — confirmed by identical before/after
+screenshots; fixed with a plain QSS property (`kbdnav_hover`) instead, the same mechanism
+`selected`/`active_display` already use successfully in this file. `text-decoration: underline`
+does NOT render on `QLabel` via QSS at all (same pixel-comparison method) — fixed with
+`border-bottom` instead. A third bug needed log tracing rather than pixel comparison: the grid's
+row model could silently diverge from the real on-screen layout, because `build_themes_tab` bin-
+packs the swatch rows ONCE against `settings_panel`'s pre-layout width, while the keyboard-nav
+code was recomputing that same limit from the panel's CURRENT (wider, post-layout) width on every
+call — invalidating `get_packed_themes()`'s limit-keyed cache and returning a different packing
+than what was actually painted; fixed by reading the cache directly. A fourth needed the same
+category-error framing as the transport-bar-blur bug below it in this file: the keyboard exit path
+was reusing `swatch_box`'s real MOUSE leaveEvent handler (`_on_themes_tab_left`), whose entire job
+is telling a genuine mouse leave apart from a stationary-cursor/blur-grab artifact by comparing the
+mouse's CURRENT position against where it last hovered — a keyboard exit never moves the mouse, so
+a resting cursor near its last real hover position silently swallowed every arrow/Tab exit as
+spurious jitter; fixed by calling the revert directly, bypassing mouse-specific disambiguation a
+keyboard action doesn't need. Full narrative, including the exact live reports that caught each of
+these, in SESSION.md 2026-09-06 Session 2; live checks in TESTING.md; the TODO.md item this closed
+is removed — next up: Playback, Sleep and Sprint panels.
+
+*Previously: 2026-09-05/06 Session 1 — Library's folder-list keyboard model rebuilt: cursor
+position and selection are now fully independent — arrows never touch selection, Space/Enter is
+the only thing that does, toggling (never splitting into add/remove keys).
+`QListWidget.setCurrentRow()` is banned from this codebase's own arrow-nav paths for exactly this
+widget's `ExtendedSelection` mode — it silently does `ClearAndSelect`; `_move_list_current_row`
+(`QItemSelectionModel.setCurrentIndex(idx, NoUpdate)`) is the only correct way to move the cursor
+alone. The current row shows as a small dot (`_FolderListItemDelegate`, `focus_folder_list_dot`),
+not the traveling marker or a second fill — a fill couldn't stay legible once real selection
+existed alongside it. Excluded Books (`ExcludedBooksPopup`) gained a full keyboard model of its
+own, mirroring `ChapterList`'s Up/Down-scroll / Left-Right-expand / Space-Enter-activate split,
+with the per-row hover-reveal eye itself standing in for a marker. Along the way: a genuine,
+branch-independent interference bug between `transport_bar_blur`'s hide/show grab cycle and any
+hover-driven UI (a real, matched leave+enter pair delivered to a perfectly stationary mouse,
+confirmed live) — see that file's `_grab_and_blur` docstring and the "Hover-flicker" section
+above, and `_leave_suppressed_recently` in `excluded_books.py` for the fix shape (suppressing only
+half of a spurious pair is not enough; the matching half needs its own flag). Full narrative in
+SESSION.md 2026-09-05/06 Session 1; live checks in TESTING.md.
+
+*Previously: 2026-09-05 — Keyboard navigation extended from Look to Controls, Audio and Library
+(branch `feature/traveling-focus-marker`, still NOT merged). Adding a button-row tab is now one
+line in `panels._ARROW_NAV_TABS`; row membership goes by focus policy, and a widget in a tab's own
+column becomes a one-item row (Audio's slider, Library's folder list). Large filled controls show
+focus as a QSS fill shift instead of the marker (`_FILL_FOCUS_OBJECT_NAMES`). Full narrative in
+SESSION.md 2026-09-05; live checks in TESTING.md; open items in TODO.md.
+
+*Previously: 2026-09-04 — Traveling focus marker (branch `feature/traveling-focus-marker`, NOT
+merged): rebased onto current `main` after being parked since 2026-07-10, geometry corrected, made
+keyboard-only, given row-aware arrow navigation on Settings > Look, and paired with mouse-hover
+suppression so only one affordance answers "where am I?" at a time. Two new Qt gotchas added to
+Debugging discipline above — a tab CLICK arrives as `TabFocusReason` (so no focus reason can mean
+"mouse"; record modality from the press), and polishing a parent does not re-resolve a child's
+cached style (property-gated QSS needs each widget polished). Full narrative, including the three
+failed modality designs and why each was wrong, in SESSION.md 2026-09-03/04; live-check list in
+TESTING.md's "Traveling focus marker" section. Next session extends this to the other Settings tabs
+and other panels — `_settings_is_active`/`_look_tab_is_active` and `look_tab_button_rows()` are the
+Look-specific pieces that will need generalizing.
+
+*Changelog entries from 2026-08-13 down through 2026-07-11 Session 3 (9 entries: two rounds of
+scrollbar row-alignment work, Book Detail History-tab hover/focus fixes, the Stats lazy-delegate
+migration across Day/Week/Month, the panel-backdrop restyle perf fix, theme hover/preview
+reliability, the `visual_area` blur clip, and the transport-keyboard-shortcuts focus bugs) were
+moved to NOTES.md 2026-09-12 — see "CLAUDE.md changelog tail, extracted 2026-09-12" there for the
+full entries verbatim. As with the 2026-08-02 passes below, every entry had already had its
+load-bearing rule or lesson promoted into a standing CLAUDE.md rule or Debugging discipline bullet
+before being moved.
+
+*Changelog entries older than 2026-07-13 (2026-06-13 through 2026-06-27 Session 3) were moved to
+NOTES.md 2026-08-02 — see "CLAUDE.md changelog tail, extracted 2026-08-02" there for the full
+entries verbatim, per the 2026-08-02 file-health audit (`review/Review_260802_CLAUDEMD.md`,
+category 2). One correction was made before that extraction: the oldest entry (2026-06-13, the
+"What's Built" audit) referenced `streak_longest_fill`/`streak_finished_dot` as current fact;
+those theme keys were replaced by `streak_grid_outline`/`streak_grid_dot` on 2026-06-18 (the entry
+immediately following it at the time) and do not exist in current `themes.py` — the NOTES.md copy
+reflects the correction. A second pass the same day moved a further 17 entries (2026-07-01 through
+2026-08-01) — see "CLAUDE.md changelog tail, extracted 2026-08-02 (second pass...)" immediately
+below the first extraction in NOTES.md. Every entry moved in either pass had already had its
+load-bearing rule or lesson promoted into a standing CLAUDE.md rule or Debugging discipline
+bullet before being moved; nothing here was deleted, only relocated to where the file's own
+Conventions section says session narrative belongs.*
+
 ## CLAUDE.md changelog tail, extracted 2026-08-02 (pre-2026-07-13 entries)
 
 The entries below were originally the tail of CLAUDE.md's "Previously:" changelog. Per the

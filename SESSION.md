@@ -1,3 +1,21 @@
+## Session Summary — 2026-12-28 Session 5 — CLAUDE.md split
+
+Branch `docs/split-claude-md`. Docs only, no code changed.
+
+- **Size:** 348 KB down to 111 KB, loaded at every session start. The rest loads when needed.
+- **Area rules:** 12 files in `.claude/rules/`, each loaded when a file of that area is opened.
+  CLAUDE.md lists every moved rule by its heading, so a code comment naming a rule still leads there.
+- **"What's Built":** WHATS_BUILT.md, read when needed.
+- **Update entries at the end:** NOTES.md, "CLAUDE.md changelog tail, extracted 2026-12-28". Fourteen
+  passages with rules stated nowhere else are also in the rule files.
+- **Kept in full:** the general rules, debugging discipline, and the mpv, player and seeking rules.
+- **Text moved, not rewritten.** A script compared it with the old file: no line lost, every rule still whole.
+  Outdated passages found on the way are listed in TODO.md.
+- **Loading tested** with separate Claude sessions, one source file each: 10 of 10 loaded exactly the
+  expected rule files. The Read tool always loads them, and so does a simple shell command on one
+  file. A script edit, a recursive or multi-file grep and a chained command do not, so CLAUDE.md says
+  to read the area's rule file before editing.
+
 ## Session Summary — 2026-12-28 Session 4 — two stale TODO entries closed
 
 - **Restart:** listening after it is recorded. Restart comes back paused, Play opens a session. The
