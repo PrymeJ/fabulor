@@ -493,14 +493,18 @@ def test_repeated_clicks_schedule_exactly_one_replay():
 # as an open one.
 
 class _Anim:
-    def __init__(self, running):
-        from PySide6.QtCore import QAbstractAnimation
+    def __init__(self, running, end_x=-270):
+        from PySide6.QtCore import QAbstractAnimation, QPoint
+        self._end = QPoint(end_x, 56)
         self._running = running
         self._R = QAbstractAnimation.State.Running
         self._S = QAbstractAnimation.State.Stopped
 
     def state(self):
         return self._R if self._running else self._S
+
+    def endValue(self):
+        return self._end
 
 
 class _Panel:
@@ -511,12 +515,12 @@ class _Panel:
         return self._visible
 
 
-def _make_dispatch_pm(*, visible, closing):
+def _make_dispatch_pm(*, visible, closing, opening=None):
     pm = PanelManager.__new__(PanelManager)
     for key, attr in PanelManager._CLOSE_ANIMS:
         setattr(pm, f"{key}_panel" if key != "library" else "library_panel",
                 _Panel(key == visible))
-        setattr(pm, attr, _Anim(key == closing))
+        setattr(pm, attr, _Anim(key in (closing, opening), 0 if key == opening else -270))
     pm.book_detail_panel = None
     pm.main_window = type("MW", (), {"chapter_list_widget": _Panel(False)})()
     return pm
@@ -534,12 +538,21 @@ def test_closing_panel_is_not_reported_as_open():
     assert pm.active_full_panel() is None
 
 
-@pytest.mark.parametrize("key", ["library", "settings", "speed", "sleep", "stats", "tags"])
+@pytest.mark.parametrize("key", [k for k, _ in PanelManager._CLOSE_ANIMS])
 def test_every_closing_panel_falls_through(key):
-    # All six close flows have the identical early-return guard, so all six had the
+    # All the close flows have the identical early-return guard, so all of them had the
     # bug — not just the settings panel the user happened to report it on.
     pm = _make_dispatch_pm(visible=key, closing=key)
     assert pm.active_full_panel() is None
+
+
+@pytest.mark.parametrize("key", [k for k, _ in PanelManager._CLOSE_ANIMS])
+def test_a_panel_sliding_in_is_reported_as_open(key):
+    # Same animation object, other direction (2026-12-28): None here opened the sidebar over
+    # a panel on its way in.
+    pm = _make_dispatch_pm(visible=key, closing=None, opening=key)
+    assert pm._is_closing(key) is False
+    assert pm.active_full_panel() == key
 
 
 def test_is_closing_is_false_for_an_unknown_key():

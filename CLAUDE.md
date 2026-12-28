@@ -296,12 +296,13 @@ The real library used for day-to-day testing has been ~400 books. That is not re
   theme, grep for `get('<key>'` fallbacks in `src/` and compare the derived colors too; pin the old
   value on the dependent key if it must not move. Session history rows (`library_row_*`) and the
   six streak keys are other examples of chained fallbacks.
-- **`PanelManager._is_closing(key)` is True while a panel slides IN, too.** It only checks that
-  the panel's slide animation is running, and each panel's open and close slides share one
-  `QPropertyAnimation`. To know the direction, read the running animation's `endValue().x()`
-  (`< 0` = sliding out; `settings_accepts_hover_preview` does this). Found 2026-10-30 while
-  reviewing the Settings-close hover guard: the first draft used `_is_closing` and would have
-  dropped legitimate hovers during Settings' open slide.
+- **A running slide animation doesn't say which way the panel is going.** Each panel's open and
+  close slides share one `QPropertyAnimation`; read `endValue().x()` (`< 0` = sliding out, but
+  Book Detail leaves to the RIGHT, so `> 0`). `PanelManager._is_closing(key)` checks this since
+  2026-12-28 and is True only on the way out. Before that it was True both ways, so
+  `active_full_panel()` was None for a panel sliding in and a right click opened the sidebar over
+  it. `active_full_panel()` now names a panel still sliding in: a caller that starts something on
+  that panel's `finished` must check the slide isn't already running (`switch_to_speed_panel`).
 - **A punch-out from the theme-fade overlay shows the LIVE new theme inside the hole, so its
   background must be backed.** The overlay is an old-theme snapshot fading over the live window;
   wherever the punched widget goes empty (a bar fading, an icon page), the hole shows bare new

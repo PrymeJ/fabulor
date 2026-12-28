@@ -2428,6 +2428,11 @@ class PanelManager:
         anim = getattr(self, dict(self._CLOSE_ANIMS)[key], None)
         if anim is None:
             return False
+        if anim.state() == QAbstractAnimation.State.Running:
+            # Still sliding IN (active_full_panel leaves out one sliding out), so closer()
+            # below would return early and _on_closed would wait on the OPEN slide instead.
+            # The caller falls back to _open_speed_flow, whose gate drops the click.
+            return False
 
         def _on_closed():
             try:
@@ -3073,7 +3078,8 @@ class PanelManager:
         # Remember what this is opening ON TOP OF, for the blur suspend/resume pair.
         # Written AFTER the early-return above so a dropped duplicate open can never
         # clobber a live value. active_full_panel() already excludes mid-close panels
-        # via _is_closing, which is exactly the state we must not "restore" blur to.
+        # via _is_closing, which is exactly the state we must not "restore" blur to. It does
+        # name a panel still sliding in: that one will be there when Book Detail closes.
         self._book_detail_underlay = self.active_full_panel()
         # Library hover-bleed fix (2026-09-24, live-reported). Book Detail is a real, opaque,
         # natively-painted widget in Transparent mode (no grab/proxy in that mode — see
@@ -3311,6 +3317,11 @@ class PanelManager:
         this guard. The guard is a plain no-op on re-entry, not a queue: the one
         in-flight close is already going to finish and hide the panel; a second
         request while it's pending adds nothing."""
+        # Already sliding, either way: nothing to do, as in every other _close_*_flow. Without
+        # this, a click during the opening slide could wait out a running theme fade below and
+        # close the panel after all, once its slide had finished.
+        if self.settings_panel_animation.state() == QAbstractAnimation.State.Running:
+            return
         # Hide the traveling focus marker immediately — before the snapback-settle wait and
         # slide-out below, not after (see _on_settings_hidden, which used to own this and left
         # the marker visibly patrolling the tab border throughout the whole close animation).
@@ -3699,8 +3710,15 @@ class PanelManager:
     )
 
     def _is_closing(self, key):
-        """True while `key`'s panel is mid-slide — still isVisible(), but on its way
+        """True while `key`'s panel is sliding OUT: still isVisible(), but on its way
         out (2026-07-28).
+
+        Only out. Each panel has ONE animation for both slides (open ends at x = 0, close at
+        x = -panel width), so "running" alone was True during an OPENING slide too: until
+        2026-12-28 active_full_panel() then returned None for a panel on its way in, and a
+        right click opened the sidebar over it. The end value tells the two apart.
+        Every panel in _CLOSE_ANIMS leaves to the left. Book Detail leaves to the RIGHT and
+        is deliberately not in the table: its close ends at x > 0 and this test would miss it.
 
         A panel stays isVisible() for the WHOLE close animation, so
         active_full_panel used to keep naming it for another ~300ms after the user
@@ -3717,7 +3735,9 @@ class PanelManager:
         the bug is that the DISPATCHER treated a closing panel as an open one.
         """
         anim = getattr(self, dict(self._CLOSE_ANIMS).get(key, ""), None)
-        return anim is not None and anim.state() == QAbstractAnimation.State.Running
+        return (anim is not None
+                and anim.state() == QAbstractAnimation.State.Running
+                and anim.endValue().x() < 0)
 
     def settings_accepts_hover_preview(self):
         """True only while Settings is open and not closing. An opening slide counts as open;
@@ -3726,13 +3746,7 @@ class PanelManager:
         previews (ThemeManager._fire_pending_hover / _hover_call_is_stale): a preview that lands
         once a close has started stays on the main window with Settings gone. See
         review/Spec_261030_settings_close_hover_leak.md."""
-        # settings_panel_animation runs BOTH slides (open ends at QPoint(0, y), close at
-        # QPoint(-panel_w, y)), so _is_closing("settings") is True during an open slide too;
-        # the direction comes from the end value. It is one object for the app's lifetime
-        # (main_window_builders.py), never replaced or None.
-        anim = self.settings_panel_animation
-        sliding_out = (anim.state() == QAbstractAnimation.State.Running
-                       and anim.endValue().x() < 0)
+        sliding_out = self._is_closing("settings")
         # _settings_close_pending is set at close start and cleared at the top of
         # _close_settings_flow_after_settle_gap on every path, including its early return,
         # so this cannot stay False after an abandoned close. It is not set in __init__
@@ -3748,7 +3762,9 @@ class PanelManager:
         or None. Same visibility checks and priority order as handle_drag_area_right_click —
         there is no existing single accessor, so this centralizes it.
 
-        A panel that is mid-CLOSE does not count as open — see _is_closing.
+        A panel that is mid-CLOSE does not count as open — see _is_closing. One that is still
+        sliding IN does count (2026-12-28). Its _close_*_flow returns early while the slide
+        runs, so a right click or Escape in that window does nothing.
 
         book_detail_panel IS CHECKED FIRST (2026-09-24 reorder, live-reported regression trace —
         see the CLAUDE.md rule this fix produced, and NOTES.md, for the full mechanism). Book
