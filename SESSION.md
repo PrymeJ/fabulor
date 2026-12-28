@@ -1,6 +1,18 @@
+## Session Summary — 2026-12-28 Session 3 — `fix/panel-click-races` merged into `main`
+
+- **Merged** as `b7e3d9d`, `--no-ff`, after Pryme's live test passed. `main` was still at `c5b38ec`;
+  the merged files are identical to the branch at `0da2e5c`. To undo it: `git revert -m 1 b7e3d9d`.
+- **Full suite on `main`:** 1964 passed, 2 skipped (the completer popup; the FABULOR_SCALE
+  measurement), 0 failed.
+- **Tripwires during the live test:** five `SIDEBAR-DEFERRED-OPEN-DROPPED` lines (05:53-05:56), no
+  `BLUR-WITHOUT-PANEL`. Where the log shows the click, it was a right click while the sidebar slid
+  out for a panel just chosen from it, which is what that guard is for.
+- **TODO.md:** the stuck blur and the Speed button are closed (TODO_ARCHIVE.md), the live checks
+  are ticked in TESTING.md. New, low priority: the sidebar left open over Book Detail.
+
 ## Session Summary — 2026-12-28 Session 2 — click races while a panel slides
 
-Branch `fix/panel-click-races`, not merged.
+Branch `fix/panel-click-races`, merged the same day (Session 3).
 
 - **The sidebar opened over a panel sliding in.** `_is_closing()` was True in both directions, so
   `active_full_panel()` was None during an opening slide and a right click fell through to the
