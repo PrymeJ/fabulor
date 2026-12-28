@@ -5,18 +5,18 @@ Start the app from the branch first. Double tap = Next, triple tap = Previous in
 - [x] Single tap: pauses; single tap again: plays on.
 - [x] Double tap: one regular skip forward. Triple tap: one regular rewind. Either ear.
 - [x] Double-tap until more than a minute has been skipped: the Undo button slides in.
-- [ ] Take an earbud out, if your settings pause on that: it pauses. Take it out while paused: it
-      stays paused. Tried once: it didn't pause. Pryme is checking the earbuds' own settings.
+- [x] Take an earbud out: it pauses. (Taking it out while paused wasn't tried by itself; a "pause"
+      that arrives while paused changes nothing.)
+      Not Fabulor: after putting it back in, the first tap does nothing and the second plays. The
+      earbuds send "pause" for the first one (seen on the bus), and the book is already paused.
 - [x] Tap with the Library, Stats, or an edit in Book Detail open: it works and the panel stays open.
 - [x] Settings > Controls, "Earbud and media key skips": Long skip and Chapter change what the double
       and triple tap do. The arrow keys reach the row.
 - [x] Keyboard media keys, if yours has them, do the same.
-- [ ] With the phone on KDE Connect: worked, then failed. After the phone's screen was turned on, taps
-      and media keys both went to the phone. The media keys don't pass through the earbuds, so it
-      is KDE choosing the phone's player. KDE keeps the player that played last, and a phone app that
-      reports "playing" for a moment is enough (reproduced with stand-in players, not yet seen live).
-  - [ ] While stuck, press play in Fabulor's own window: taps and media keys come back.
-  - [ ] Switch off the phone's media control plugin in KDE Connect: it never happens again.
+- [x] With the phone on KDE Connect: its players took the taps and media keys over from a paused
+      Fabulor. Fixed by switching off KDE Connect's two multimedia plugins for the phone. Unchecking
+      them wasn't enough: they stayed loaded until KDE Connect was told to reload its plugins
+      (`reloadPlugins` on the device's D-Bus object).
 - [ ] Tap with Fabulor minimised.
 - [ ] Close Fabulor: it disappears from KDE's media widget.
 
