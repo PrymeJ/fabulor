@@ -1263,9 +1263,9 @@ class PanelManager:
                                       coalesce_key="blur_without_panel")
 
     def _clear_blur_without_panel(self):
-        """Safety net (2026-12-28): a blur with no panel open is always a bug. The one known
-        route is closed in _resume_blur_after_book_detail; this catches any other, records it
-        and clears it. Runs after a blur is applied and after a panel closes."""
+        """Safety net (2026-12-28): a blur with no panel open is always a bug. The known
+        routes are closed (_resume_blur_after_book_detail, _on_settings_tab_changed,
+        _park_blur_for_book_detail); this catches any other, records it and clears it. Runs after a blur is applied and after a panel closes."""
         if (self.blurred_panel() is not None or self.library_panel.isVisible()
                 or self._pending_panel_open is not None):
             return
@@ -1586,8 +1586,14 @@ class PanelManager:
         of main_window raised above it.
 
         THE VISUAL_AREA BLUR IS LEFT UP ENTIRELY — no setBlurRadius(0), no
-        _clear_visual_area_clip, here or anywhere on the Book Detail path. Only
+        _clear_visual_area_clip — while there is a panel underneath to return to. Only
         the ANIMATION is stopped, so no tween is left running under the panel.
+
+        With nothing underneath (_book_detail_underlay is None: Book Detail opened
+        while Stats or Tags was already sliding out) both ARE dropped. That close had
+        cleared the clip and was fading the radius out; stopping its animation alone
+        left the radius at up to 10, invisible without a clip but never cleared
+        (2026-12-28). Nothing flashes: with no clip, nothing is drawn blurred.
 
         Zeroing it at open-START is what actually produced the reported crisp
         flash (2026-08-14): the parked overlay only covers the transport strip
@@ -1618,6 +1624,9 @@ class PanelManager:
         """
         self._transport_bar_blur.park_for_panel()
         self.blur_animation.stop()
+        if self._book_detail_underlay is None:
+            self.blur_effect.setBlurRadius(0)
+            self._clear_visual_area_clip()
 
     def _resume_blur_after_book_detail(self):
         """Re-arm the underlying panel's blur once Book Detail is fully hidden.

@@ -24,6 +24,7 @@ CLOSING_AT = (0.1, 0.5, 0.9)                       # share of the slide's durati
 OPENING_AT = (0.3, 0.7)                            # 0.3 of 300 ms = 90 ms, the reported moment
 DETAIL_AT_MS = (20, 50, 120, 200, 280)
 TAB_AT_MS = (30, 150, 250)
+UNDER_AT_MS = (20, 60, 150)
 
 
 def main():
@@ -104,7 +105,7 @@ def main():
 
     def blur():
         return {"overlay": not overlay._overlay.isHidden() or overlay._active,
-                "radius": round(pm.blur_effect.blurRadius(), 2)}
+                "radius": pm.blur_effect.blurRadius()}
 
     def state():
         settle()
@@ -142,6 +143,10 @@ def main():
         open_panel(key)
         wait_until(lambda: anim(key).state() != running, 3)
         wait_until(lambda: False, 0.05)
+        # Jump to the end of the 1.5 s blur-in. Closed any sooner, a panel has hardly any blur
+        # to leave behind, and a stuck one would go unnoticed.
+        if pm.blur_animation.state() == running:
+            pm.blur_animation.setCurrentTime(pm.blur_animation.duration())
 
     def at(key, ms):
         """Run the event loop until `key`'s slide has played `ms` ms; False if it is over."""
@@ -221,16 +226,20 @@ def main():
             settle()
             pm._close_book_detail_flow()
             out[f"{under}-over_opening"] = {**state(), "hit": hit, "underlay": named}
-            # ... and over one that is sliding out: nothing to return to.
-            reset()
-            opened(under)
-            getattr(pm, f"_close_{under}_flow")()
-            hit = at(under, 60)
-            pm.open_book_detail({"path": book}, tab="stats", context="")
-            named = pm._book_detail_underlay
-            settle()
-            pm._close_book_detail_flow()
-            out[f"{under}-over_closing"] = {**state(), "hit": hit, "underlay": named}
+    elif group == "over_closing":
+        # Book Detail opened over a panel that is sliding out: nothing to return to.
+        for under in ("stats", "tags", "library"):
+            for ms in UNDER_AT_MS:
+                reset()
+                opened(under)
+                getattr(pm, f"_close_{under}_flow")()
+                hit = at(under, ms)
+                pm.open_book_detail({"path": book}, tab="stats", context="")
+                named = pm._book_detail_underlay
+                while_open = state()
+                pm._close_book_detail_flow()
+                out[f"{under}-{ms}"] = {**state(), "hit": hit, "underlay": named,
+                                        "while_open": while_open}
     elif group == "speed":
         def press():
             QTest.mouseClick(mw.speed_button, Qt.MouseButton.LeftButton)

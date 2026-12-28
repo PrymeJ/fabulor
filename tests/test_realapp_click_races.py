@@ -20,12 +20,12 @@ import sys
 import pytest
 
 from realapp_click_races_driver import (CLICKS, CLOSING_AT, DETAIL_AT_MS, OPENING_AT, PANELS,
-                                        TAB_AT_MS)
+                                        TAB_AT_MS, UNDER_AT_MS)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DRIVER = os.path.join(HERE, "realapp_click_races_driver.py")
 GROUPS = ("opening", "closing0", "closing1", "closing2", "closing3", "detail_stats_a", "detail_stats_b",
-          "detail_tags_a", "detail_tags_b", "speed", "settings_tab", "tripwire")
+          "detail_tags_a", "detail_tags_b", "over_closing", "speed", "settings_tab", "tripwire")
 STALL_S = 170
 
 pytestmark = pytest.mark.skipif(ctypes.util.find_library("mpv") is None,
@@ -111,11 +111,15 @@ def test_book_detail_over_a_panel_still_sliding_in_returns_to_it(results, under)
     assert r["open"] == [under] and r["overlay"] and r["radius"] > 0
 
 
-@pytest.mark.parametrize("under", ("stats", "tags"))
-def test_book_detail_over_a_panel_sliding_out_has_nothing_to_return_to(results, under):
-    r = _case(results, f"detail_{under}_b", f"{under}-over_closing")
+@pytest.mark.parametrize("ms", UNDER_AT_MS)
+@pytest.mark.parametrize("under", ("stats", "tags", "library"))
+def test_book_detail_over_a_panel_sliding_out_leaves_no_blur(results, under, ms):
+    r = _case(results, "over_closing", f"{under}-{ms}")
     assert r["underlay"] is None
+    during = r["while_open"]
+    assert during["open"] == ["book_detail"] and not during["overlay"] and during["radius"] == 0
     assert r["open"] == [] and not r["overlay"] and r["radius"] == 0
+    assert r["tripwires"] == "", "only the safety net cleared it"
 
 
 @pytest.mark.parametrize("key", PANELS)
