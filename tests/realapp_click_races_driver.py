@@ -25,6 +25,7 @@ OPENING_AT = (0.3, 0.7)                            # 0.3 of 300 ms = 90 ms, the 
 DETAIL_AT_MS = (20, 50, 120, 200, 280)
 TAB_AT_MS = (30, 150, 250)
 UNDER_AT_MS = (20, 60, 150)
+EARLY_AT_MS = (0, 10, 30)                          # 0: before the slide's first frame
 
 
 def main():
@@ -172,6 +173,13 @@ def main():
         elif kind == "play":
             mw.toggle_play_pause()
 
+    def pressed(key, kind):
+        """Click, and say where the slide was at that moment."""
+        a = anim(key)
+        hit = {"hit": a.state() == running, "clicked_at": a.currentTime()}
+        click(kind)
+        return {**hit, "sidebar_started": pm.sidebar_expanded}
+
     out = {}
     if group == "opening":
         for key in PANELS:
@@ -193,6 +201,44 @@ def main():
                     hit = at(key, share * anim(key).duration())
                     click(kind)
                     out[f"{key}-{kind}-{share}"] = {**state(), "hit": hit}
+    elif group.startswith("early_opening"):
+        # From the sidebar, as in real use: its own slide-out has only just ended.
+        for key in PANELS[int(group[-1])::4]:
+            for kind in CLICKS:
+                for ms in EARLY_AT_MS:
+                    reset()
+                    pm._toggle_sidebar()
+                    wait_until(lambda: pm.sidebar_expanded and not pm.is_any_panel_animating(), 3)
+                    began = []
+
+                    def at_start(new, _old):
+                        if new == running and not began:
+                            began.append(anim(key).currentTime())
+                            if ms == 0:
+                                QTimer.singleShot(0, lambda: hit.append(pressed(key, kind)))
+
+                    hit = []
+                    anim(key).stateChanged.connect(at_start)
+                    getattr(mw, f"{key}_trigger_btn").click()
+                    wait_until(lambda: began, 3, 1)
+                    if ms:
+                        at(key, ms)
+                        hit.append(pressed(key, kind))
+                    else:
+                        wait_until(lambda: hit, 3, 1)
+                    anim(key).stateChanged.disconnect(at_start)
+                    out[f"{key}-{kind}-{ms}"] = {**state(), **hit[0]}
+    elif group.startswith("early_closing"):
+        for key in PANELS[int(group[-1])::4]:
+            for kind in CLICKS:
+                for ms in EARLY_AT_MS:
+                    reset()
+                    opened(key)
+                    getattr(pm, f"_close_{key}_flow")()
+                    if ms:
+                        at(key, ms)
+                    hit = pressed(key, kind)
+                    out[f"{key}-{kind}-{ms}"] = {**state(), **hit}
     elif group.startswith("detail"):
         _, under, half = group.split("_")
         kinds = {"a": ("play", "cover", "beside"), "b": ("right", "space")}[half]

@@ -20,12 +20,13 @@ import sys
 import pytest
 
 from realapp_click_races_driver import (CLICKS, CLOSING_AT, DETAIL_AT_MS, OPENING_AT, PANELS,
-                                        TAB_AT_MS, UNDER_AT_MS)
+                                        EARLY_AT_MS, TAB_AT_MS, UNDER_AT_MS)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DRIVER = os.path.join(HERE, "realapp_click_races_driver.py")
 GROUPS = ("opening", "closing0", "closing1", "closing2", "closing3", "detail_stats_a", "detail_stats_b",
-          "detail_tags_a", "detail_tags_b", "over_closing", "speed", "settings_tab", "tripwire")
+          "detail_tags_a", "detail_tags_b", "over_closing", "speed", "settings_tab", "tripwire",
+          *(f"early_{way}{n}" for way in ("opening", "closing") for n in range(4)))
 STALL_S = 170
 
 pytestmark = pytest.mark.skipif(ctypes.util.find_library("mpv") is None,
@@ -81,6 +82,26 @@ def test_a_second_click_while_a_panel_slides_out_leaves_no_blur(results, key, ki
     assert "BLUR-WITHOUT-PANEL" not in r["tripwires"], "only the safety net cleared it"
     # July 2026: a right click while a panel is closing opens the sidebar, it isn't swallowed.
     assert r["sidebar"] is (kind == "right")
+
+
+@pytest.mark.parametrize("ms", EARLY_AT_MS)
+@pytest.mark.parametrize("kind", CLICKS)
+@pytest.mark.parametrize("key", PANELS)
+def test_a_click_at_the_very_start_of_a_slide_in(results, key, kind, ms):
+    r = _case(results, f"early_opening{PANELS.index(key) % 4}", f"{key}-{kind}-{ms}")
+    assert not r["sidebar_started"] and not r["sidebar"], "the sidebar opened over the panel"
+    assert r["open"] == [key] and not r["stuck"], r
+    assert r["tripwires"] == ""
+
+
+@pytest.mark.parametrize("ms", EARLY_AT_MS)
+@pytest.mark.parametrize("kind", CLICKS)
+@pytest.mark.parametrize("key", PANELS)
+def test_a_click_at_the_very_start_of_a_slide_out(results, key, kind, ms):
+    r = _case(results, f"early_closing{PANELS.index(key) % 4}", f"{key}-{kind}-{ms}")
+    assert r["open"] == [] and not r["overlay"] and r["radius"] == 0, r
+    assert r["sidebar"] is (kind == "right")      # over no panel: July's fix, as for later clicks
+    assert r["tripwires"] == ""
 
 
 @pytest.mark.parametrize("ms", DETAIL_AT_MS)
