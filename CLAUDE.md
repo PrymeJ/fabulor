@@ -641,7 +641,7 @@ They are as binding as the rules above. A new rule for one area goes into its fi
 added here; a rule that applies everywhere goes above. **A rule belongs with the file someone would
 edit to break it, not with its topic.**
 
-**`.claude/rules/player-view.md`**: Main window player view and book switching. Loads with `app.py`, `book_switch.py`, `library_controller.py`, `ui/controls.py`, `ui/carousel.py`, `ui/ui_helpers.py`.
+**`.claude/rules/player-view.md`**: Main window player view and book switching. Loads with `app.py`, `book_switch.py`, `library_controller.py`, `session_recorder.py`, `ui/controls.py`, `ui/carousel.py`, `ui/ui_helpers.py`.
 
 - DO NOT read `self.progress_slider.value()` (or any slider's `.value()`) in `_on_file_ready` to compute the "new position" for a switch animation
 - DO NOT remove the animation-state guard in `_sync_progress_sliders` or `_sync_chapter_ui`
@@ -728,7 +728,7 @@ edit to break it, not with its topic.**
 - Confirmation dialogs: any other key cancels and is swallowed, and Escape and Tab need their own handling in `eventFilter`
 - Book Detail's keys only arrive while the panel itself holds focus: tag chips and "Tag management" use a virtual cursor
 
-**`.claude/rules/keyboard-marker.md`**: Traveling marker, fill highlight, arrow navigation and mouse/keyboard hover. Loads with `app.py`, `ui/focus_marker.py`, `ui/hover_tracker.py`, `ui/ramp_highlight_fade.py`, `ui/speed_controls.py`, `ui/sleep_timer.py`, `ui/sprint_panel.py`, `ui/audio_controls.py`, `ui/excluded_books.py`, `ui/main_window_builders.py`, `ui/stats_panel.py`. Read it too for the marker code in `ui/panels.py`, which does not load it.
+**`.claude/rules/keyboard-marker.md`**: Traveling marker, fill highlight, arrow navigation and mouse/keyboard hover. Loads with `app.py`, `ui/focus_marker.py`, `ui/panels.py`, `ui/hover_tracker.py`, `ui/ramp_highlight_fade.py`, `ui/speed_controls.py`, `ui/sleep_timer.py`, `ui/sprint_panel.py`, `ui/audio_controls.py`, `ui/excluded_books.py`, `ui/main_window_builders.py`, `ui/stats_panel.py`.
 
 - `_kbdnav_cursor_anchor` cannot be shared, and `QTabBar` hover needs a `QHoverEvent`
 - Mouse against keyboard hover on a list: poll `QCursor.pos()`, never react to `entered`

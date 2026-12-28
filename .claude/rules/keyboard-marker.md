@@ -2,6 +2,7 @@
 paths:
   - "src/fabulor/app.py"
   - "src/fabulor/ui/focus_marker.py"
+  - "src/fabulor/ui/panels.py"
   - "src/fabulor/ui/hover_tracker.py"
   - "src/fabulor/ui/ramp_highlight_fade.py"
   - "src/fabulor/ui/speed_controls.py"

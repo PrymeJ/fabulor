@@ -3,6 +3,7 @@ paths:
   - "src/fabulor/app.py"
   - "src/fabulor/book_switch.py"
   - "src/fabulor/library_controller.py"
+  - "src/fabulor/session_recorder.py"
   - "src/fabulor/ui/controls.py"
   - "src/fabulor/ui/carousel.py"
   - "src/fabulor/ui/ui_helpers.py"
