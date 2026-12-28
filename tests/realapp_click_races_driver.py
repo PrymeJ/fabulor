@@ -173,6 +173,15 @@ def main():
         elif kind == "play":
             mw.toggle_play_pause()
 
+    def landed(case):
+        """Run a case again if its click came too late: one slow frame can end the slide before
+        a click due near its end. Only a click that never landed is repeated, never a result."""
+        for _ in range(3):
+            r = case()
+            if r["hit"]:
+                break
+        return r
+
     def pressed(key, kind):
         """Click, and say where the slide was at that moment."""
         a = anim(key)
@@ -195,12 +204,14 @@ def main():
         for key in PANELS[int(group[-1])::4]:
             for kind in CLICKS:
                 for share in CLOSING_AT:
-                    reset()
-                    opened(key)
-                    getattr(pm, f"_close_{key}_flow")()
-                    hit = at(key, share * anim(key).duration())
-                    click(kind)
-                    out[f"{key}-{kind}-{share}"] = {**state(), "hit": hit}
+                    def case():
+                        reset()
+                        opened(key)
+                        getattr(pm, f"_close_{key}_flow")()
+                        hit = at(key, share * anim(key).duration())
+                        click(kind)
+                        return {**state(), "hit": hit}
+                    out[f"{key}-{kind}-{share}"] = landed(case)
     elif group.startswith("early_opening"):
         # From the sidebar, as in real use: its own slide-out has only just ended.
         for key in PANELS[int(group[-1])::4]:
@@ -249,13 +260,15 @@ def main():
             wait_until(lambda: False, 0.05)
         for kind in kinds:
             for ms in DETAIL_AT_MS:
-                reset()
-                opened(under)
-                open_detail()
-                pm._close_book_detail_flow()
-                hit = at("book_detail", ms)
-                click(kind, detail=True)
-                out[f"{under}-{kind}-{ms}"] = {**state(), "hit": hit}
+                def case():
+                    reset()
+                    opened(under)
+                    open_detail()
+                    pm._close_book_detail_flow()
+                    hit = at("book_detail", ms)
+                    click(kind, detail=True)
+                    return {**state(), "hit": hit}
+                out[f"{under}-{kind}-{ms}"] = landed(case)
         if half == "b":
             # The control: closing Book Detail and doing nothing else brings the blur back.
             reset()
@@ -276,16 +289,17 @@ def main():
         # Book Detail opened over a panel that is sliding out: nothing to return to.
         for under in ("stats", "tags", "library"):
             for ms in UNDER_AT_MS:
-                reset()
-                opened(under)
-                getattr(pm, f"_close_{under}_flow")()
-                hit = at(under, ms)
-                pm.open_book_detail({"path": book}, tab="stats", context="")
-                named = pm._book_detail_underlay
-                while_open = state()
-                pm._close_book_detail_flow()
-                out[f"{under}-{ms}"] = {**state(), "hit": hit, "underlay": named,
-                                        "while_open": while_open}
+                def case():
+                    reset()
+                    opened(under)
+                    getattr(pm, f"_close_{under}_flow")()
+                    hit = at(under, ms)
+                    pm.open_book_detail({"path": book}, tab="stats", context="")
+                    named = pm._book_detail_underlay
+                    while_open = state()
+                    pm._close_book_detail_flow()
+                    return {**state(), "hit": hit, "underlay": named, "while_open": while_open}
+                out[f"{under}-{ms}"] = landed(case)
     elif group == "speed":
         def press():
             QTest.mouseClick(mw.speed_button, Qt.MouseButton.LeftButton)
@@ -322,13 +336,15 @@ def main():
 
         for start in (0, 1):                # from Themes (never blurred) and from Look
             for ms in TAB_AT_MS:
-                reset()
-                mw.tabs.setCurrentIndex(start)
-                opened("settings")
-                pm._close_settings_flow()
-                hit = at("settings", ms)
-                press_tab(2)
-                closed = {**state(), "hit": hit, "tab": mw.tabs.currentIndex()}
+                def case():
+                    reset()
+                    mw.tabs.setCurrentIndex(start)
+                    opened("settings")
+                    pm._close_settings_flow()
+                    hit = at("settings", ms)
+                    press_tab(2)
+                    return {**state(), "hit": hit, "tab": mw.tabs.currentIndex()}
+                closed = landed(case)
                 opened("settings")          # the tab picked on the way out has its blur back
                 out[f"{start}-{ms}"] = {**closed, "reopened": state()}
         # The control: the same clicks with Settings simply open.
