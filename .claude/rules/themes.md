@@ -80,26 +80,6 @@ would let the hover-preview confinement discard rule (`pending[3]`, unaffected b
 bypassed on replay — see the "Hover-preview theme application must never reach
 `_schedule_deferred_restyle`..." rule area (2026-07-21) for why that confinement exists.
 
-### DO NOT make any panel-dismiss path depend on a *stashed* snapback to restore the active theme
-`_close_settings_flow` (`panels.py`) must call `_on_theme_unhovered()` — which issues a **fresh**
-snapback — *before* `snap_theme_forward()`; `hide_all_panels` and `handle_drag_area_right_click`
-follow the same ordering. That ordering is what guarantees the active theme is applied when a panel
-is dismissed while an unselected preview is showing.
-
-It is load-bearing because `_on_theme_changed`'s interrupt site clears `_pending_fade_call`
-whenever a newer call claims the fade slot (added 2026-07-28 — `_fade_anim.stop()` emits no
-`finished`, so a stash left against a stopped fade is never drained by the site meant to drain it
-and instead fires against the *next* fade: the 775ms flash-then-revert). The clear is correct, and
-the dismiss ordering is what makes it safe. **A dismiss path that instead relied on a stashed
-snapback would silently strand the UI on an unselected preview** — no exception, no failing test,
-just the wrong colors persisting after the panel closes.
-
-This is a silent structural precondition that no assertion enforces: `tests/test_fade_drain.py`
-pins today's drain behaviour but cannot stop a future refactor from routing a dismiss path through
-the stash. Same shape as the "content change that produces no Paint event strands the blur cache"
-class — if you change any dismiss path, re-verify it issues its own snapback rather than inheriting
-one.
-
 #### The Themes tab's hover machinery vs. the blur grab's synthetic events — one shared fact, four consequences
 
 **The shared fact:** with the transport-bar blur effect enabled,
@@ -269,3 +249,40 @@ showing Purple's literal tassel color instead.
 
 ### Settings' Themes tab and every other panel are mutually exclusive — hover-confinement verification must be synthetic, never assumed reachable live
 Settings' Themes tab and every other panel (Library, Stats, Sleep, Speed, Tags) are mutually exclusive — only one panel can be visible at a time. The one exception is Book Detail, which can open over Stats or Library. Any theme-hover interaction with another panel simultaneously visible is therefore impossible by construction, not just rare — verification of hover-confinement fixes must be synthetic/instrumented, never assumed reachable by live manual interaction.
+
+### Arrow navigation on the Themes tab: `WA_UnderMouse` and `text-decoration` do nothing, and a keyboard exit must not reuse the mouse leave handler
+
+*Previously: 2026-09-06 Session 2 — Full keyboard navigation added to Settings' Themes tab
+(branch `feature/traveling-focus-marker`, still NOT merged), closing out keyboard nav for the
+whole Settings panel — Themes was the one tab deferred across every prior pass because its swatch
+grid is bin-packed (a variable item count per row), not a fixed button row. `PanelManager.
+themes_tab_rows()` is a Themes-specific row source (the generic `settings_tab_button_rows()` walk
+can't see inside `pool_container`, which nests the bulk/interval rows); the swatch grid itself is
+ONE opaque row (`swatch_box`, same shape as `folder_list_widget`) that owns its own internal
+Left/Right/Up/Down (`MainWindow._handle_themes_swatch_arrows`) once focus reaches it. Left/Right
+wrap in reading order across rows; Up/Down move by column, clamped — deliberately different
+gestures. Arrival at a swatch previews it automatically through the existing 150ms hover-debounce
+pipeline; Space toggles pool membership (left-click equivalent), Enter selects and activates
+immediately (right-click equivalent) — these were briefly built identical and split apart after a
+live design correction. **Two new "plausible QSS property, silently inert on this widget" gotchas
+found by direct pixel comparison, joining the QComboBox/QListWidget ones already documented**:
+`Qt.WA_UnderMouse` (even paired with `unpolish`/`polish`, even via a real dispatched
+`QEnterEvent`) does NOT drive `:hover` QSS matching — confirmed by identical before/after
+screenshots; fixed with a plain QSS property (`kbdnav_hover`) instead, the same mechanism
+`selected`/`active_display` already use successfully in this file. `text-decoration: underline`
+does NOT render on `QLabel` via QSS at all (same pixel-comparison method) — fixed with
+`border-bottom` instead. A third bug needed log tracing rather than pixel comparison: the grid's
+row model could silently diverge from the real on-screen layout, because `build_themes_tab` bin-
+packs the swatch rows ONCE against `settings_panel`'s pre-layout width, while the keyboard-nav
+code was recomputing that same limit from the panel's CURRENT (wider, post-layout) width on every
+call — invalidating `get_packed_themes()`'s limit-keyed cache and returning a different packing
+than what was actually painted; fixed by reading the cache directly. A fourth needed the same
+category-error framing as the transport-bar-blur bug below it in this file: the keyboard exit path
+was reusing `swatch_box`'s real MOUSE leaveEvent handler (`_on_themes_tab_left`), whose entire job
+is telling a genuine mouse leave apart from a stationary-cursor/blur-grab artifact by comparing the
+mouse's CURRENT position against where it last hovered — a keyboard exit never moves the mouse, so
+a resting cursor near its last real hover position silently swallowed every arrow/Tab exit as
+spurious jitter; fixed by calling the revert directly, bypassing mouse-specific disambiguation a
+keyboard action doesn't need. Full narrative, including the exact live reports that caught each of
+these, in SESSION.md 2026-09-06 Session 2; live checks in TESTING.md; the TODO.md item this closed
+is removed — next up: Playback, Sleep and Sprint panels.

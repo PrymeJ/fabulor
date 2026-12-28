@@ -1,3 +1,18 @@
+## Session Summary — 2026-12-28 Session 7 — rules load with the code they protect
+
+Docs only. Pryme checked the split line by line: nothing lost, but some rules didn't load with the
+code they protect.
+
+- `app.py` now also loads `keyboard-marker.md` and `qt-widgets.md`; `ui/controls.py` loads
+  `settings-panel.md`; `ui/ui_helpers.py` loads `player-view.md`.
+- Four rules moved word for word: `session_recorder.close()` to `player-view.md`, the blur grab's
+  focus and the stashed snapback to `panels.md`, Themes tab arrow navigation to `themes.md`.
+- Two rules that stood only in WHATS_BUILT.md, which never loads, are copied into
+  `covers-and-workers.md` and `database.md`.
+- New in CLAUDE.md: a rule belongs with the file someone would edit to break it, not with its topic.
+- Checked in fresh sessions: `app.py` loads its four rule files (`player-view`, `keyboard-focus`,
+  `keyboard-marker`, `qt-widgets`); `ui/controls.py` and `ui/ui_helpers.py` load theirs too.
+
 ## Session Summary — 2026-12-28 Session 6 — earbud gestures
 
 Branch `feature/earbud-gestures`, on top of `docs/split-claude-md`. Tested by Pryme with the real

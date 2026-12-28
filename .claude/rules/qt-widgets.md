@@ -1,5 +1,6 @@
 ---
 paths:
+  - "src/fabulor/app.py"
   - "src/fabulor/ui/*.py"
 ---
 

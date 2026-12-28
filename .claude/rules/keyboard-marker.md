@@ -1,5 +1,6 @@
 ---
 paths:
+  - "src/fabulor/app.py"
   - "src/fabulor/ui/focus_marker.py"
   - "src/fabulor/ui/hover_tracker.py"
   - "src/fabulor/ui/ramp_highlight_fade.py"
@@ -100,35 +101,6 @@ EARLIER version of the `showEvent` fix had called `_exit_kbdnav_hover_mode()` un
 there, reasoning (wrongly) that a blur-grab-triggered visibility change was "unrelated to keyboard
 state" and should always win; it is in fact the opposite, being the highest-frequency source of
 spurious hover reclaims in the whole system.
-
-### The blur grab's hide/show must save and restore focus
-
-**Third bug, found live during the SAME re-test session, not part of any original report: the
-marker bled onto Book Detail when opened over Stats with blur on.** Traced to
-`TransportBarBlurOverlay.frost_panel_backdrop`'s one-shot backdrop grab (fires once, when Book
-Detail's slide-in finishes) passing Book Detail itself as the `panel` to hide for
-`_grab_and_blur`'s grab (a deliberate self-exclusion, so the panel BEHIND it shows through the
-frost) — Book Detail had just been given real Qt focus by `_claim_panel_focus` moments earlier at
-open-start, and `_grab_and_blur`'s bare `panel.hide()`/`panel.show()` had no focus handling around
-either call. Per this file's own already-documented Qt gotcha (hide() on a still-focused widget
-silently re-grants focus to whatever else is around — see the "Keyboard focus ownership" section's
-consequence 3), this hide handed focus back to whatever was focused in Stats BEFORE Book Detail
-opened, firing a genuine FocusIn there that re-triggered the marker via the normal
-`TabFocusReason`/`_update_focus_marker` path — and `panel.show()` never reclaimed focus
-afterward, so it could stay stranded on the underlay rather than only flickering. Fixed by
-saving/restoring focus around the hide, joining the two OTHER known side effects
-`_grab_and_blur` already compensates for at the exact same hide/show pair: cursor shape
-(2026-07-21 fix) and mouse hit-testing (2026-08-01 fix). **Any future addition to
-`_grab_and_blur`'s hide/show block should check whether the hidden panel could plausibly hold real
-Qt focus at that moment — this is now the third independently-discovered side effect of the same
-two lines, not a one-off.** Confirmed working live: "I confirm it fixed. It doesn't reappear."
-Also confirmed in the same pass that Session 3's `[STATS-FOCUS-TRACE]` diagnostic probe (armed for
-a separate, unrelated intermittent stuck-focus bug) stopped reproducing once the
-`_on_tab_changed`-tab-bar-reclaim fix from earlier this session landed — the probe was removed as
-no-longer-needed. Live-check list: TESTING.md's new "Stats Day/Week/Month row-list keyboard nav"
-section. Full trace, including the exact wording of both failed attempts and Pryme's own
-mid-session correction about not extending working logic between panels: SESSION.md 2026-09-08
-Session 4.
 
 ### A property rule that targets a `QTabBar`/`::tab` must repolish the tab bar itself
 
@@ -242,43 +214,6 @@ never the second, conditional grace-custom field. Full narrative, including ever
 that caught each bug, in SESSION.md 2026-09-07 Session 1; live checks in TESTING.md; the
 now-closed TODO.md item is removed, with the Settings-side Left/Right risk newly flagged there
 instead of left implicit.
-
-### Arrow navigation on the Themes tab: `WA_UnderMouse` and `text-decoration` do nothing, and a keyboard exit must not reuse the mouse leave handler
-
-*Previously: 2026-09-06 Session 2 — Full keyboard navigation added to Settings' Themes tab
-(branch `feature/traveling-focus-marker`, still NOT merged), closing out keyboard nav for the
-whole Settings panel — Themes was the one tab deferred across every prior pass because its swatch
-grid is bin-packed (a variable item count per row), not a fixed button row. `PanelManager.
-themes_tab_rows()` is a Themes-specific row source (the generic `settings_tab_button_rows()` walk
-can't see inside `pool_container`, which nests the bulk/interval rows); the swatch grid itself is
-ONE opaque row (`swatch_box`, same shape as `folder_list_widget`) that owns its own internal
-Left/Right/Up/Down (`MainWindow._handle_themes_swatch_arrows`) once focus reaches it. Left/Right
-wrap in reading order across rows; Up/Down move by column, clamped — deliberately different
-gestures. Arrival at a swatch previews it automatically through the existing 150ms hover-debounce
-pipeline; Space toggles pool membership (left-click equivalent), Enter selects and activates
-immediately (right-click equivalent) — these were briefly built identical and split apart after a
-live design correction. **Two new "plausible QSS property, silently inert on this widget" gotchas
-found by direct pixel comparison, joining the QComboBox/QListWidget ones already documented**:
-`Qt.WA_UnderMouse` (even paired with `unpolish`/`polish`, even via a real dispatched
-`QEnterEvent`) does NOT drive `:hover` QSS matching — confirmed by identical before/after
-screenshots; fixed with a plain QSS property (`kbdnav_hover`) instead, the same mechanism
-`selected`/`active_display` already use successfully in this file. `text-decoration: underline`
-does NOT render on `QLabel` via QSS at all (same pixel-comparison method) — fixed with
-`border-bottom` instead. A third bug needed log tracing rather than pixel comparison: the grid's
-row model could silently diverge from the real on-screen layout, because `build_themes_tab` bin-
-packs the swatch rows ONCE against `settings_panel`'s pre-layout width, while the keyboard-nav
-code was recomputing that same limit from the panel's CURRENT (wider, post-layout) width on every
-call — invalidating `get_packed_themes()`'s limit-keyed cache and returning a different packing
-than what was actually painted; fixed by reading the cache directly. A fourth needed the same
-category-error framing as the transport-bar-blur bug below it in this file: the keyboard exit path
-was reusing `swatch_box`'s real MOUSE leaveEvent handler (`_on_themes_tab_left`), whose entire job
-is telling a genuine mouse leave apart from a stationary-cursor/blur-grab artifact by comparing the
-mouse's CURRENT position against where it last hovered — a keyboard exit never moves the mouse, so
-a resting cursor near its last real hover position silently swallowed every arrow/Tab exit as
-spurious jitter; fixed by calling the revert directly, bypassing mouse-specific disambiguation a
-keyboard action doesn't need. Full narrative, including the exact live reports that caught each of
-these, in SESSION.md 2026-09-06 Session 2; live checks in TESTING.md; the TODO.md item this closed
-is removed — next up: Playback, Sleep and Sprint panels.
 
 ### DO NOT use `QListWidget.setCurrentRow()` in arrow navigation; suppress both halves of a spurious leave/enter pair
 

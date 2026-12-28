@@ -5,6 +5,7 @@ paths:
   - "src/fabulor/library_controller.py"
   - "src/fabulor/ui/controls.py"
   - "src/fabulor/ui/carousel.py"
+  - "src/fabulor/ui/ui_helpers.py"
 ---
 
 # Main window player view and book switching
@@ -69,3 +70,18 @@ The theme `bg_image` is painted by `content_container`'s `QWidget#visual_area { 
 
 ### DO NOT revert `_update_cover_art_scaling` to reading `cover_art_label.height()` for `target_h`
 `_update_cover_art_scaling` uses `COVER_AREA_HEIGHT` (a module-level constant in `ui/ui_helpers.py`, imported into `app.py`) as `target_h`, not `self.cover_art_label.height()`. The live allocated height is transient and state-dependent — it reflects whatever the layout engine allocated at the moment of the call, which can be wrong during any state transition (empty→book, no-cover→cover, panel open/close). The constant decouples scaling from layout state and prevents any cover aspect ratio or state transition from breaking the layout. `cover_art_label` is also pinned with `setFixedHeight(COVER_AREA_HEIGHT)` in `_build_cover_art`. If the window layout ever changes, re-calibrate `COVER_AREA_HEIGHT` empirically by testing covers of various aspect ratios and confirming no bottom clipping in fit mode.
+
+### DO NOT call `session_recorder.close()` after nulling `_current_book` / `current_file`
+`SessionRecorder` is constructed with `get_book_fn=lambda: self._current_book` (`app.py`). `close()`
+reads the book through that lambda at call time and gates its entire flush on
+`listened >= 60 and book is not None` — if the book is already `None`, the flush is skipped
+regardless of how long the session ran, and ONLY the misleading "< 60s threshold" log line prints
+(it doesn't distinguish "too short" from "no book"). `_on_book_removed` (the helper called by
+scan-location removal, the book-detail trash button, and confirmed-missing handling) used to null
+`_current_book`/`current_file` BEFORE calling `close()`, silently discarding every active session —
+including multi-hour ones — on any removal of the currently-playing book (FIXED 2026-06-25; see
+NOTES.md "`_on_book_removed` nulled `_current_book` before calling `session_recorder.close()`").
+Correct order, and the one any future teardown helper must follow: call `close()` FIRST (book and
+player both still valid, so the position read is also correct), THEN clear `_current_book` /
+`current_file`, THEN `player.terminate()`. `tests/test_session_recorder.py` pins this contract —
+keep it green on any change to `_on_book_removed` or to `SessionRecorder.close()`'s guard.

@@ -638,9 +638,10 @@ command (tested 2026-12-28). **So before editing a file in an area, open its rul
 its text is not already in context.** After a compaction, open it again.
 
 They are as binding as the rules above. A new rule for one area goes into its file, with its heading
-added here; a rule that applies everywhere goes above.
+added here; a rule that applies everywhere goes above. **A rule belongs with the file someone would
+edit to break it, not with its topic.**
 
-**`.claude/rules/player-view.md`**: Main window player view and book switching. Loads with `app.py`, `book_switch.py`, `library_controller.py`, `ui/controls.py`, `ui/carousel.py`.
+**`.claude/rules/player-view.md`**: Main window player view and book switching. Loads with `app.py`, `book_switch.py`, `library_controller.py`, `ui/controls.py`, `ui/carousel.py`, `ui/ui_helpers.py`.
 
 - DO NOT read `self.progress_slider.value()` (or any slider's `.value()`) in `_on_file_ready` to compute the "new position" for a switch animation
 - DO NOT remove the animation-state guard in `_sync_progress_sliders` or `_sync_chapter_ui`
@@ -654,14 +655,15 @@ added here; a rule that applies everywhere goes above.
 - DO NOT replicate `apply_library_state(compute_library_state())` at a call site
 - DO NOT suppress the theme `bg_image` by overriding `visual_area` — regenerate the stylesheet without it
 - DO NOT revert `_update_cover_art_scaling` to reading `cover_art_label.height()` for `target_h`
+- DO NOT call `session_recorder.close()` after nulling `_current_book` / `current_file`
 
 **`.claude/rules/database.md`**: Database, scanner and session recording. Loads with `db.py`, `session_recorder.py`, `library/*.py`, `library_controller.py`, `ui/excluded_books.py`.
 
 - The checkpoint `unlink` must always run synchronously, never deferred to a daemon write thread's `finally` — true on BOTH the close path and the recovery path
-- DO NOT call `session_recorder.close()` after nulling `_current_book` / `current_file`
 - Soft-delete flags on `books` (`is_deleted` / `is_excluded` / `is_missing`) — one shared fact, five consequences
 - DO NOT swap `get_book_count()` and `get_visible_book_count()` — they serve different purposes
 - Metadata-preservation guards in `upsert_book`/`upsert_books_batch`/`reparse_library` — one shared fact, three consequences
+- Never leave an unsettled or skipped book to "the next pass"
 
 **`.claude/rules/stats-data.md`**: Stats queries, streaks and the streak grid cache. Loads with `db.py`, `ui/stats_panel.py`.
 
@@ -685,6 +687,7 @@ added here; a rule that applies everywhere goes above.
 - DO NOT rely on a lambda's `w=worker`-style default argument to survive a signal connection when that signal carries its own payload
 - A shared, session-lifetime cache (`_cover_cache`, `_sized_cover_cache`, etc.) resets to empty on every app restart — "warmed once this session" is not "warmed," it recurs every launch
 - `_sized_cover_cache`/`_get_sized_cover` — one shared fact, three consequences
+- Do not go back to evicting a changed cover first
 
 **`.claude/rules/library-panel.md`**: Library panel. Loads with `ui/library.py`.
 
@@ -699,10 +702,10 @@ added here; a rule that applies everywhere goes above.
 
 - Hover-preview theme application must never reach `_schedule_deferred_restyle` or any panel-level stylesheet
 - DO NOT let `_pending_fade_call`'s stash tuple drop any `_on_theme_changed` parameter it needs to replay correctly
-- DO NOT make any panel-dismiss path depend on a *stashed* snapback to restore the active theme
 - The Themes tab's hover machinery vs. the blur grab's synthetic events — one shared fact, four consequences
 - DO NOT add a key to "The Color Purple" without checking `_NO_BASE_INHERIT_KEYS` (themes.py)
 - Settings' Themes tab and every other panel are mutually exclusive — hover-confinement verification must be synthetic, never assumed reachable live
+- Arrow navigation on the Themes tab: `WA_UnderMouse` and `text-decoration` do nothing, and a keyboard exit must not reuse the mouse leave handler
 
 **`.claude/rules/panels.md`**: Panels: opening, closing, blur and frost, sleep and sprint. Loads with `ui/panels.py`, `ui/book_detail_panel.py`, `ui/transport_bar_blur.py`, `ui/visual_area_blur.py`, `ui/sleep_timer.py`, `ui/sprint_panel.py`, `ui/theme_manager.py`.
 
@@ -715,6 +718,8 @@ added here; a rule that applies everywhere goes above.
 - DO NOT use `active_cover_changed` on `BookDetailPanel` as a single-arg signal
 - DO NOT add an overlay-open path that skips `is_overlay_open_or_committed()`
 - DO NOT let `open_book_detail` retarget or re-animate an already-visible Book Detail Panel
+- The blur grab's hide/show must save and restore focus
+- DO NOT make any panel-dismiss path depend on a *stashed* snapback to restore the active theme
 
 **`.claude/rules/keyboard-focus.md`**: Keyboard focus, confirmations and key dispatch. Loads with `app.py`, `shortcuts.py`, `ui/panels.py`, `ui/book_detail_panel.py`, `ui/tag_manager.py`, `ui/stats_panel.py`, `ui/sleep_timer.py`, `ui/sprint_panel.py`, `ui/chapter_list.py`, `ui/excluded_books.py`.
 
@@ -723,19 +728,17 @@ added here; a rule that applies everywhere goes above.
 - Confirmation dialogs: any other key cancels and is swallowed, and Escape and Tab need their own handling in `eventFilter`
 - Book Detail's keys only arrive while the panel itself holds focus: tag chips and "Tag management" use a virtual cursor
 
-**`.claude/rules/keyboard-marker.md`**: Traveling marker, fill highlight, arrow navigation and mouse/keyboard hover. Loads with `ui/focus_marker.py`, `ui/hover_tracker.py`, `ui/ramp_highlight_fade.py`, `ui/speed_controls.py`, `ui/sleep_timer.py`, `ui/sprint_panel.py`, `ui/audio_controls.py`, `ui/excluded_books.py`, `ui/main_window_builders.py`, `ui/stats_panel.py`. Read it too for the marker code in `app.py` and `ui/panels.py`, which do not load it.
+**`.claude/rules/keyboard-marker.md`**: Traveling marker, fill highlight, arrow navigation and mouse/keyboard hover. Loads with `app.py`, `ui/focus_marker.py`, `ui/hover_tracker.py`, `ui/ramp_highlight_fade.py`, `ui/speed_controls.py`, `ui/sleep_timer.py`, `ui/sprint_panel.py`, `ui/audio_controls.py`, `ui/excluded_books.py`, `ui/main_window_builders.py`, `ui/stats_panel.py`. Read it too for the marker code in `ui/panels.py`, which does not load it.
 
 - `_kbdnav_cursor_anchor` cannot be shared, and `QTabBar` hover needs a `QHoverEvent`
 - Mouse against keyboard hover on a list: poll `QCursor.pos()`, never react to `entered`
-- The blur grab's hide/show must save and restore focus
 - A property rule that targets a `QTabBar`/`::tab` must repolish the tab bar itself
 - Fill highlight: `kbdnav_fill_active`, `kbdnav_marker_active` and `kbdnav_style` must never be conflated
 - Arrow navigation on Speed, Sleep and Sprint: rows, grids, and why not Qt's native arrow stepping
-- Arrow navigation on the Themes tab: `WA_UnderMouse` and `text-decoration` do nothing, and a keyboard exit must not reuse the mouse leave handler
 - DO NOT use `QListWidget.setCurrentRow()` in arrow navigation; suppress both halves of a spurious leave/enter pair
 - Adding a tab of button rows to the arrow navigation
 
-**`.claude/rules/settings-panel.md`**: Settings panel layout and the Audio tab. Loads with `ui/main_window_builders.py`, `ui/audio_controls.py`, `ui/excluded_books.py`, `settings_controller.py`.
+**`.claude/rules/settings-panel.md`**: Settings panel layout and the Audio tab. Loads with `ui/main_window_builders.py`, `ui/audio_controls.py`, `ui/controls.py`, `ui/excluded_books.py`, `settings_controller.py`.
 
 - `QPushButton#theme_item`'s vertical padding must stay small enough that its `sizeHint()` doesn't exceed what `swatch_box` can actually give it
 - DO NOT try to expand a widget's height inside the Library settings tab's `QVBoxLayout` — use a MainWindow-level popup instead
@@ -743,7 +746,7 @@ added here; a rule that applies everywhere goes above.
 - EQ and balance sliders: gradient anchoring, reachable rows, wheel steps
 - mpv's own `pan` filter hides ffmpeg's: use `lavfi=[pan=...]`; the pinned settings header height
 
-**`.claude/rules/qt-widgets.md`**: Qt widget traps that apply to any UI file. Loads with `ui/*.py`.
+**`.claude/rules/qt-widgets.md`**: Qt widget traps that apply to any UI file. Loads with `app.py`, `ui/*.py`.
 
 - A widget's clickable/hoverable zone must match its RENDERED content, not its layout bounds — and resync the cursor inside whatever sets the content, not just on mouseMoveEvent
 - DO NOT use `load_themed_icon` for `currentColor` SVGs — use `load_currentcolor_icon`

@@ -167,3 +167,52 @@ Only ONE overlay (the six sidebar panels — library/settings/speed/sleep/stats/
 
 ### DO NOT let `open_book_detail` retarget or re-animate an already-visible Book Detail Panel
 `open_book_detail` (`panels.py`) now no-ops entirely — does not call `load_book`, does not restart the slide-in animation — whenever `book_detail_panel.isVisible()` is already `True`, regardless of which book is showing. `_start_book_detail_entry` is unconditional (always moves the panel off-screen right then slides it back to `x=0`), so calling `open_book_detail` while already open visibly yanks the panel out and back — this is what Library's new Alt+Enter shortcut surfaced (repeatedly pressing it on the already-open book re-triggered the slide every time). Worse without the guard: arrow-navigating to a DIFFERENT book while detail is already open (e.g. after a right-click) and then pressing Alt+Enter would hijack the visible panel onto the new book instead of being blocked — same call path, no protection. The fix is scoped to book-detail-vs-book-detail only; it does **not** touch or weaken `PanelManager.is_overlay_open_or_committed()` (the cross-panel — library/settings/speed/sleep/stats/tags — one-overlay-at-a-time gate), which deliberately still excludes `open_book_detail` for the unrelated reason documented above (it's reachable only from within an already-open library/stats/tags panel, so it never races a *different* panel's opening animation). The user must close the panel via an existing close path (`_close_book_detail_flow` / the panel's own close button) before opening another book's detail.
+
+### The blur grab's hide/show must save and restore focus
+
+**Third bug, found live during the SAME re-test session, not part of any original report: the
+marker bled onto Book Detail when opened over Stats with blur on.** Traced to
+`TransportBarBlurOverlay.frost_panel_backdrop`'s one-shot backdrop grab (fires once, when Book
+Detail's slide-in finishes) passing Book Detail itself as the `panel` to hide for
+`_grab_and_blur`'s grab (a deliberate self-exclusion, so the panel BEHIND it shows through the
+frost) — Book Detail had just been given real Qt focus by `_claim_panel_focus` moments earlier at
+open-start, and `_grab_and_blur`'s bare `panel.hide()`/`panel.show()` had no focus handling around
+either call. Per this file's own already-documented Qt gotcha (hide() on a still-focused widget
+silently re-grants focus to whatever else is around — see the "Keyboard focus ownership" section's
+consequence 3), this hide handed focus back to whatever was focused in Stats BEFORE Book Detail
+opened, firing a genuine FocusIn there that re-triggered the marker via the normal
+`TabFocusReason`/`_update_focus_marker` path — and `panel.show()` never reclaimed focus
+afterward, so it could stay stranded on the underlay rather than only flickering. Fixed by
+saving/restoring focus around the hide, joining the two OTHER known side effects
+`_grab_and_blur` already compensates for at the exact same hide/show pair: cursor shape
+(2026-07-21 fix) and mouse hit-testing (2026-08-01 fix). **Any future addition to
+`_grab_and_blur`'s hide/show block should check whether the hidden panel could plausibly hold real
+Qt focus at that moment — this is now the third independently-discovered side effect of the same
+two lines, not a one-off.** Confirmed working live: "I confirm it fixed. It doesn't reappear."
+Also confirmed in the same pass that Session 3's `[STATS-FOCUS-TRACE]` diagnostic probe (armed for
+a separate, unrelated intermittent stuck-focus bug) stopped reproducing once the
+`_on_tab_changed`-tab-bar-reclaim fix from earlier this session landed — the probe was removed as
+no-longer-needed. Live-check list: TESTING.md's new "Stats Day/Week/Month row-list keyboard nav"
+section. Full trace, including the exact wording of both failed attempts and Pryme's own
+mid-session correction about not extending working logic between panels: SESSION.md 2026-09-08
+Session 4.
+
+### DO NOT make any panel-dismiss path depend on a *stashed* snapback to restore the active theme
+`_close_settings_flow` (`panels.py`) must call `_on_theme_unhovered()` — which issues a **fresh**
+snapback — *before* `snap_theme_forward()`; `hide_all_panels` and `handle_drag_area_right_click`
+follow the same ordering. That ordering is what guarantees the active theme is applied when a panel
+is dismissed while an unselected preview is showing.
+
+It is load-bearing because `_on_theme_changed`'s interrupt site clears `_pending_fade_call`
+whenever a newer call claims the fade slot (added 2026-07-28 — `_fade_anim.stop()` emits no
+`finished`, so a stash left against a stopped fade is never drained by the site meant to drain it
+and instead fires against the *next* fade: the 775ms flash-then-revert). The clear is correct, and
+the dismiss ordering is what makes it safe. **A dismiss path that instead relied on a stashed
+snapback would silently strand the UI on an unselected preview** — no exception, no failing test,
+just the wrong colors persisting after the panel closes.
+
+This is a silent structural precondition that no assertion enforces: `tests/test_fade_drain.py`
+pins today's drain behaviour but cannot stop a future refactor from routing a dismiss path through
+the stash. Same shape as the "content change that produces no Paint event strands the blur cache"
+class — if you change any dismiss path, re-verify it issues its own snapback rather than inheriting
+one.

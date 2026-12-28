@@ -2,6 +2,7 @@
 paths:
   - "src/fabulor/ui/main_window_builders.py"
   - "src/fabulor/ui/audio_controls.py"
+  - "src/fabulor/ui/controls.py"
   - "src/fabulor/ui/excluded_books.py"
   - "src/fabulor/settings_controller.py"
 ---
