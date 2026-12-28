@@ -1120,8 +1120,10 @@ isolation.
   assume the whole window is visible, and keyboard shortcuts that open something hidden.
 
 - **[2026-12-28] Earbud gestures: test with the real earbuds, then merge.** Built on
-  `feature/earbud-gestures`; checks in TESTING.md. Not known until then:
-  - whether KDE sends the taps to Fabulor when the phone's players (KDE Connect) are registered too;
+  `feature/earbud-gestures`; checks in TESTING.md, most passed. Still open:
+  - the phone's players (KDE Connect) can take the taps and media keys over from a paused Fabulor;
+    the two ways out in TESTING.md are not tried yet;
+  - taking an earbud out didn't pause (may be the earbuds' own settings);
   - whether the taps arrive in call mode (HFP) and not only in listening mode (A2DP).
   Left for later: title, cover and position in KDE's media widget; a Windows version
   (SystemMediaTransportControls).

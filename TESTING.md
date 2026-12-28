@@ -1,19 +1,22 @@
-## Earbud gestures and media keys — 2026-12-28 Session 6
+## Earbud gestures and media keys — 2026-12-28 Session 6 — partly passed, Pryme, 2026-12-28
 
 Start the app from the branch first. Double tap = Next, triple tap = Previous in Galaxy Buds Manager.
 
-- [ ] Single tap: pauses; single tap again: plays on.
-- [ ] Double tap: one regular skip forward. Triple tap: one regular rewind. Either ear.
-- [ ] Double-tap until more than a minute has been skipped: the Undo button slides in.
+- [x] Single tap: pauses; single tap again: plays on.
+- [x] Double tap: one regular skip forward. Triple tap: one regular rewind. Either ear.
+- [x] Double-tap until more than a minute has been skipped: the Undo button slides in.
 - [ ] Take an earbud out, if your settings pause on that: it pauses. Take it out while paused: it
-      stays paused.
-- [ ] Tap with the Library, Stats, or an edit in Book Detail open: it works and the panel stays open.
-- [ ] Settings > Controls, "Earbud and media key skips": Long skip and Chapter change what the double
+      stays paused. Tried once: it didn't pause. Pryme is checking the earbuds' own settings.
+- [x] Tap with the Library, Stats, or an edit in Book Detail open: it works and the panel stays open.
+- [x] Settings > Controls, "Earbud and media key skips": Long skip and Chapter change what the double
       and triple tap do. The arrow keys reach the row.
-- [ ] Keyboard media keys, if yours has them, do the same.
-- [ ] With the phone on KDE Connect: press play in Fabulor once, then tap: Fabulor reacts, also after
-      a pause. KDE sends taps to the player that played last, so right after Fabulor starts, or after
-      the phone has played, taps go to the phone until Fabulor plays once.
+- [x] Keyboard media keys, if yours has them, do the same.
+- [ ] With the phone on KDE Connect: worked, then failed. After the phone's screen was turned on, taps
+      and media keys both went to the phone. The media keys don't pass through the earbuds, so it
+      is KDE choosing the phone's player. KDE keeps the player that played last, and a phone app that
+      reports "playing" for a moment is enough (reproduced with stand-in players, not yet seen live).
+  - [ ] While stuck, press play in Fabulor's own window: taps and media keys come back.
+  - [ ] Switch off the phone's media control plugin in KDE Connect: it never happens again.
 - [ ] Tap with Fabulor minimised.
 - [ ] Close Fabulor: it disappears from KDE's media widget.
 
