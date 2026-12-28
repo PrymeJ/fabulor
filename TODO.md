@@ -1119,12 +1119,10 @@ isolation.
   (`WindowBlocked`) only sees separate modal dialogs. Also the blur and frost grabs, which may
   assume the whole window is visible, and keyboard shortcuts that open something hidden.
 
-- **[2026-12-28] Earbud gestures: test with the real earbuds, then merge.** Built on
-  `feature/earbud-gestures`; checks in TESTING.md, most passed. Still open:
-  - tapping with Fabulor minimised, and closing Fabulor (it leaves KDE's media widget);
-  - whether the taps arrive in call mode (HFP) and not only in listening mode (A2DP).
-  Left for later: title, cover and position in KDE's media widget; a Windows version
-  (SystemMediaTransportControls).
+- **[2026-12-28] Earbud gestures: what's left.** Built, tested with the real earbuds and merged.
+  - Not tried: whether the taps arrive in call mode (HFP) and not only in listening mode (A2DP).
+  - Title, cover and position in KDE's media widget.
+  - A Windows version (SystemMediaTransportControls).
 
 - **[2026-11-16] Play silently does nothing after the audio server restarts.** Seen live: the book
   wouldn't play, and Next/Prev left the chapter slider pinned at full. The log showed mpv

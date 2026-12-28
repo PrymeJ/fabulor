@@ -5,6 +5,14 @@ list scannable. Kept, not deleted, per the project's normal practice of not thro
 that isn't fully duplicated in NOTES.md/SESSION.md/a commit message. Order is the same relative
 order these entries had in TODO.md before the split (2026-07-30).
 
+- [2026-12-28, DONE] Earbud gestures tested by Pryme and merged. The entry as it stood:
+  - **[2026-12-28] Earbud gestures: test with the real earbuds, then merge.** Built on
+    `feature/earbud-gestures`; checks in TESTING.md, most passed. Still open:
+    - tapping with Fabulor minimised, and closing Fabulor (it leaves KDE's media widget);
+    - whether the taps arrive in call mode (HFP) and not only in listening mode (A2DP).
+    Left for later: title, cover and position in KDE's media widget; a Windows version
+    (SystemMediaTransportControls).
+
 - [2026-12-28, DONE] Outdated passages corrected (Pryme's OK). The entry as it stood:
   - [2026-12-28] Outdated or contradictory text found while splitting CLAUDE.md. Moved as it stood, not
     corrected; each point was checked against the code. Pryme decides what to correct.

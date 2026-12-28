@@ -1,4 +1,4 @@
-## Earbud gestures and media keys — 2026-12-28 Session 6 — partly passed, Pryme, 2026-12-28
+## Earbud gestures and media keys — 2026-12-28 Session 6 — passed, Pryme, 2026-12-28
 
 Start the app from the branch first. Double tap = Next, triple tap = Previous in Galaxy Buds Manager.
 
@@ -17,8 +17,8 @@ Start the app from the branch first. Double tap = Next, triple tap = Previous in
       Fabulor. Fixed by switching off KDE Connect's two multimedia plugins for the phone. Unchecking
       them wasn't enough: they stayed loaded until KDE Connect was told to reload its plugins
       (`reloadPlugins` on the device's D-Bus object).
-- [ ] Tap with Fabulor minimised.
-- [ ] Close Fabulor: it disappears from KDE's media widget.
+- [x] Tap with Fabulor minimised.
+- [x] Close Fabulor: it disappears from KDE's media widget.
 
 ## Clicks while a panel slides — 2026-12-28 Session 2 — passed, Pryme, 2026-12-28
 

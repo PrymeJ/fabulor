@@ -1,7 +1,7 @@
 ## Session Summary — 2026-12-28 Session 6 — earbud gestures
 
-Branch `feature/earbud-gestures`, on top of `docs/split-claude-md`. Not merged; needs a test with the
-real earbuds (TESTING.md).
+Branch `feature/earbud-gestures`, on top of `docs/split-claude-md`. Tested by Pryme with the real
+earbuds (TESTING.md); both branches merged to `main`.
 
 - **How:** Fabulor registers as an MPRIS player (`media_controls.py`, PySide6's QtDBus, no new
   dependency). KDE passes it Bluetooth taps, keyboard media keys and its media widget's buttons.
@@ -16,12 +16,18 @@ real earbuds (TESTING.md).
   receivers drop such a signal.
 - `player.py` is untouched. Tests: `tests/test_media_controls.py`, on a private bus. Also run in the
   real app (offscreen, scratch library) with the calls KDE sends.
-- Full suite on the branch: 1987 passed, 2 skipped, 0 failed.
+- Full suite on the branch, again just before the merge: 1987 passed, 2 skipped, 0 failed.
 - **First live test: the taps went to the phone** (KDE Connect's players). They did reach the
   computer; Fabulor's D-Bus replies were wrapped in one list too many (`createReply([value])` sends
   the list itself), KDE couldn't read them and skipped Fabulor. The probe's output showed it and it
   was missed, because the test looked for substrings. Fixed in `_reply()`; the test now compares
   whole lines.
+- **Second live test: the phone took the taps back.** KDE sends taps and media keys to the player that
+  played last, and KDE Connect lists the phone's players. Switching off its two multimedia plugins
+  only helped once KDE Connect had reloaded its plugins.
+- **After an earbud is put back in, the first tap does nothing:** the earbuds send "pause" for it (seen
+  on the bus) while the book is already paused. Left as it is: treating that as "play" would let
+  taking an earbud out while paused start the book.
 - The outdated passages found by the split are corrected. The seeking rules stay in CLAUDE.md.
 
 ## Session Summary — 2026-12-28 Session 5 — CLAUDE.md split
