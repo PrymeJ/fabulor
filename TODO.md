@@ -1064,7 +1064,7 @@ isolation.
 
 ### Volume / transport UI
 - [2026-11-16] Play silently does nothing after the audio server restarts (lost audio stream, no warning)
-- [2026-12-21] Earbud/media-key control via MPRIS — feature, NEXT SESSION; first check what the earbuds send
+- [2026-12-21] Earbud/media-key control via MPRIS — feature, NEXT SESSION; gestures settled
 - [2026-12-25] Mini player: fold the window to a small strip — feature, low priority, not started
 
 ### Misc UI polish
@@ -1137,16 +1137,16 @@ isolation.
   - The same work gives KDE's media widget, lock-screen controls, keyboard media keys, and
     title/cover/position shown by the desktop.
 
-  **What Pryme wants (2026-12-28), next session's task.** Samsung earbuds:
-  - One tap: pause. Two taps: Next/Prev. Three taps: long skip. Left ear goes back, right ear forward.
-  - Volume by tapping the ear is the earbuds' own feature; nothing planned for it here.
+  **Settled with Pryme (2026-12-28), next session's task.** Samsung Galaxy Buds; the gestures below
+  are from Galaxy Buds Manager's Touchpad page and are the same for either ear:
+  - Single tap (play or pause): play/pause.
+  - Double tap (next track): skip forward.
+  - Triple tap (previous track): rewind.
+  - Double tap on the earbud's edge changes the volume by itself; nothing to build.
   - First version: controls only, no cover, title or position for KDE's media widget.
+  - Open: whether skip and rewind use the regular skip length or the long skip.
 
-  **First step, before any design:** record what each gesture sends, per ear (one, two and three
-  taps, left and right). Fabulor sees only the command, so the plan needs four different ones: back
-  and forward for two taps, back and forward for three. Not checked: whether these earbuds can
-  send that many, or tell left from right. If two and three taps send only Next and Previous, from
-  either ear, the plan above can't be told apart and Pryme has to choose what those two mean.
+  **First step:** confirm that the three commands reach the desktop over MPRIS.
 
   **To check before building:** whether AVRCP commands arrive while the earbuds are in call mode
   (HFP) and not only in listening mode (A2DP) — varies by model. Earbud skips should go through
