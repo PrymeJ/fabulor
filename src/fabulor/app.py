@@ -48,6 +48,7 @@ from .settings_controller import SettingsController
 from .session_recorder import SessionRecorder
 from .book_switch import BookSwitchState
 from .shortcuts import Action, ShortcutDispatcher
+from .media_controls import MediaControls
 
 # Shared low-level UI helpers (moved to ui/ui_helpers.py so the extracted
 # main_window_builders module can use them without importing app.py).
@@ -324,6 +325,12 @@ class VisualsInterface:
             for btn in m.notch_animation_buttons.values():
                 btn.setVisible(enabled)
 
+    def set_media_skip_selection(self, action):
+        for value, btn in getattr(self._main, 'media_skip_buttons', {}).items():
+            btn.setProperty("selected", "true" if value == action else "false")
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
+
     def set_sidebar_hotspot_selection(self, enabled):
         m = self._main
         if hasattr(m, 'hotspot_enabled_buttons'):
@@ -484,6 +491,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
     chapter_digit_autoplay_changed = Signal(bool)
     chapter_list_source_changed = Signal(str)
     sidebar_hotspot_enabled_changed = Signal(bool)
+    media_skip_action_changed = Signal(str)
     keyboard_marker_style_changed = Signal(str)  # "traveling" | "fill_highlight"
 
     def __init__(self, parent=None):
@@ -590,6 +598,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
 
         self._setup_ui()
 
+        self._media_controls = None              # set by start_media_controls (main.py)
         self.ui_timer = QTimer()
         self.quote_timer = QTimer()
         
@@ -4323,6 +4332,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         QTimer.singleShot(0, lambda: self.chapter_list_widget.scroll_to_active(active_idx))
 
     def _update_ui_sync(self):
+        self._sync_media_controls()
         # [SETTINGS-DUMP] probe (2026-08-15, bisect harness) — env-gated,
         # independent of playback state and of the transport-bar blur overlay
         # entirely, so this same probe works unmodified on `main` (needed to
@@ -5661,8 +5671,51 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
                     f"(get_book_count()={_count}) t={time.perf_counter():.6f}"
                 )
 
-    def toggle_play_pause(self):
-        self.panel_manager.hide_all_panels()
+    def start_media_controls(self):
+        """Earbud gestures and media keys. Called from main.py only (see media_controls.py)."""
+        controls = MediaControls(self)
+        if controls.start():
+            controls.command.connect(self._on_media_command)
+            self._media_controls = controls
+            self._sync_media_controls()
+
+    def _is_playing_for_media_controls(self):
+        """What a Play or Pause command is judged against. A book whose open failed and is being
+        resolved counts as how it will come back (see toggle_play_pause)."""
+        waiting = self._waiting_state_for(self._current_book_id())
+        if waiting is not None:
+            return bool(waiting["playing"])
+        return not self.player.pause and not self.player.eof_reached
+
+    def _sync_media_controls(self):
+        if self._media_controls is None:
+            return
+        # A long MP3 seek and a switch to the next file pause the player for a moment.
+        if self.current_file and (self.player.mp3_seek_visual_lock or self.player._is_vt_file_switch):
+            return
+        has_book = bool(self.current_file)
+        self._media_controls.update(has_book and self._is_playing_for_media_controls(), has_book)
+
+    def _on_media_command(self, command):
+        """An earbud tap or media key. The same methods as the buttons, except that an open panel
+        stays open: the listener isn't necessarily looking at the window."""
+        if not self.current_file:
+            return
+        if command in ("next", "previous"):
+            forward = command == "next"
+            action = self.config.get_media_skip_action()
+            if action == "chapter":
+                (self.handle_next if forward else self.handle_prev)(hide_panels=False)
+            else:
+                (self.handle_forward if forward else self.handle_rewind)(
+                    long_skip=action == "long_skip", hide_panels=False)
+        elif command == "play_pause" or (command == "play") != self._is_playing_for_media_controls():
+            self.toggle_play_pause(hide_panels=False)
+        self._sync_media_controls()
+
+    def toggle_play_pause(self, *, hide_panels=True):
+        if hide_panels:
+            self.panel_manager.hide_all_panels()
         if not self.player:
             return
         waiting = self._waiting_state_for(self._current_book_id())
@@ -5758,8 +5811,9 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         if result == open_check.MISSING:
             self.scanner.start_small()
 
-    def handle_rewind(self, long_skip=False):
-        self.panel_manager.hide_all_panels()
+    def handle_rewind(self, long_skip=False, *, hide_panels=True):
+        if hide_panels:
+            self.panel_manager.hide_all_panels()
         if self.player and not self.player.mp3_seek_reload_pending:
             old_pos = self.player.time_pos
             if old_pos is None:
@@ -5789,8 +5843,9 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             # see _trigger_undo's docstring.
             self._trigger_undo(old_pos, self.player.time_pos or old_pos)
 
-    def handle_forward(self, long_skip=False):
-        self.panel_manager.hide_all_panels()
+    def handle_forward(self, long_skip=False, *, hide_panels=True):
+        if hide_panels:
+            self.panel_manager.hide_all_panels()
         if self.player and not self.player.eof_reached and not self.player.mp3_seek_reload_pending:
             old_pos = self.player.time_pos
             if old_pos is None:
@@ -5826,8 +5881,9 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             # undo back to. See handle_rewind/handle_forward's matching fix.
             self._trigger_undo(old_pos, 0.0)
 
-    def handle_prev(self):
-        self.panel_manager.hide_all_panels()
+    def handle_prev(self, *, hide_panels=True):
+        if hide_panels:
+            self.panel_manager.hide_all_panels()
         if self.config.get_chapter_hints_mode() == "Transient":
             self._clear_preview()
         if self.player:
@@ -5842,8 +5898,9 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             if target is not None:
                 self._trigger_undo(old_pos, target)
 
-    def handle_next(self):
-        self.panel_manager.hide_all_panels()
+    def handle_next(self, *, hide_panels=True):
+        if hide_panels:
+            self.panel_manager.hide_all_panels()
         if self.config.get_chapter_hints_mode() == "Transient":
             self._clear_preview()
         if self.player:
@@ -8543,6 +8600,8 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         return super().eventFilter(obj, event)
     
     def closeEvent(self, event):
+        if self._media_controls is not None:
+            self._media_controls.stop()
         self.ui_timer.stop()
         self.quote_timer.stop()
         self._undo_timer.stop()

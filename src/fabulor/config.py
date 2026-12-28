@@ -583,6 +583,14 @@ class Config:
     def set_sidebar_hotspot_enabled(self, enabled: bool):
         self.settings.setValue("sidebar_hotspot_enabled", str(enabled).lower())
 
+    def get_media_skip_action(self) -> str:
+        """What an earbud's (or media key's) Next and Previous do."""
+        value = self.settings.value("media_skip_action", "skip")
+        return value if value in ("skip", "long_skip", "chapter") else "skip"
+
+    def set_media_skip_action(self, action: str):
+        self.settings.setValue("media_skip_action", action)
+
     def get_stats_accel_scroll(self) -> bool:
         return self.settings.value("stats_accel_scroll", "true") == "true"
 

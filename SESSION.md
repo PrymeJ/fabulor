@@ -1,3 +1,35 @@
+## Session Summary — 2026-12-28 Session 6 — earbud gestures
+
+Branch `feature/earbud-gestures`, on top of `docs/split-claude-md`. Tested by Pryme with the real
+earbuds (TESTING.md); both branches merged to `main`.
+
+- **How:** Fabulor registers as an MPRIS player (`media_controls.py`, PySide6's QtDBus, no new
+  dependency). KDE passes it Bluetooth taps, keyboard media keys and its media widget's buttons.
+- **Gestures:** single tap = play/pause, double = skip forward, triple = rewind, regular skip length.
+- **New setting:** Settings > Controls, "Earbud and media key skips": Skip (default), Long skip,
+  Chapter. It was only a suggestion in TODO.md; the default is what Pryme settled.
+- **An open panel stays open** on a tap. The buttons and keys still close it: a tap can come while
+  a Book Detail edit is open, and closing the panel would throw the edit away.
+- **Play while playing and Pause while paused do nothing**, so the Pause an earbud sends when
+  taken out can't start a book.
+- **Found on the way:** a plain empty Python list goes out on D-Bus as `av`, not `as`; strict
+  receivers drop such a signal.
+- `player.py` is untouched. Tests: `tests/test_media_controls.py`, on a private bus. Also run in the
+  real app (offscreen, scratch library) with the calls KDE sends.
+- Full suite on the branch, again just before the merge: 1987 passed, 2 skipped, 0 failed.
+- **First live test: the taps went to the phone** (KDE Connect's players). They did reach the
+  computer; Fabulor's D-Bus replies were wrapped in one list too many (`createReply([value])` sends
+  the list itself), KDE couldn't read them and skipped Fabulor. The probe's output showed it and it
+  was missed, because the test looked for substrings. Fixed in `_reply()`; the test now compares
+  whole lines.
+- **Second live test: the phone took the taps back.** KDE sends taps and media keys to the player that
+  played last, and KDE Connect lists the phone's players. Switching off its two multimedia plugins
+  only helped once KDE Connect had reloaded its plugins.
+- **After an earbud is put back in, the first tap does nothing:** the earbuds send "pause" for it (seen
+  on the bus) while the book is already paused. Left as it is: treating that as "play" would let
+  taking an earbud out while paused start the book.
+- The outdated passages found by the split are corrected. The seeking rules stay in CLAUDE.md.
+
 ## Session Summary — 2026-12-28 Session 5 — CLAUDE.md split
 
 Branch `docs/split-claude-md`. Docs only, no code changed.
@@ -10,7 +42,7 @@ Branch `docs/split-claude-md`. Docs only, no code changed.
   passages with rules stated nowhere else are also in the rule files.
 - **Kept in full:** the general rules, debugging discipline, and the mpv, player and seeking rules.
 - **Text moved, not rewritten.** A script compared it with the old file: no line lost, every rule still whole.
-  Outdated passages found on the way are listed in TODO.md.
+  Outdated passages found on the way were corrected in Session 6.
 - **Loading tested** with separate Claude sessions, one source file each: 10 of 10 loaded exactly the
   expected rule files. The Read tool always loads them, and so does a simple shell command on one
   file. A script edit, a recursive or multi-file grep and a chained command do not, so CLAUDE.md says

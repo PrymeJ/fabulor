@@ -5,6 +5,74 @@ list scannable. Kept, not deleted, per the project's normal practice of not thro
 that isn't fully duplicated in NOTES.md/SESSION.md/a commit message. Order is the same relative
 order these entries had in TODO.md before the split (2026-07-30).
 
+- [2026-12-28, DONE] Earbud gestures tested by Pryme and merged. The entry as it stood:
+  - **[2026-12-28] Earbud gestures: test with the real earbuds, then merge.** Built on
+    `feature/earbud-gestures`; checks in TESTING.md, most passed. Still open:
+    - tapping with Fabulor minimised, and closing Fabulor (it leaves KDE's media widget);
+    - whether the taps arrive in call mode (HFP) and not only in listening mode (A2DP).
+    Left for later: title, cover and position in KDE's media widget; a Windows version
+    (SystemMediaTransportControls).
+
+- [2026-12-28, DONE] Outdated passages corrected (Pryme's OK). The entry as it stood:
+  - [2026-12-28] Outdated or contradictory text found while splitting CLAUDE.md. Moved as it stood, not
+    corrected; each point was checked against the code. Pryme decides what to correct.
+    - WHATS_BUILT.md, Chapter list overlay: says a click on an embedded M4B uses native
+      `chapter = idx`. It uses `Player.activate_chapter_index`, and the rule in CLAUDE.md forbids the
+      native way. The most harmful one: following it brings an old freeze back.
+    - WHATS_BUILT.md, Wheel zones: chapter slider step `chap_dur × 0.05`; the code has 0.10.
+    - WHATS_BUILT.md, Logging: "no call sites yet", "silent". There are well over 100 logging calls.
+    - WHATS_BUILT.md, Scanner: 226×344 thumbnails; the code makes 320×480.
+    - WHATS_BUILT.md, Book Detail: four tabs; there are five (EQ).
+    - WHATS_BUILT.md, Audio tab: describes normalisation; the equalizer replaced it.
+    - `.claude/rules/database.md`: `get_visible_book_count()` is quoted without `is_missing = 0`.
+    - `.claude/rules/themes.md`: the swatch hover delay is given as 80 ms; it is 150.
+    - CLAUDE.md, Files and Responsibilities: seven files are missing (`library/open_check.py`,
+      `library/open_retry.py`, `library/relink.py`, `ui/focus_marker.py`, `ui/no_focus_rect_style.py`,
+      `ui/ramp_highlight_fade.py`, `ui/rescan_banner.py`).
+    - CLAUDE.md, line numbers that moved: `setFixedSize` (app.py:379) and the five `day_start_hour`
+      places under Pending / Known Debt.
+- [2026-12-28, DECIDED: no] The seeking rules stay in CLAUDE.md (Pryme). The entry as it stood:
+  - [2026-12-28] CLAUDE.md could shrink from 111 to about 68 KB: move the player and seeking rules
+    (43 KB) to a rule file that loads with `player.py` and `app.py`. Left in place on purpose, because a
+    script edit or a multi-file grep doesn't load rule files and these rules guard the riskiest code.
+- [2026-12-28, BUILT on `feature/earbud-gestures`] Earbud gestures and media keys. The entry as it stood:
+  - **[2026-12-21] Earbud gestures and media keys via MPRIS — feature, not designed.** Pryme asked
+    whether earbud gestures (double tap → skip forward, triple tap → rewind) could control Fabulor.
+    Answer (from general knowledge of the Linux stack, not tested on this machine): yes, built into
+    Fabulor, no separate helper. A grep on 2026-12-21 found no MPRIS, D-Bus or media-key code in
+    `src/`. How it works:
+    - The earbud's firmware turns taps into Bluetooth AVRCP commands (Play/Pause, Next, Previous,
+      sometimes volume). Fabulor never sees "double tap", only the command. Which gesture sends which
+      command is the earbud's choice; many models let it be changed in their phone app, and some
+      gestures (noise cancelling, voice assistant) never leave the earbud.
+    - BlueZ turns AVRCP into media keys, and KDE routes media keys to the player registered over
+      MPRIS (`org.mpris.MediaPlayer2.Player` on D-Bus). So Fabulor must register an MPRIS player.
+      mpv's own MPRIS support is a separate Lua plugin and isn't active with embedded libmpv.
+      PySide6's QtDBus covers it, so no new dependency.
+    - Fabulor decides what Next/Previous mean: skip/rewind (the usual audiobook choice), chapter,
+      or long skip. Could be a setting.
+    - The same work gives KDE's media widget, lock-screen controls, keyboard media keys, and
+      title/cover/position shown by the desktop.
+
+    **Settled with Pryme (2026-12-28), next session's task.** Samsung Galaxy Buds; the gestures below
+    are from Galaxy Buds Manager's Touchpad page and are the same for either ear:
+    - Single tap (play or pause): play/pause.
+    - Double tap (next track): skip forward.
+    - Triple tap (previous track): rewind.
+    - Double tap on the earbud's edge changes the volume by itself; nothing to build.
+    - First version: controls only, no cover, title or position for KDE's media widget.
+    - Skip and rewind use the regular skip length by default.
+    - Settings > Controls has space for a few options (Pryme). Which ones isn't settled; suggested:
+      one row for what double and triple tap do, Skip (default) / Long skip / Chapter.
+
+    **First step:** confirm that the three commands reach the desktop over MPRIS.
+
+    **To check before building:** whether AVRCP commands arrive while the earbuds are in call mode
+    (HFP) and not only in listening mode (A2DP) — varies by model. Earbud skips should go through
+    `handle_forward`/`handle_rewind` so repeated skips build up toward Undo like the buttons and keys
+    do. Counting repeated commands inside Fabulor (two quick Nexts meaning something else) would
+    delay every single Next, so not planned. A Windows build would need the separate
+    SystemMediaTransportControls equivalent.
 - [2026-12-28, DONE on branch `docs/split-claude-md`] CLAUDE.md split: 348 KB down to 111 KB. See
   SESSION.md, 2026-12-28 Session 5. The entry as it stood:
   - [2026-12-28] CLAUDE.md is too big: 348 KB, roughly 85-90k tokens, loaded at the start of every

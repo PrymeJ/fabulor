@@ -794,7 +794,7 @@ GEMINI.md guardrail file; both were retired 2026-06-12.) The working model is "f
 
 ## Window
 
-Fixed size: 300×564px (`setFixedSize(300, 564)` in app.py:379). Cover label has no minimum size
+Fixed size: 300×564px (`setFixedSize(300, 564)` in `app.py`). Cover label has no minimum size
 so it fills the fixed window. Do not fight this with per-widget minimum sizes.
 
 ---
@@ -810,7 +810,7 @@ so it fills the fixed window. Do not fight this with per-widget minimum sizes.
   Seven fix attempts across two sessions (2026-07-01, 2026-09-18) all failed or regressed; accepted,
   not scheduled work. Full trace in NOTES.md (2026-09-18) if revisited.
 - **`path_to_index()`** is in `library.py` (`LibraryPanel`, not `BookModel`).
-- **`day_start_hour` date adjustment has no named helper** — `(datetime.now() - timedelta(hours=N)).date()` appears inline at `db.py:864`, `db.py:1119`, `app.py:430`, `stats_panel.py:4007`, `stats_panel.py:4033`. Five identical copies; drift risk if one site is touched and the others aren't. Candidate for extraction to a `_adjusted_today(day_start_hour)` helper when any of these sites next needs touching.
+- **`day_start_hour` date adjustment has no named helper** — `(datetime.now() - timedelta(hours=N)).date()` or the same sum is written out in `db.py`, `app.py` and `stats_panel.py` (find the places with `grep -n "timedelta(hours="`); drift risk if one site is touched and the others aren't. Candidate for extraction to a `_adjusted_today(day_start_hour)` helper when any of these sites next needs touching.
 - **VT open issues (multi-file MP3) — fully deferred:**
   - Progress slider race on book switch — **traced** (review/Review_260612_6.md §7, NOTES.md): not a missing guard. The authoritative `_on_file_ready` set is protected by three composable guards (`slider_animating`, `is_seeking`, `_switch.flow_pending_progress`); the residual is a guard-release-ordering timing overlap that self-corrects on the next 200ms tick. Lever (if determinism wanted): hold the timer resume until both the flow animation finished AND the restore seek settled.
   - M4B chapter stuck intermittently — **traced** (review/Review_260612_6.md §6, NOTES.md): NOT a Fabulor state-leak. `load_book` resets all VT/chapter state before the M4B loads. The freeze may originate in mpv-native `chapter_list` readiness/timing for specific M4Bs at load time — but note that as of 2026-06-16, `_on_time_pos_change`'s embedded M4B branch now reads `_chapter_list` (the cached snapshot) rather than `self.instance.chapter_list` live, so the original "gated on `instance.chapter_list` being populated" rationale no longer fully applies. If this re-surfaces: check whether `cache_chapter_list()` returned an empty list for the affected file (unchaptered path), and whether the 150ms retry in `_on_file_loaded_populate_chapters` resolves it.
@@ -835,6 +835,7 @@ src/fabulor/
 ├── settings_controller.py    # Settings logic (dynamic binding)
 ├── session_recorder.py       # SessionRecorder — session open/pause/resume/close, checkpoint, furthest-pos tracking
 ├── book_switch.py            # BookSwitchState — single authority for the book-switch transition lifecycle (phase, deadzone, pre-switch captures, deferred flags)
+├── media_controls.py         # MediaControls: earbud gestures and media keys over MPRIS (QtDBus); started from main.py only
 ├── shortcuts.py              # ShortcutDispatcher — data-driven global key bindings (Action enum, Binding table, declarative per-binding spam-guards); wired in MainWindow.keyPressEvent. See KEYBINDINGS.md
 ├── logger_setup.py           # setup_logging() — root fabulor logger, rotating file handler (called first in main.py)
 ├── book_quotes.py            # Quote pool for the empty/no-book state rotation
@@ -844,6 +845,9 @@ src/fabulor/
 │   ├── change_check.py       # ChangeCheck: fingerprint checks of book folders (launch pass, passes over what's visible, check_books from the watch)
 │   ├── freshness.py          # FreshnessChecker thread, settle, RereadQueue
 │   ├── folder_watch.py       # FolderWatcher: the scan locations' roots (books added, moved, deleted)
+│   ├── open_check.py         # Shared check: can this book be opened (missing vs. unreachable)?
+│   ├── open_retry.py         # OpenRetry: after a failed open, asks for a small scan and reports whether the book moved
+│   ├── relink.py             # Which moved folder is the same book: pure matching rules, no DB or Qt
 │   ├── book_watch.py         # BookWatcher: every book folder (inotify on Linux, behind WatchBackend); events -> ChangeCheck.check_books
 │   └── cover_manager.py      # Cover extraction and DB persistence helpers
 ├── models/
@@ -864,7 +868,7 @@ src/fabulor/
     ├── speed_controls.py     # Speed panel
     ├── sleep_timer.py        # Sleep timer panel
     ├── sprint_panel.py       # SprintPanel — Listening Sprint timer, grace-warning pulsation, Reset all sprint data
-    ├── audio_controls.py     # Audio settings panel (normalisation, voice boost, balance, stereo/mono)
+    ├── audio_controls.py     # Audio settings (voice boost, stereo/mono, channel swap, equalizer, balance) + BookEqualizerTab (Book Detail's EQ tab)
     ├── excluded_books.py     # ExcludedBooksSection (toggle line) + ExcludedBooksPopup (MainWindow-level popup, ChapterList's architecture — hover-reveal-eye restore rows)
     ├── carousel.py           # CoverCarousel — ambient scrolling strip in no-book state
     ├── flow_layout.py        # FlowLayout (heightForWidth implemented)
@@ -876,6 +880,10 @@ src/fabulor/
     ├── transport_bar_blur.py # TransportBarBlurOverlay — live backdrop blur for the mini transport bar behind an open panel
     ├── visual_area_blur.py   # ClippedBlurEffect — blur for `visual_area`, clipped to the panel-occluded region (sliver stays sharp)
     ├── hover_tracker.py      # ScrollHoverTracker — re-resolves a scroll area's hovered row from cursor position (QSS :hover goes stale on scroll); suspend() is the keyboard-coexistence hook
+    ├── focus_marker.py       # TravelingFocusMarker — keyboard-focus marker moving along the focused control's border
+    ├── ramp_highlight_fade.py # Keyboard-highlight fade for the Speed/Sleep/Sprint preset buttons
+    ├── no_focus_rect_style.py # NoFocusRectStyle — removes Qt's dotted focus rectangle app-wide
+    ├── rescan_banner.py      # The Rescan banner's text, fitted to one row, and its hover watch
     ├── line_edit_dragfix.py  # DragSafeLineEdit — QLineEdit base for ALL text inputs; suppresses Qt's stray-move drag-select
     ├── scrollbar_jump.py     # ScrollBarJumpFilter — app-wide right-click-gutter-to-jump; suppresses the native scrollbar context menu
     ├── sidebar_hotspot.py    # SidebarHotspot — invisible 15x15 hover-intent zone, second sidebar-open method alongside right-click
