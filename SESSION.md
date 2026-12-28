@@ -1,3 +1,12 @@
+## Session Summary — 2026-12-28 Session 4 — two stale TODO entries closed
+
+- **Restart:** listening after it is recorded. Restart comes back paused, Play opens a session. The
+  entry had guessed otherwise from the code.
+- **Missing file in a multi-file book:** fixed by the book-identity merge and never closed. Checked in
+  the real app with a file deleted during play, deleted while closed, and jumped to at once. What is
+  left is low priority: nothing says a file is gone.
+- No code changed. Details in TODO_ARCHIVE.md.
+
 ## Session Summary — 2026-12-28 Session 3 — `fix/panel-click-races` merged into `main`
 
 - **Merged** as `b7e3d9d`, `--no-ff`, after Pryme's live test passed. `main` was still at `c5b38ec`;

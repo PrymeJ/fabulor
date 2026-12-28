@@ -5,6 +5,189 @@ list scannable. Kept, not deleted, per the project's normal practice of not thro
 that isn't fully duplicated in NOTES.md/SESSION.md/a commit message. Order is the same relative
 order these entries had in TODO.md before the split (2026-07-30).
 
+- [2026-12-28, CLOSED, not a bug] "Listening after a Restart isn't recorded". The entry below assumed
+  that Restart plays on by itself. It doesn't: the book comes back paused at 0:00, and pressing Play
+  opens a new session. Pryme pointed this out; confirmed in the real app at a real end of book, with
+  a single-file and a four-file book.
+  - [2026-12-22] BUG, confirmed in code, not yet seen live: listening after a Restart isn't recorded
+    until the next pause and play. The Restart branch of `toggle_play_pause` closes the session and
+    reloads the book playing (`load_book(start_paused=False)` + `ungate_play`), but nothing on that
+    path calls `session_recorder.open()`; the only opens are in the resume branch, the sleep and
+    sprint starts, slider release and a forced-play chapter pick. Fix: open the session once the
+    restarted book plays. Found by the folder-watch spec review (step 3), not fixed then by request.
+    Related, seen in the real-app test driver (2026-12-22), unverified at a real end of book: a
+    Restart pressed on a paused book (not at EOF) came back paused, since `load_book(start_paused=
+    False)` doesn't clear mpv's pause (Pryme's finding in the step 3 review). Check whether a
+    Restart at EOF plays before fixing both together.
+- [2026-12-28, FIXED by the book-identity merge `73876ea`] VT missing-file handling. The three entries
+  below were left open by mistake. Run in the real app (offscreen, four-file test book):
+  - File deleted while the book plays: picked up in 2-3 s; the book plays on without it, the position
+    stays at the same place in the audio, and the chapter list drops that chapter. The chapter after
+    it opens normally, and the end of the file before it runs on into the next one left.
+  - File deleted while the app is closed: the launch scan does the same.
+  - Jump to the missing chapter at once after the delete: "Error: File missing!", the book is unloaded
+    and marked missing, instead of the old jump to the book's start. The next scan brings it back.
+  - Not built from the design: a notice naming the skipped chapter (TODO.md, low priority) and the
+    banner with Dismiss and Rescan (no longer needed: the re-read happens by itself).
+  - [2026-07-14, confirmed live 2026-09-17] VT missing-file handling — consolidated design, not yet
+    implemented. Pryme reproduced the documented gap directly: deleting a file mid-VT-book shows the
+    missing-file banner correctly, but navigating TO that chapter resets to the book's start (the
+    cross-file jump in `seek_async` commits `_current_vt_index`/`_file_offset` and calls
+    `instance.play()` with no `os.path.exists` pre-check — confirmed at player.py:992-1006, unlike
+    the same-file branch's existing check at :975); using the chapter list to skip PAST the missing
+    chapter works. This matches part 2 of the design below exactly. **This remains the eventual/
+    bigger design (load-time check, sticky banner, Dismiss/Rescan) — see the separate INTERIM fix
+    entry below for a smaller, immediately-shippable fix to just the corruption/reset symptom,
+    worked out in a follow-up conversation the same night.**
+
+  - [2026-09-17] **INTERIM FIX (smaller than the consolidated design above, not a replacement for
+    it) — "never load a missing file; always skip forward to the next present one, always notify."**
+    Worked out with Pryme specifically because he's "not keen on refusing to play the whole book"
+    for what could be an unimportant missing chapter (author's note, biography, end credits), and
+    explicitly rejected silent skip-ahead as worse than an alarming-but-honest stop (a listener not
+    looking at the screen could miss a whole chapter with no idea it happened). Unifies FOUR distinct
+    code paths under one rule — three of them currently uncovered by any existence check at all, and
+    the fourth (the same-file case, already shipped) currently does something more drastic
+    (whole-book exclusion) than this design calls for:
+    1. **Load-time, first VT file missing** (`_resolve_playlist`, `player.py:404-450`) — currently no
+       existence check on `db_files[0]['file_path']` before returning it as the file to load.
+    2. **Natural end-of-file advance** (`_advance_or_finish`, `player.py:367-390`) — currently no
+       existence check on `next_file['file_path']` before `self.instance.play(...)`. The MORE
+       common trigger than a deliberate jump (every listener who reaches that point hits it, not
+       just someone who clicks ahead) — was nearly designed to "stop at the boundary" instead of
+       skip, then unified to match the other three call sites for consistency rather than leaving an
+       inconsistent exception; flagged here in case that unification is revisited.
+    3. **Deliberate jump onto a missing file** (`seek_async` VT cross-file branch, `player.py:992-
+       1007`) — the originally-reported bug. Unlike the other three, this one has a genuine "stay
+       put" option: refuse the jump, leave `_current_vt_index`/`_file_offset`/playback state
+       completely untouched (per Pryme: "leave playback state as-is" — paused stays paused, playing
+       keeps playing from the old position), just show the notice. Does NOT reset to book start.
+    4. **Same-file seek onto a missing file** (`seek_async` same-file branch, `player.py:975`,
+       ALREADY SHIPPED as of July) — currently routes through `_abandon_seek_missing_file()` →
+       `load_failed("File missing.")` → `_mark_book_missing()`, which excludes the WHOLE BOOK from
+       the library for one missing file. Explicitly brought into the same "skip forward + notify,
+       book stays loaded" rule rather than left as the more drastic pre-existing behavior — confirmed
+       with Pryme directly rather than assumed, since it means changing already-shipped behavior.
+
+    **Shared primitive needed:** a `_find_next_present_vt_file(start_idx) -> int | None` walk over
+    `_virtual_timeline`, returning the first index at/after `start_idx` whose file passes
+    `os.path.exists`, or `None` if nothing from there on exists (book effectively ends at that
+    point — needs its own decision on what happens then, not yet worked out).
+
+    **Notice mechanism:** reuse the `load_failed` signal but with a NEW reason string distinct from
+    the existing `"File missing."` (which `_on_load_failed` in app.py currently routes to
+    `_mark_book_missing` — that routing must NOT fire for this new reason, or it reintroduces the
+    exact whole-book exclusion this fix removes). Needs to be a persistent banner naming the skipped
+    chapter, not a transient toast — deliberately per Pryme's "never silently skip" requirement.
+
+    **Scope note, said plainly by Pryme:** this is explicitly NOT the fully-designed load-time
+    count-and-compare check from part 1 of the consolidated design above ("not keen on" a bigger
+    overhaul right now) — this fix never proactively checks for missing files before they're
+    actually about to be loaded; it only ensures that whenever the normal playback flow is ABOUT to
+    load one, it skips forward instead. A VT book with every file already gone before the user ever
+    opens it still behaves however case 1 above resolves (skip forward through the whole book,
+    eventually finding nothing — see the shared primitive's own open "what then" question).
+
+    **This touches `seek_async`/`_advance_or_finish`/`_resolve_playlist` — the exact "Seek/position
+    tracking — VT+Undo is the known-fragile zone" CLAUDE.md rule.** Four independently-reverted
+    attempts in this same zone are already on record. Needs its own investigate-then-plan session,
+    not a quick patch, and must be live-verified against VT cross-file seeking, Undo, and the
+    existing missing-file live repro (delete a file mid-VT-book) specifically — not just a clean
+    unit-test pass — before being considered done. NOT started; design only, worked out via
+    conversation, not yet reduced to a concrete implementation plan.
+  - [2026-09-17] Pryme's own restated version of the already-designed-but-unimplemented VT
+    missing-file handling: count and compare audio files before loading, show a sticky banner on
+    discovery, enter no-book mode, offer to rescan-and-rebuild or remove. This matches the existing
+    "VT missing-file handling — consolidated design" entry's three parts almost exactly (load-time
+    count comparison, sticky banner with Dismiss/Rescan actions, unload-on-discovery) — see that
+    entry (VT / seek / progress tracking, and its fuller Pending write-up) rather than duplicating a
+    second design here. Logged as a pointer, not a new entry, so the existing design stays the single
+    source of truth for this feature.
+  - **[2026-07-14, confirmed live 2026-09-17] VT missing-file handling — consolidated design
+    (supersedes three earlier, narrower entries from the same night: the cross-file
+    chapter-cycling bug, the discovery-timing/banner-permanence gaps, and the original "richer
+    design deferred" sketch — all folded into one plan since they turned out to be facets of the
+    same design, not separate problems).** Current shipped behavior (same-file missing-file case
+    only): unload + `is_missing`, reusing the existing M4B runtime path. Below is the actual intended
+    design, decided in conversation but NOT implemented — needs its own session, deliberately kept
+    off this branch to avoid sidetracking from the drift-adjacent fixes it exists for.
+    **2026-09-17: Pryme reproduced part 2's exact gap live** — deleted a file mid-VT-book; the
+    missing-file banner appeared correctly, but navigating directly TO the now-missing chapter
+    resets playback to the book's start rather than showing the error, while skipping past it via
+    the chapter list works fine. This matches the diagnosis below almost exactly: `seek_async`'s VT
+    cross-file branch (`player.py:992-1006`) has no `os.path.exists` check before committing
+    `_current_vt_index`/`_file_offset` and calling `instance.play()`, unlike the same-file branch's
+    existing check (`player.py:975`).
+
+    **1. Load-time check (closes the M4B/VT discovery-timing asymmetry — mostly decided, one open
+    question).** M4B is a single file: if it's missing, the book can't even load, so the failure is
+    exposed immediately and unconditionally. VT is a folder of files: today, the book loads fine
+    even if a file is already gone, because nothing checks at load time — a missing file is only
+    discovered *reactively*, contingent on some later action (Play, Next, a seek/skip) happening to
+    target it. This means a VT book can sit in the library for an arbitrary stretch — across
+    sessions, across restarts — reporting as a normal, fully playable book while a file is silently
+    gone. Decided direction: at load time, compare the file count the book was built/scanned with
+    (`book_files` row count in the DB) against the count of matching audio files actually present in
+    the folder (not a full per-file `os.path.exists` sweep — a single directory listing/glob + count
+    comparison, cheap regardless of file count, unlike hundreds of individual stat calls). **Open
+    question, not yet resolved:** is a listdir+count comparison actually fast enough to add zero
+    perceptible load-time latency, including on slow/network-mounted storage or very large VT books?
+    Needs to be measured against a real large book (Zhivago, 260 files, is the natural test case)
+    before trusting it — this is the one piece of the design that's still genuinely open; everything
+    else below is decided pending implementation.
+
+    **2. Post-load discovery (file goes missing after the book already loaded/played once) — the
+    bug this actually started from.** `seek_async`'s cross-file `else` branch (`player.py`
+    ~820-833, `self.instance.play(target_file['file_path'])`) has no existence check and commits
+    `_current_vt_index`/`_file_offset` to the target BEFORE confirming it loaded. When the file is
+    missing, mpv's ERROR end-file fires, and `_on_end_file`'s ERROR-path reset (already shipped)
+    clears seek state but never touches `_current_vt_index`/`_file_offset` — leaving them pointing
+    at a file that was never actually loaded. Live-reproduced result: banner shows mpv's own generic
+    error text (not "File missing."); Play does nothing; Next/Prev cycle a fixed subset of the
+    book's chapters forever, permanently unable to reach the missing file or anything past it; no
+    freeze, no crash. Full mechanism, traced step-by-step, in NOTES.md "VT cross-file missing-file
+    jump corrupts `_current_vt_index`/`_file_offset` — DIAGNOSED, NOT FIXED" (2026-07-14) — that
+    writeup also settles that no rollback/snapshot mechanism is needed: a pre-check
+    (`os.path.exists`, same shape as the already-shipped same-file fix) before committing any state
+    resolves the "file doesn't exist" case cleanly, since nothing is ever committed to roll back. A
+    file that exists but is corrupt/unreadable (passes `os.path.exists`, still fails at
+    `instance.play()`) is the one remaining case needing `_on_end_file`'s ERROR path to recognize a
+    VT cross-file jump was in flight and route it into the same handling as (3) below, rather than
+    leaving `_current_vt_index`/`_file_offset` stranded. Loose thread, not yet reconciled: a second,
+    earlier live test (moved a different file, skipped over it, played the first file successfully,
+    then some later navigation triggered an unload the user couldn't precisely reconstruct) is very
+    likely this exact bug — but was never deliberately re-reproduced against this now-understood
+    mechanism, so treat it as likely-explained, not confirmed, until someone runs that exact sequence
+    again on purpose.
+
+    **3. What happens on discovery — decided, and deliberately the SMALL version of this design.**
+    Explicitly rejected: blocking playback/UI until the user chooses an action. That was floated and
+    immediately ruled out — it would mean disabling the overall progress slider, the chapter slider,
+    every transport button, and the chapter list, which is a large, risky surface for what looks
+    like a small edge case, and isn't worth the blast radius. **Decided instead: unload the book
+    immediately** (reusing the exact same `_mark_book_missing` → `_on_book_removed` path already
+    shipped tonight — nothing new needed here), **and show a sticky banner with two actions: Dismiss
+    (= exclude — closing the banner without choosing Rescan is equivalent to accepting the
+    exclusion) and Rescan.** Banner must not auto-hide, needs a real close button, and — restart
+    behavior carried over from the earlier draft of this entry — should never reappear at app start
+    just because the book is already excluded; the book should simply already be excluded (via the
+    self-healing `is_missing` flag) and the app comes up in its normal state, silently. **Rescan
+    means: re-scan just that book's folder** (not a full naming-pattern-style rebuild, not
+    timeline-renumbering) — missing files stay missing, but the rest of the book plays normally
+    around the gap; this reuses the scanner's existing per-folder rescan machinery rather than
+    building something new. **Cover-art flash concern, already raised and already answered:** the
+    user doesn't want the excluded/reloaded book's cover art visibly popping in the main UI while
+    this resolves — same reasoning as why the existing library-panel slide already hides book-switch
+    transitions from view. The intended fix (matching an existing app pattern, not a new one) is to
+    route the Rescan-and-reload through the library panel slide, the same way a normal book switch
+    already avoids showing intermediate cover-art states in the open.
+
+    **Net effect of this design vs. today's shipped behavior:** (1) closes the "sits broken
+    indefinitely" discovery gap for the common case (missing before the book is ever loaded); (2)
+    fixes the specific cycling/stuck-book corruption for the case a file goes missing after load;
+    (3) gives the user a real choice (exclude vs. rescan-and-keep-playing-around-the-gap) instead of
+    today's unconditional silent exclusion, without taking on the blocked-UI design that was
+    considered and rejected as disproportionate risk for the size of the problem.
 - [2026-12-28, CLOSED] `fix/panel-click-races` merged into `main` as `b7e3d9d` (`--no-ff`), after
   Pryme's live test of the checks in TESTING.md ("Clicks while a panel slides") passed. It closes the
   two entries that follow.
