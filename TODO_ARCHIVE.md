@@ -5,6 +5,16 @@ list scannable. Kept, not deleted, per the project's normal practice of not thro
 that isn't fully duplicated in NOTES.md/SESSION.md/a commit message. Order is the same relative
 order these entries had in TODO.md before the split (2026-07-30).
 
+- [2026-12-28, FIXED on `fix/panel-click-races`, `b6255b6`] The Speed button with Sprint open breaks
+  every panel until a restart. Sprint is in the table, and the close flow is looked up before
+  anything is committed. Tested from all seven panels.
+  - [2026-12-28] Found by reading, then confirmed in the real app (offscreen): `switch_to_speed_panel`
+    (`ui/panels.py`) has no `"sprint"` entry in its `closer` table, so the click raises
+    `KeyError('sprint')` after `_pending_panel_open` was set to `"speed"`. Nothing clears that, so
+    `is_overlay_open_or_committed()` stays True and no panel opens again. Older than the click-race
+    fixes. Likely fix: add `"sprint": self._close_sprint_flow`; a test over every `_CLOSE_ANIMS` key
+    would have caught it.
+
 - [2026-12-28, CLOSED] `feature/book-identity` merged into `main` as `73876ea` (`--no-ff`; the
   state before it is tagged `pre-book-identity`), after Pryme's final live test passed. The merge
   entry and the three live-check entries (round I item 1, rounds J and K, the seven fixes of

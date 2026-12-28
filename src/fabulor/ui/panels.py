@@ -1212,8 +1212,11 @@ class PanelManager:
     def _on_settings_tab_changed(self, index: int):
         """Suppress the transport-bar frost on the Themes tab specifically —
         see the connection site's own comment (PanelManager.__init__) for why.
-        Only reachable while Settings is the visible panel (mw.tabs lives
-        inside settings_panel; nothing else drives its currentChanged).
+
+        Does nothing while Settings is hidden or sliding out. The tabs can still be
+        clicked during the slide-out, when the close has already cleared the blur;
+        showing it again then left it up with no panel open (2026-12-28). The next
+        opening sets it for whatever tab is current (_start_settings_entry).
 
         Deliberately does NOT revert a live theme hover preview. An earlier version of this
         method did, to cover arrow-key tab switching (which _ThemesTabBarInterceptor could not
@@ -1224,7 +1227,7 @@ class PanelManager:
         the revert has settled — so reverting here as well would both double-fire and reintroduce
         the exact after-the-switch timing this was moved away from (its own deferred
         setCurrentIndex re-enters this handler)."""
-        if not self.settings_panel.isVisible():
+        if not self.settings_panel.isVisible() or self._is_closing("settings"):
             return
         self._sync_transport_bar_blur_for_settings_tab()
 
@@ -1252,6 +1255,32 @@ class PanelManager:
         # correct blur that peeks past the panel." Confirmed live, 2026-07-19.)
         if self.config.get_blur_enabled():
             self._transport_bar_blur.show_for_panel(panel)
+            self._watch_for_blur_without_panel()
+
+    def _watch_for_blur_without_panel(self):
+        """Once everything has settled, check that no blur is left with no panel under it."""
+        self.call_when_panels_settled(self._clear_blur_without_panel,
+                                      coalesce_key="blur_without_panel")
+
+    def _clear_blur_without_panel(self):
+        """Safety net (2026-12-28): a blur with no panel open is always a bug. The known
+        routes are closed (_resume_blur_after_book_detail, _on_settings_tab_changed,
+        _park_blur_for_book_detail); this catches any other, records it and clears it. Runs after a blur is applied and after a panel closes."""
+        if (self.blurred_panel() is not None or self.library_panel.isVisible()
+                or self._pending_panel_open is not None):
+            return
+        shown = self._transport_bar_blur.is_showing()
+        radius = self.blur_effect.blurRadius()
+        if not shown and radius <= 0:
+            return
+        record_tripwire(
+            "BLUR-WITHOUT-PANEL",
+            f"a blur was left with no panel open (transport bar: {shown}, cover radius: "
+            f"{radius:g}, made for: {self._transport_bar_blur.panel_name()}); cleared")
+        self._clear_transport_bar_blur()
+        self.blur_animation.stop()
+        self.blur_effect.setBlurRadius(0)
+        self._clear_visual_area_clip()
 
     # Book Detail sits at y=32; the window is 300x564. See _book_detail_frost_rect.
     _BOOK_DETAIL_FROST_TOP_UNDER_TITLEBAR = 32
@@ -1557,8 +1586,14 @@ class PanelManager:
         of main_window raised above it.
 
         THE VISUAL_AREA BLUR IS LEFT UP ENTIRELY — no setBlurRadius(0), no
-        _clear_visual_area_clip, here or anywhere on the Book Detail path. Only
+        _clear_visual_area_clip — while there is a panel underneath to return to. Only
         the ANIMATION is stopped, so no tween is left running under the panel.
+
+        With nothing underneath (_book_detail_underlay is None: Book Detail opened
+        while Stats or Tags was already sliding out) both ARE dropped. That close had
+        cleared the clip and was fading the radius out; stopping its animation alone
+        left the radius at up to 10, invisible without a clip but never cleared
+        (2026-12-28). Nothing flashes: with no clip, nothing is drawn blurred.
 
         Zeroing it at open-START is what actually produced the reported crisp
         flash (2026-08-14): the parked overlay only covers the transport strip
@@ -1589,6 +1624,9 @@ class PanelManager:
         """
         self._transport_bar_blur.park_for_panel()
         self.blur_animation.stop()
+        if self._book_detail_underlay is None:
+            self.blur_effect.setBlurRadius(0)
+            self._clear_visual_area_clip()
 
     def _resume_blur_after_book_detail(self):
         """Re-arm the underlying panel's blur once Book Detail is fully hidden.
@@ -1640,7 +1678,12 @@ class PanelManager:
             'sleep': self.sleep_panel,
             'sprint': self.sprint_panel,
         }.get(key)
-        if panel is None or not panel.isVisible():
+        # isVisible() alone isn't enough: a panel stays visible for its whole slide-out. A second
+        # click while Book Detail slides out closes the panel underneath as well, and that close
+        # clears the blur at its start; restoring it here put it back on a panel already on its
+        # way out, with nothing left to clear it (2026-12-28; in Pryme's log of 2026-12-26
+        # 01:41:37 it stayed up for over a minute).
+        if panel is None or not panel.isVisible() or self._is_closing(key):
             self._transport_bar_blur.discard_parked_frame()
             return
         if not self._transport_bar_blur.unpark_for_panel(panel):
@@ -2428,6 +2471,24 @@ class PanelManager:
         anim = getattr(self, dict(self._CLOSE_ANIMS)[key], None)
         if anim is None:
             return False
+        if anim.state() == QAbstractAnimation.State.Running:
+            # Still sliding IN (active_full_panel leaves out one sliding out), so closer()
+            # below would return early and _on_closed would wait on the OPEN slide instead.
+            # The caller falls back to _open_speed_flow, whose gate drops the click.
+            return False
+        # Looked up before anything is committed: a panel missing here used to raise after
+        # _pending_panel_open was set, which blocked every panel until a restart (Sprint,
+        # until 2026-12-28).
+        closer = {
+            "library": self._close_library_flow,
+            "settings": self._close_settings_flow,
+            "sleep": self._close_sleep_flow,
+            "sprint": self._close_sprint_flow,
+            "stats": self._close_stats_flow,
+            "tags": self._close_tags_flow,
+        }.get(key)
+        if closer is None:
+            return False
 
         def _on_closed():
             try:
@@ -2441,14 +2502,6 @@ class PanelManager:
                 self._start_speed_entry()
 
         self._pending_panel_open = "speed"
-        closer = {
-            "library": self._close_library_flow,
-            "settings": self._close_settings_flow,
-            "speed": self._close_speed_flow,
-            "sleep": self._close_sleep_flow,
-            "stats": self._close_stats_flow,
-            "tags": self._close_tags_flow,
-        }[key]
         closer()
         # CONNECT AFTER closer(), never before. Qt fires `finished` slots in
         # connection order, and each _close_*_flow connects its own _on_*_hidden
@@ -3073,7 +3126,8 @@ class PanelManager:
         # Remember what this is opening ON TOP OF, for the blur suspend/resume pair.
         # Written AFTER the early-return above so a dropped duplicate open can never
         # clobber a live value. active_full_panel() already excludes mid-close panels
-        # via _is_closing, which is exactly the state we must not "restore" blur to.
+        # via _is_closing, which is exactly the state we must not "restore" blur to. It does
+        # name a panel still sliding in: that one will be there when Book Detail closes.
         self._book_detail_underlay = self.active_full_panel()
         # Library hover-bleed fix (2026-09-24, live-reported). Book Detail is a real, opaque,
         # natively-painted widget in Transparent mode (no grab/proxy in that mode — see
@@ -3311,6 +3365,11 @@ class PanelManager:
         this guard. The guard is a plain no-op on re-entry, not a queue: the one
         in-flight close is already going to finish and hide the panel; a second
         request while it's pending adds nothing."""
+        # Already sliding, either way: nothing to do, as in every other _close_*_flow. Without
+        # this, a click during the opening slide could wait out a running theme fade below and
+        # close the panel after all, once its slide had finished.
+        if self.settings_panel_animation.state() == QAbstractAnimation.State.Running:
+            return
         # Hide the traveling focus marker immediately — before the snapback-settle wait and
         # slide-out below, not after (see _on_settings_hidden, which used to own this and left
         # the marker visibly patrolling the tab border throughout the whole close animation).
@@ -3424,6 +3483,7 @@ class PanelManager:
             self._notify_panel_closed()
 
     def _notify_panel_closed(self):
+        self._watch_for_blur_without_panel()
         if self.is_any_panel_visible():
             return
         tm = getattr(self.main_window, 'theme_manager', None)
@@ -3699,8 +3759,15 @@ class PanelManager:
     )
 
     def _is_closing(self, key):
-        """True while `key`'s panel is mid-slide — still isVisible(), but on its way
+        """True while `key`'s panel is sliding OUT: still isVisible(), but on its way
         out (2026-07-28).
+
+        Only out. Each panel has ONE animation for both slides (open ends at x = 0, close at
+        x = -panel width), so "running" alone was True during an OPENING slide too: until
+        2026-12-28 active_full_panel() then returned None for a panel on its way in, and a
+        right click opened the sidebar over it. The end value tells the two apart.
+        Every panel in _CLOSE_ANIMS leaves to the left. Book Detail leaves to the RIGHT and
+        is deliberately not in the table: its close ends at x > 0 and this test would miss it.
 
         A panel stays isVisible() for the WHOLE close animation, so
         active_full_panel used to keep naming it for another ~300ms after the user
@@ -3717,7 +3784,9 @@ class PanelManager:
         the bug is that the DISPATCHER treated a closing panel as an open one.
         """
         anim = getattr(self, dict(self._CLOSE_ANIMS).get(key, ""), None)
-        return anim is not None and anim.state() == QAbstractAnimation.State.Running
+        return (anim is not None
+                and anim.state() == QAbstractAnimation.State.Running
+                and anim.endValue().x() < 0)
 
     def settings_accepts_hover_preview(self):
         """True only while Settings is open and not closing. An opening slide counts as open;
@@ -3726,13 +3795,7 @@ class PanelManager:
         previews (ThemeManager._fire_pending_hover / _hover_call_is_stale): a preview that lands
         once a close has started stays on the main window with Settings gone. See
         review/Spec_261030_settings_close_hover_leak.md."""
-        # settings_panel_animation runs BOTH slides (open ends at QPoint(0, y), close at
-        # QPoint(-panel_w, y)), so _is_closing("settings") is True during an open slide too;
-        # the direction comes from the end value. It is one object for the app's lifetime
-        # (main_window_builders.py), never replaced or None.
-        anim = self.settings_panel_animation
-        sliding_out = (anim.state() == QAbstractAnimation.State.Running
-                       and anim.endValue().x() < 0)
+        sliding_out = self._is_closing("settings")
         # _settings_close_pending is set at close start and cleared at the top of
         # _close_settings_flow_after_settle_gap on every path, including its early return,
         # so this cannot stay False after an abandoned close. It is not set in __init__
@@ -3748,7 +3811,9 @@ class PanelManager:
         or None. Same visibility checks and priority order as handle_drag_area_right_click —
         there is no existing single accessor, so this centralizes it.
 
-        A panel that is mid-CLOSE does not count as open — see _is_closing.
+        A panel that is mid-CLOSE does not count as open — see _is_closing. One that is still
+        sliding IN does count (2026-12-28). Its _close_*_flow returns early while the slide
+        runs, so a right click or Escape in that window does nothing.
 
         book_detail_panel IS CHECKED FIRST (2026-09-24 reorder, live-reported regression trace —
         see the CLAUDE.md rule this fix produced, and NOTES.md, for the full mechanism). Book

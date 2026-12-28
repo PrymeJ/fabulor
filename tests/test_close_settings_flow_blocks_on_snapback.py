@@ -17,6 +17,8 @@ genuinely never settles — never called unconditionally from this method.
 """
 import pytest
 
+from PySide6.QtCore import QAbstractAnimation
+
 from fabulor.ui.panels import PanelManager
 
 
@@ -44,8 +46,14 @@ class _FakePanel:
         return True
 
 
+class _StoppedAnim:
+    def state(self):
+        return QAbstractAnimation.State.Stopped
+
+
 def _make_pm(theme_manager):
     pm = PanelManager.__new__(PanelManager)
+    pm.settings_panel_animation = _StoppedAnim()
     pm.main_window = type("MW", (), {
         "theme_manager": theme_manager,
         "tabs": type("Tabs", (), {"currentIndex": lambda self: 0})(),

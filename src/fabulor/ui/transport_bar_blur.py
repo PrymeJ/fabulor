@@ -1554,6 +1554,14 @@ class TransportBarBlurOverlay:
         self._parked_panel = None
         self._parked_frame_invalid = False
 
+    def is_showing(self) -> bool:
+        """True while the overlay is on screen (live or parked) or still grabbing."""
+        return self._active or not self._overlay.isHidden()
+
+    def panel_name(self) -> str | None:
+        """The panel the overlay was last shown for, for logging."""
+        return self._active_panel.objectName() if self._active_panel else None
+
     # --- park / unpark -------------------------------------------------------
 
     def park_for_panel(self):

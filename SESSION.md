@@ -1,3 +1,35 @@
+## Session Summary — 2026-12-28 Session 2 — click races while a panel slides
+
+Branch `fix/panel-click-races`, not merged.
+
+- **The sidebar opened over a panel sliding in.** `_is_closing()` was True in both directions, so
+  `active_full_panel()` was None during an opening slide and a right click fell through to the
+  sidebar, on all seven panels. It now reads the slide's end value. A right click during a closing
+  slide still opens the sidebar (July's fix). `active_full_panel()` now names a panel that is still
+  opening, so two callers got a guard: `switch_to_speed_panel` and `_close_settings_flow`. Book
+  Detail opened over a panel still sliding in now remembers it as its underlay.
+- **The blur stuck with no panel open.** A second click while Book Detail slid out closed the panel
+  underneath as well, and `_resume_blur_after_book_detail` then blurred it again. Pryme's log of
+  2026-12-26 01:41:37 shows the same sequence, with the blur up for over a minute. A likely
+  match for the September report, not a proven one (TODO.md).
+- **New tripwire `BLUR-WITHOUT-PANEL`**: a blur left with no panel open is recorded and cleared.
+- **The Speed button with Sprint open blocked every panel until a restart.** Sprint was missing from
+  `switch_to_speed_panel`'s table, which raised after the switch was committed. The close flow is
+  now looked up first (`b6255b6`).
+- **Two more blurs with no panel, caught by the tripwire in Pryme's random-click runs.** A Settings tab
+  clicked while Settings slides out showed the transport blur again (`adecd00`). Book Detail opened
+  while Stats or Tags slides out stopped the fade-out partway, leaving an invisible radius of up to
+  10 (`18d1df7`); the Library has no blur and was never affected.
+- **Tests:** `tests/test_realapp_click_races.py`, 348 cases in the real window, timed by the slides'
+  own clock, including clicks at the very start of all seven slides in both directions (0, about 10
+  and about 30 ms): these found nothing new. The driver now finishes the 1.5 s blur-in before
+  closing a panel; without that, the Book Detail leftover did not show. A second click while any
+  of the seven panels closes by itself left no blur, on the old code too.
+- **Full suite:** 1964 passed, 2 skipped (the completer popup; the FABULOR_SCALE measurement). In
+  the first run one click test failed because a late frame ended the slide before a click due at
+  280 of its 300 ms. Such a missed click is now repeated; a click that lands never is. All 348
+  then passed twice, once with half the cores kept busy.
+
 ## Session Summary — 2026-12-28 Session 1 — `feature/book-identity` merged into `main`
 
 - **Merged** as `73876ea`, `--no-ff`, after Pryme approved round K and the final live test passed.
