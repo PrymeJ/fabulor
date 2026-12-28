@@ -25,6 +25,10 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
   - `HOVER-REPLAY-DROPPED-SETTINGS-CLOSING`: a hover call reached `_on_theme_changed` during a
     Settings close by some path other than the debounce. The backstop held, but find the path.
   See `review/Spec_261030_settings_close_hover_leak.md`.
+  - `BLUR-WITHOUT-PANEL`: everything had settled with no panel open, but the blur was still up.
+    `PanelManager._clear_blur_without_panel` cleared it. The one known route is fixed
+    (2026-12-28, see "Transport-bar blur got visibly stuck" below), so a line here means there
+    is another: note the time and read `fabulor.log*` before it rotates.
   When adding a new tripwire, add its tag here.
 
 ### Book watching: leftovers after the merge of 2026-12-28
@@ -453,7 +457,26 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
     further as a general Fabulor problem. Not resolved either way; flagged so it isn't
     forgotten as a real possibility before sinking more time into single-machine investigation.
 
-### Transport-bar blur got visibly stuck in the background — one-off, not reproducible, cause unknown
+### Transport-bar blur got visibly stuck in the background — likely cause found and fixed 2026-12-28, on `fix/panel-click-races`
+- [2026-12-28] **A likely match, not a proven one, for the September report below.** Cause: a second
+  click while Book Detail slides out over Stats or Tags closes that panel too, and its close clears
+  the blur. When Book Detail's slide ended, `_resume_blur_after_book_detail` checked only
+  `panel.isVisible()`, still True for a panel sliding out, and blurred it again. Nothing was left
+  to clear it. Reproduced on `c5b38ec` with play/pause, a click on the cover and a click beside the
+  panel: over Stats at 20-280 ms into the slide, over Tags from 120 ms (its slide is shorter).
+  - The same sequence is in Pryme's own log, 2026-12-26: Book Detail starts closing at
+    01:41:36.964, Stats at 37.280, the blur is re-armed for Stats at 37.304, Stats is gone at
+    37.574. The blur stayed until Settings opened at 01:42:41. That fits what Pryme remembers of
+    that night (a panel had just closed, a second click by mistake). It was the only such case in
+    the logs kept (2026-12-25 to 28).
+  - What doesn't fit September: Pryme remembers a RIGHT click then, on the way to Settings or the
+    Library. A right click during this slide does nothing. No log from that day is left.
+  - Fixed: a panel on its way out gets no blur back. `BLUR-WITHOUT-PANEL` in `TRIPWIRES.txt`
+    records and clears any other route.
+- [2026-12-28] The harness asked for below exists: `tests/test_realapp_click_races.py` (right clicks
+  while each panel slides in; cover, beside, right click and Space while each slides out; Book
+  Detail over Stats and Tags).
+- Original entry:
 - [2026-09-23] Pryme's own report, verbatim: "I was trying to open Settings or the Library, my
   finger slipped and I pressed right click too fast by mistake. Blur got stuck in the background. I
   can't reproduce it again as I don't know how it happened exactly. A race for sure." Screenshot
@@ -478,7 +501,15 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
     overlay-open path that skips `is_overlay_open_or_committed()`" rule) — if a real repro is found,
     check whether it's a gap in that gate specifically, or something in `transport_bar_blur.py`'s
     own hide/show/grab sequence racing against a panel teardown that the gate doesn't cover.
-  - No repro yet. Do not schedule fix work until one exists.
+  - No repro yet. Do not schedule fix work until one exists. (Superseded 2026-12-28, see above.)
+
+### The Speed button with Sprint open breaks every panel until a restart
+- [2026-12-28] Found by reading, then confirmed in the real app (offscreen): `switch_to_speed_panel`
+  (`ui/panels.py`) has no `"sprint"` entry in its `closer` table, so the click raises
+  `KeyError('sprint')` after `_pending_panel_open` was set to `"speed"`. Nothing clears that, so
+  `is_overlay_open_or_committed()` stays True and no panel opens again. Older than the click-race
+  fixes. Likely fix: add `"sprint": self._close_sprint_flow`; a test over every `_CLOSE_ANIMS` key
+  would have caught it.
 
 ### General app sluggishness — intermittent stutter, cause NOT found despite four measurement approaches and a two-month bisect
 - [2026-09-22/23] Superseded both of this section's prior entries ("Transport-bar blur's

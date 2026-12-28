@@ -1,7 +1,10 @@
 """Clicks that land while a panel is sliding, in the REAL MainWindow (offscreen, real mpv).
 
-A right click while a panel slides IN opened the sidebar over it (_is_closing was True in both
-directions). Found live by Pryme, first reproduced on demand 2026-12-28.
+Two races Pryme hit live and nobody could reproduce on demand until 2026-12-28:
+1. a right click while a panel slides IN opened the sidebar over it (_is_closing was True in
+   both directions);
+2. a second click while Book Detail slides out over Stats or Tags closed that panel too, and
+   _resume_blur_after_book_detail then blurred it again, leaving the bare main window blurred.
 
 Every group of cases runs in its own process (tests/realapp_click_races_driver.py), a few at a
 time; the clicks are timed by the slides' own clock, so running in parallel can't move them.
@@ -16,7 +19,7 @@ import sys
 
 import pytest
 
-from realapp_click_races_driver import (CLICKS, CLOSING_AT, OPENING_AT, PANELS)
+from realapp_click_races_driver import (CLICKS, CLOSING_AT, DETAIL_AT_MS, OPENING_AT, PANELS)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DRIVER = os.path.join(HERE, "realapp_click_races_driver.py")
@@ -79,6 +82,21 @@ def test_a_second_click_while_a_panel_slides_out_leaves_no_blur(results, key, ki
     assert r["sidebar"] is (kind == "right")
 
 
+@pytest.mark.parametrize("ms", DETAIL_AT_MS)
+@pytest.mark.parametrize("kind", ("play", *CLICKS))
+@pytest.mark.parametrize("under", ("stats", "tags"))
+def test_a_second_click_while_book_detail_slides_out_leaves_no_blur(results, under, kind, ms):
+    half = "b" if kind in ("right", "space") else "a"
+    r = _case(results, f"detail_{under}_{half}", f"{under}-{kind}-{ms}")
+    assert not r["stuck"], r
+    assert "BLUR-WITHOUT-PANEL" not in r["tripwires"], "only the safety net cleared it"
+    assert "book_detail" not in r["open"] and not r["sidebar"]
+    if kind in ("play", "cover"):
+        assert r["open"] == []                    # play/pause and the cover close everything
+    if r["open"]:
+        assert r["open"] == [under] and r["overlay"] and r["radius"] > 0
+
+
 @pytest.mark.parametrize("under", ("stats", "tags"))
 def test_closing_book_detail_alone_still_brings_the_blur_back(results, under):
     r = _case(results, f"detail_{under}_b", f"{under}-control")
@@ -97,6 +115,12 @@ def test_book_detail_over_a_panel_sliding_out_has_nothing_to_return_to(results, 
     r = _case(results, f"detail_{under}_b", f"{under}-over_closing")
     assert r["underlay"] is None
     assert r["open"] == [] and not r["overlay"] and r["radius"] == 0
+
+
+def test_a_blur_with_no_panel_is_recorded_and_cleared(results):
+    r = _case(results, "tripwire", "armed_while_closing")
+    assert r["open"] == [] and not r["overlay"] and r["radius"] == 0
+    assert r["tripwires"].count("[BLUR-WITHOUT-PANEL]") == 1
 
 
 def test_the_tripwire_leaves_an_open_panels_blur_alone(results):

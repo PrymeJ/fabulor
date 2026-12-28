@@ -1,3 +1,24 @@
+## Session Summary — 2026-12-28 Session 2 — two click races while a panel slides
+
+Branch `fix/panel-click-races`, not merged.
+
+- **The sidebar opened over a panel sliding in.** `_is_closing()` was True in both directions, so
+  `active_full_panel()` was None during an opening slide and a right click fell through to the
+  sidebar, on all seven panels. It now reads the slide's end value. A right click during a closing
+  slide still opens the sidebar (July's fix). `active_full_panel()` now names a panel that is still
+  opening, so two callers got a guard: `switch_to_speed_panel` and `_close_settings_flow`. Book
+  Detail opened over a panel still sliding in now remembers it as its underlay.
+- **The blur stuck with no panel open.** A second click while Book Detail slid out closed the panel
+  underneath as well, and `_resume_blur_after_book_detail` then blurred it again. Pryme's log of
+  2026-12-26 01:41:37 shows the same sequence, with the blur up for over a minute. A likely
+  match for the September report, not a proven one (TODO.md).
+- **New tripwire `BLUR-WITHOUT-PANEL`**: a blur left with no panel open is recorded and cleared.
+- **Tests:** `tests/test_realapp_click_races.py`, 158 cases in the real window, timed by the slides'
+  own clock. A second click while any of the seven panels closes by itself left no blur, on the old
+  code too; only the Book Detail route did.
+- **Found, not fixed:** the Speed button with Sprint open raises an error and blocks every panel
+  until a restart (TODO.md).
+
 ## Session Summary — 2026-12-28 Session 1 — `feature/book-identity` merged into `main`
 
 - **Merged** as `73876ea`, `--no-ff`, after Pryme approved round K and the final live test passed.

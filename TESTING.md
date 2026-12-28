@@ -1,3 +1,11 @@
+## Clicks while a panel slides — 2026-12-28 Session 2
+
+- [ ] Right-click the cover while each panel slides in: nothing happens, no sidebar over the panel.
+- [ ] Right-click while a panel slides out: the sidebar opens.
+- [ ] Frosty backdrop. Book Detail over Stats, then over Tags: close it and click the cover or press
+      play right away. Everything closes and the main window is sharp.
+- [ ] Close Book Detail over Stats and don't click: Stats still has its blur behind it.
+
 ## Launch small scan, relinked cover, failed-seek bar — 2026-12-23 Session 1
 
 ### Launch small scan (folder-watch step 4)

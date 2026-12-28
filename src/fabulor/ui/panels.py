@@ -1252,6 +1252,32 @@ class PanelManager:
         # correct blur that peeks past the panel." Confirmed live, 2026-07-19.)
         if self.config.get_blur_enabled():
             self._transport_bar_blur.show_for_panel(panel)
+            self._watch_for_blur_without_panel()
+
+    def _watch_for_blur_without_panel(self):
+        """Once everything has settled, check that no blur is left with no panel under it."""
+        self.call_when_panels_settled(self._clear_blur_without_panel,
+                                      coalesce_key="blur_without_panel")
+
+    def _clear_blur_without_panel(self):
+        """Safety net (2026-12-28): a blur with no panel open is always a bug. The one known
+        route is closed in _resume_blur_after_book_detail; this catches any other, records it
+        and clears it. Runs after a blur is applied and after a panel closes."""
+        if (self.blurred_panel() is not None or self.library_panel.isVisible()
+                or self._pending_panel_open is not None):
+            return
+        shown = self._transport_bar_blur.is_showing()
+        radius = self.blur_effect.blurRadius()
+        if not shown and radius <= 0:
+            return
+        record_tripwire(
+            "BLUR-WITHOUT-PANEL",
+            f"a blur was left with no panel open (transport bar: {shown}, cover radius: "
+            f"{radius:g}, made for: {self._transport_bar_blur.panel_name()}); cleared")
+        self._clear_transport_bar_blur()
+        self.blur_animation.stop()
+        self.blur_effect.setBlurRadius(0)
+        self._clear_visual_area_clip()
 
     # Book Detail sits at y=32; the window is 300x564. See _book_detail_frost_rect.
     _BOOK_DETAIL_FROST_TOP_UNDER_TITLEBAR = 32
@@ -1640,7 +1666,12 @@ class PanelManager:
             'sleep': self.sleep_panel,
             'sprint': self.sprint_panel,
         }.get(key)
-        if panel is None or not panel.isVisible():
+        # isVisible() alone isn't enough: a panel stays visible for its whole slide-out. A second
+        # click while Book Detail slides out closes the panel underneath as well, and that close
+        # clears the blur at its start; restoring it here put it back on a panel already on its
+        # way out, with nothing left to clear it (2026-12-28; in Pryme's log of 2026-12-26
+        # 01:41:37 it stayed up for over a minute).
+        if panel is None or not panel.isVisible() or self._is_closing(key):
             self._transport_bar_blur.discard_parked_frame()
             return
         if not self._transport_bar_blur.unpark_for_panel(panel):
@@ -3435,6 +3466,7 @@ class PanelManager:
             self._notify_panel_closed()
 
     def _notify_panel_closed(self):
+        self._watch_for_blur_without_panel()
         if self.is_any_panel_visible():
             return
         tm = getattr(self.main_window, 'theme_manager', None)
