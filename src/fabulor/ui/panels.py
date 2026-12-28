@@ -1212,8 +1212,11 @@ class PanelManager:
     def _on_settings_tab_changed(self, index: int):
         """Suppress the transport-bar frost on the Themes tab specifically —
         see the connection site's own comment (PanelManager.__init__) for why.
-        Only reachable while Settings is the visible panel (mw.tabs lives
-        inside settings_panel; nothing else drives its currentChanged).
+
+        Does nothing while Settings is hidden or sliding out. The tabs can still be
+        clicked during the slide-out, when the close has already cleared the blur;
+        showing it again then left it up with no panel open (2026-12-28). The next
+        opening sets it for whatever tab is current (_start_settings_entry).
 
         Deliberately does NOT revert a live theme hover preview. An earlier version of this
         method did, to cover arrow-key tab switching (which _ThemesTabBarInterceptor could not
@@ -1224,7 +1227,7 @@ class PanelManager:
         the revert has settled — so reverting here as well would both double-fire and reintroduce
         the exact after-the-switch timing this was moved away from (its own deferred
         setCurrentIndex re-enters this handler)."""
-        if not self.settings_panel.isVisible():
+        if not self.settings_panel.isVisible() or self._is_closing("settings"):
             return
         self._sync_transport_bar_blur_for_settings_tab()
 

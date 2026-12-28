@@ -23,6 +23,7 @@ CLICKS = ("cover", "beside", "right", "space")
 CLOSING_AT = (0.1, 0.5, 0.9)                       # share of the slide's duration
 OPENING_AT = (0.3, 0.7)                            # 0.3 of 300 ms = 90 ms, the reported moment
 DETAIL_AT_MS = (20, 50, 120, 200, 280)
+TAB_AT_MS = (30, 150, 250)
 
 
 def main():
@@ -259,6 +260,31 @@ def main():
         reset()
         opened("library")
         out["no_closer"] = {**s, "wedged": wedged, "library_after": state()["open"]}
+    elif group == "settings_tab":
+        def press_tab(index):
+            bar = mw.tabs.tabBar()
+            QTest.mouseClick(bar, Qt.MouseButton.LeftButton, pos=bar.tabRect(index).center())
+
+        for start in (0, 1):                # from Themes (never blurred) and from Look
+            for ms in TAB_AT_MS:
+                reset()
+                mw.tabs.setCurrentIndex(start)
+                opened("settings")
+                pm._close_settings_flow()
+                hit = at("settings", ms)
+                press_tab(2)
+                closed = {**state(), "hit": hit, "tab": mw.tabs.currentIndex()}
+                opened("settings")          # the tab picked on the way out has its blur back
+                out[f"{start}-{ms}"] = {**closed, "reopened": state()}
+        # The control: the same clicks with Settings simply open.
+        reset()
+        mw.tabs.setCurrentIndex(0)
+        opened("settings")
+        out["open_on_themes"] = state()
+        press_tab(2)
+        out["open_to_third"] = state()
+        press_tab(0)
+        out["open_back_to_themes"] = state()
     elif group == "tripwire":
         # A blur armed with no panel at all, by whatever route: recorded and cleared.
         reset()

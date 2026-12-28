@@ -19,12 +19,13 @@ import sys
 
 import pytest
 
-from realapp_click_races_driver import (CLICKS, CLOSING_AT, DETAIL_AT_MS, OPENING_AT, PANELS)
+from realapp_click_races_driver import (CLICKS, CLOSING_AT, DETAIL_AT_MS, OPENING_AT, PANELS,
+                                        TAB_AT_MS)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DRIVER = os.path.join(HERE, "realapp_click_races_driver.py")
 GROUPS = ("opening", "closing0", "closing1", "closing2", "closing3", "detail_stats_a", "detail_stats_b",
-          "detail_tags_a", "detail_tags_b", "speed", "tripwire")
+          "detail_tags_a", "detail_tags_b", "speed", "settings_tab", "tripwire")
 STALL_S = 170
 
 pytestmark = pytest.mark.skipif(ctypes.util.find_library("mpv") is None,
@@ -129,6 +130,22 @@ def test_the_speed_button_over_a_panel_with_no_close_flow_blocks_nothing(results
     r = _case(results, "speed", "no_closer")
     assert r["open"] == ["stats"] and not r["wedged"]
     assert r["library_after"] == ["library"]
+
+
+@pytest.mark.parametrize("ms", TAB_AT_MS)
+@pytest.mark.parametrize("start", (0, 1))
+def test_a_settings_tab_clicked_while_settings_slides_out_leaves_no_blur(results, start, ms):
+    r = _case(results, "settings_tab", f"{start}-{ms}")
+    assert r["tab"] == 2
+    assert r["open"] == [] and not r["overlay"] and r["radius"] == 0
+    assert r["tripwires"] == "", "only the safety net cleared it"
+    assert r["reopened"]["open"] == ["settings"] and r["reopened"]["overlay"]
+
+
+def test_a_settings_tab_clicked_while_settings_is_open_still_sets_the_blur(results):
+    assert not _case(results, "settings_tab", "open_on_themes")["overlay"]
+    assert _case(results, "settings_tab", "open_to_third")["overlay"]
+    assert not _case(results, "settings_tab", "open_back_to_themes")["overlay"]
 
 
 def test_a_blur_with_no_panel_is_recorded_and_cleared(results):
