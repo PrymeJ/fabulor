@@ -19,7 +19,7 @@ import os
 from dataclasses import dataclass, field
 
 from . import relink
-from .scanner import ABANDONED_TEMP_S, folder_snapshot, last_change
+from .scanner import ABANDONED_TEMP_S, NO_AUDIO_LIMIT_S, folder_snapshot, last_change
 
 logger = logging.getLogger(__name__)
 
@@ -29,7 +29,8 @@ SNAPSHOT_SLOW_S = 10.0       # ... after that, while it keeps changing
 FAST_PHASE_S = 60.0
 CONFIRM_S = 5.0              # a folder event moves its next snapshot this close
 IDLE_POLL_S = 30.0           # empty and pending folders, and the re-check
-EMPTY_LIMIT_S = 1800.0       # an empty folder (Dolphin's "New Folder") is dropped after this
+EMPTY_LIMIT_S = NO_AUDIO_LIMIT_S    # an empty folder (Dolphin's "New Folder"), or a flagged
+                             # book's folder still without audio, is dropped after this
 PENDING_LIMIT_S = 3600.0     # a pending book, counted from its folder's last change
 UNREADABLE_RETRY_S = ABANDONED_TEMP_S   # scanner.UNREADABLE_QUIET_S: try a pending book again
 RETRY_MARGIN_S = 1.0
@@ -45,7 +46,7 @@ EMPTY_SNAPSHOT = hashlib.sha1(b"").hexdigest()
 
 @dataclass
 class _Track:
-    """An unknown folder still empty or being written."""
+    """An unknown folder, or a flagged book's, still empty or being written."""
     path: str
     loc: str
     snap: object = None
@@ -58,6 +59,7 @@ class _Track:
     retry_at: object = None       # a pending book's one retry, at its 10-minute mark
     aged: bool = False            # ``changed`` has come from the disk at least once
     retried: bool = False         # the 10-minute retry was made since the folder last changed
+    returning: bool = False       # a flagged book's folder: known to be a book, audio or not
 
 
 @dataclass
@@ -293,6 +295,9 @@ class WatchCore:
         for path in result.get("unsettled", []):
             mentioned.add(path)
             self._track(path, snapshots.get(path), now)
+        for path in result.get("returning", []):
+            if path in self._tracks:
+                self._tracks[path].returning = True
         request = result.get("request")
         for path in result.get("flagged", []):
             self._gone.pop(path, None)
@@ -452,9 +457,11 @@ class WatchCore:
         if has_audio and not unfinished:
             ready[track.path] = snap                         # two snapshots the same
             return
-        if snap == EMPTY_SNAPSHOT:
+        # A returning book isn't judged "not a book" while only its cover has arrived.
+        if snap == EMPTY_SNAPSHOT or (track.returning and not has_audio and not unfinished):
             if now - track.changed > EMPTY_LIMIT_S:
-                self._drop(track.path, "still empty")
+                self._drop(track.path, "still empty" if snap == EMPTY_SNAPSHOT
+                           else "a missing book's folder, still without audio")
                 return
         elif not has_audio and not unfinished:
             self._drop(track.path, "unchanged, no audio: not a book")

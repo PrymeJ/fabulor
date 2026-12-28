@@ -86,6 +86,66 @@ def test_a_flagged_book_coming_back_as_a_copy_waits_and_is_re_checked(watched, t
     assert watcher.core._reread_sent == {}
 
 
+def _flagged_and_away(db, loc, tmp_path):
+    book = loc / "A - Book"
+    book.mkdir()
+    _write_mp3(book / "01.mp3", 30)
+    _write_mp3(book / "02.mp3", 30)
+    ScannerWorker(str(db.db_path)).run_scan()
+    shutil.move(str(book), str(tmp_path / "away"))
+    db.mark_books_missing([str(book)])
+    return book
+
+
+def _arrive(folder, name):
+    """One file as Dolphin writes it: under a temporary name, then renamed."""
+    part = folder / (name + ".part")
+    _write_mp3(part, 30)
+    _spin(0.4)
+    part.rename(folder / name)
+
+
+@pytest.mark.parametrize("first", ["empty", "part", "cover"])
+@pytest.mark.parametrize("at_launch", [False, True])
+def test_a_flagged_book_whose_folder_comes_back_before_its_audio(watched, tmp_path, first,
+                                                                 at_launch):
+    """Pryme, 2026-12-28: a flagged book copied back from another drive stayed missing until
+    a Rescan. Its folder appeared before its audio, the root's scan said nothing about it, and
+    nothing written inside the folder touches the watched root."""
+    db, loc, scanner, watcher, results, rereads = watched
+    book = _flagged_and_away(db, loc, tmp_path)
+    duration = db.get_book(str(book)).duration
+
+    def begin():
+        book.mkdir()
+        if first == "part":
+            _write_mp3(book / "01.mp3.part", 30)
+        elif first == "cover":
+            (book / "cover.jpg").write_bytes(b"x" * 100)
+
+    if at_launch:                       # the copy began before Fabulor started
+        begin()
+        watcher.start([str(loc)], held=True)
+        scanner.start_small(wait=False)
+        assert _spin(5, until=lambda: results)
+        watcher.release()
+    else:
+        watcher.start([str(loc)], held=False)
+        begin()
+    _spin(4)
+    assert db.is_book_missing(str(book)), "no audio yet: still flagged (spec 3.1)"
+    assert db.get_book(str(book)).duration == duration
+    assert not any(r["reread"] or r["unflagged"] for r in results)
+    if first == "part":
+        (book / "01.mp3.part").rename(book / "01.mp3")
+    else:
+        _arrive(book, "01.mp3")
+    _arrive(book, "02.mp3")
+    assert _spin(10, until=lambda: not db.is_book_missing(str(book))), \
+        [(r["unsettled"], r["reread"]) for r in results]
+    assert _spin(10, until=lambda: len(db.get_book_files(str(book))) == 2)
+
+
 def _slow_listing(monkeypatch, seconds, times=1):
     """The next ``times`` small scans list their locations ``seconds`` late."""
     real = ScannerWorker._list_locations

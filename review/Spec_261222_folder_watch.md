@@ -63,7 +63,9 @@ One routine, used by the failed-open retry, at launch, and by the watcher:
    under the location whose folder wasn't listed).
 3. Re-read books flagged missing whose folder is listed again **and holds audio** (see 3.1). A
    flagged book whose folder has no audio stays flagged and unchanged: re-reading it would clear
-   the flag and set its duration to 0, which also stops it ever relinking.
+   the flag and set its duration to 0, which also stops it ever relinking. If that folder changed
+   in the last 30 minutes it is reported as unsettled (and in `returning`), so the watcher tracks
+   it until its audio arrives: a copy from another drive makes the folder first (2026-12-28).
 4. Settle the new folders (4.1). **While any new folder is unsettled, flag nothing missing**, for
    up to about 30 seconds (final value from the section 7 measurements): flagging the old row of a
    renamed folder first would unload the playing book (the old `_on_scan_finished` check) before
@@ -607,7 +609,8 @@ leaves Qt holding a dead watch whose `addPath` returns False (4.3).
   `/mnt/DriveD`). What an unmount sends is not known yet (not tested, to keep the drive mounted).
 - **Unknown folders still empty or being written** (not in `books`, found under a root).
   Added when a scan reports such a folder as not ready. Removed when it is inserted or relinked,
-  when it vanishes, when it is judged not to be a book (unchanged, no audio, not empty), when an
+  when it vanishes, when it is judged not to be a book (unchanged, no audio, not empty; a book
+  flagged missing is known to be one and gets the empty folder's 30 minutes instead), when an
   empty one has stayed empty for 30 minutes (Dolphin's "New Folder" may wait a while for a
   drag), when its location is removed, and for a book kept pending (below) an hour after the
   folder's last change. A folder's watch only gives early notice of a new file inside it; the

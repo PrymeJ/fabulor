@@ -190,6 +190,31 @@ def test_an_empty_folder_waits_30_minutes_from_its_last_change():
     assert BOOK not in core._tracks
 
 
+def _returning(core, snap):
+    core.on_scan_result({"unsettled": [BOOK], "returning": [BOOK], "snapshots": {BOOK: snap}})
+
+
+def test_a_returning_book_with_only_its_cover_is_not_dropped_mid_copy():
+    core = _core()
+    t0 = core.t.t
+    core.fs.states[BOOK] = lambda n: _state("cover", audio=False, age=core.t.t - t0)
+    _returning(core, "cover")
+    _run(core, 1700)
+    assert BOOK in core._tracks and _inserts(core) == []
+    core.fs.states[BOOK] = _state("cover+audio")
+    _run(core, 30)
+    assert [c["ready"] for c in _inserts(core)] == [{BOOK: "cover+audio"}]
+
+
+def test_a_returning_book_without_audio_is_dropped_30_minutes_after_its_last_change():
+    core = _core()
+    t0 = core.t.t
+    core.fs.states[BOOK] = lambda n: _state("cover", audio=False, age=core.t.t - t0)
+    _returning(core, "cover")
+    _run(core, 1900)
+    assert BOOK not in core._tracks and BOOK not in core.backend.watched()
+
+
 def test_snapshots_back_off_after_the_first_minute():
     core = _core()
     core.fs.states[BOOK] = lambda n: _state("s%d" % n)             # keeps changing
