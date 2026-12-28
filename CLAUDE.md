@@ -718,7 +718,7 @@ edit to break it, not with its topic.**
 - Settings' Themes tab and every other panel are mutually exclusive — hover-confinement verification must be synthetic, never assumed reachable live
 - Arrow navigation on the Themes tab: `WA_UnderMouse` and `text-decoration` do nothing, and a keyboard exit must not reuse the mouse leave handler
 
-**`.claude/rules/panels.md`**: Panels: opening, closing, blur and frost, sleep and sprint. Loads with `ui/panels.py`, `ui/book_detail_panel.py`, `ui/transport_bar_blur.py`, `ui/visual_area_blur.py`, `ui/sleep_timer.py`, `ui/sprint_panel.py`, `ui/theme_manager.py`.
+**`.claude/rules/panels.md`**: Panels: opening, closing, blur and frost, sleep and sprint. Loads with `app.py`, `ui/panels.py`, `ui/book_detail_panel.py`, `ui/transport_bar_blur.py`, `ui/visual_area_blur.py`, `ui/sleep_timer.py`, `ui/sprint_panel.py`, `ui/theme_manager.py`.
 
 - DO NOT let a per-tick state machine emit an unconditional "nothing to show" value into a widget shared with another per-tick state machine
 - DO NOT try to fix a visible flash by reordering an `emit()`/`.show()` pair within the same call stack

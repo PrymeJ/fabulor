@@ -1462,9 +1462,28 @@ class TransportBarBlurOverlay:
             return
         if self._active_panel is not None and self._panel_hides_everything(self._active_panel):
             return
-        logger.warning("[TIMER-TRACE] force_refresh_now: tab-switch triggered full-rect refresh")
-        blurred = self._grab_and_blur(self._bounding_rect)
+        # The rect is recomputed, not reused (2026-12-28): removing the playing book hides
+        # the transport chrome with no Paint event, and a re-grab of the old rect left a
+        # picture of the carousel frozen over the live one. At volume 0 the mute icon stays
+        # visible, so the new rect can be small rather than empty.
+        rect = self._compute_bounding_rect()
+        if rect is not None and self._active_panel is not None:
+            rect = rect.intersected(self._panel_rect_in_common_space(self._active_panel))
+        if rect is None or rect.isEmpty():
+            # Same state as a panel opened with nothing to blur (show_for_panel).
+            self.hide_for_panel()
+            return
+        logger.warning(f"[TIMER-TRACE] force_refresh_now: full-rect refresh rect={rect}")
+        moved = rect != self._bounding_rect
+        self._bounding_rect = rect
+        blurred = self._grab_and_blur(rect)
         self._overlay.setPixmap(blurred)
+        if moved:
+            self._overlay.setGeometry(rect)
+            # The hover-restore source is indexed in overlay coordinates, so it must cover
+            # the same rect. Kept when the rect is unchanged: this grab may contain a
+            # hovered button, and the snapshot has to stay the unhovered one.
+            self._panel_open_snapshot = QPixmap(blurred)
         if self._tracker is not None:
             self._tracker.take_dirty_union()  # this pass already covers everything just grabbed
 
