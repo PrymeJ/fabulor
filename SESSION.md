@@ -14,6 +14,14 @@ Branch `fix/watch-returning-missing-book`, not merged.
 - **Mid-copy:** a new result key, `returning`, marks these as known books, so the watcher keeps
   them for 30 minutes after their last change instead of dropping them as "not a book".
 - **Launch** uses the same scan, so it needed no code of its own.
+- **Second cause (Pryme, on DriveD):** on a FUSE drive the deleted book's open files stay as
+  `.fuse_hidden`, so the folder never leaves the location and copying the files back changes nothing
+  in the root. Nothing watched a missing book's folder: no scan ran at all. The folder watcher now
+  watches the folder of every missing book that still exists, however it was flagged, across
+  restarts and with no time limit; a change there scans its location.
+- **Open files, checked in the real app:** a loaded book has its playing audio file and its cover
+  picture open (both by mpv). Both are closed as soon as it is unloaded. The `.fuse_hidden` files
+  that stay afterwards are not held by Fabulor.
 - **Side effect:** a Rescan counts such a folder as still being copied, which is also what it says
   for up to 30 minutes about a missing book whose folder was only emptied.
 

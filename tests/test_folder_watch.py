@@ -72,10 +72,10 @@ class Scanner:
         self.busy = True                         # running or queued until a test says not
 
 
-def _core(locations=(LOC,), held=False):
+def _core(locations=(LOC,), held=False, missing=None):
     clock, backend, fs, scanner, reread = Clock(), Backend(), FS(), Scanner(), []
     core = WatchCore(backend, fs, lambda fn, cb: cb(fn()), scanner, clock,
-                     reread=reread.extend)
+                     reread=reread.extend, missing=missing)
     core.start(list(locations), held=held)
     core.t = clock
     core.backend, core.fs, core.scanner, core.rereads = backend, fs, scanner, reread
@@ -689,3 +689,103 @@ def test_only_newly_added_books_get_the_re_check():
                                      "reread": [BOOK]}})
     assert BOOK not in core._rechecks
     assert other in core._rechecks
+
+
+# --- missing books whose folder still exists (Pryme, 2026-12-28) ------------------------
+
+def _missing_core(paths=(BOOK,), **kw):
+    listed = list(paths)
+    core = _core(missing=lambda: list(listed), **kw)
+    core.listed = listed
+    return core
+
+
+def test_an_event_in_a_missing_books_folder_scans_its_location():
+    core = _missing_core()
+    assert BOOK in core.backend.watched()
+    core.on_directory_changed(BOOK)
+    _run(core, 5)
+    assert core.scanner.calls == [{"locations": [LOC], "ready": {}, "wait": False,
+                                   "flag_gone": None}]
+
+
+def test_events_before_the_launch_scan_ends_are_held():
+    core = _missing_core(held=True)
+    core.on_directory_changed(BOOK)
+    _run(core, 5)
+    assert core.scanner.calls == []
+    core.release()
+    _run(core, 5)
+    assert [c["locations"] for c in core.scanner.calls] == [[LOC]]
+
+
+def test_only_missing_books_that_still_exist_under_a_location_are_watched():
+    core = _missing_core(paths=())
+    core.fs.idents[BOOK + "2"] = None
+    core.listed += [BOOK, BOOK + "2", "/elsewhere/C - Book"]
+    assert BOOK not in core.backend.watched()
+    core.sync_missing()                                 # as after a failed open
+    assert set(core._missing) == {BOOK}
+    assert BOOK in core.backend.watched()
+    assert not {BOOK + "2", "/elsewhere/C - Book"} & core.backend.watched()
+
+
+def test_a_missing_book_is_watched_with_no_time_limit():
+    """The snapshots stop 30 minutes after the last change; the watch doesn't."""
+    core = _missing_core()
+    t0 = core.t.t
+    core.fs.states[BOOK] = lambda n: _state("cover", audio=False, age=core.t.t - t0)
+    _returning(core, "cover")
+    _run(core, 7 * 24 * 3600)
+    assert BOOK not in core._tracks and BOOK in core.backend.watched()
+    before = len(core.scanner.calls)
+    core.on_directory_changed(BOOK)
+    _run(core, 5)
+    assert len(core.scanner.calls) == before + 1
+
+
+def test_a_book_that_is_back_is_no_longer_watched():
+    core = _missing_core()
+    core.fs.states[BOOK] = _state()
+    _returning(core, "s1")
+    core.listed.clear()
+    core.on_scan_result({"reread": [BOOK]})
+    assert core._missing == {} and BOOK not in core.backend.watched()
+
+
+def test_a_watch_that_may_have_ended_is_added_again_by_the_next_scan():
+    """A folder deleted and recreated leaves a dead watch behind the same path."""
+    core = _missing_core()
+    core.on_directory_changed(BOOK)
+    core.backend.log.clear()
+    core.on_scan_result({})
+    assert core.backend.log == [("remove", BOOK), ("add", BOOK)]
+    core.on_scan_result({})
+    assert len(core.backend.log) == 2, "only once"
+    core.fs.idents[BOOK] = (9, 9)                       # recreated, no event seen
+    core.on_scan_result({})
+    assert len(core.backend.log) == 4
+
+
+def test_a_list_that_cant_be_read_is_read_again():
+    core = _core(missing=lambda: [BOOK])
+    real, core._run_async = core._run_async, lambda fn, cb: cb({})      # what _Task sends
+    core.sync_missing()
+    assert BOOK in core.backend.watched(), "a failed read stops watching nothing"
+    core._missing.clear()
+    core._run_async = real
+    _run(core, fw.EXISTENCE_S)
+    assert BOOK in core._missing
+
+
+def test_missing_books_follow_their_location_away_and_back():
+    core = _missing_core()
+    core.fs.idents[LOC] = None
+    _run(core, fw.ROOT_CHECK_S)
+    assert core._missing == {} and BOOK not in core.backend.watched()
+    core.fs.idents[LOC] = (2, 2)
+    _run(core, fw.EXISTENCE_S)
+    core.on_scan_result({})                             # its scan
+    assert BOOK in core.backend.watched()
+    core.remove_location(LOC)
+    assert core._missing == {} and BOOK not in core.backend.watched()

@@ -394,7 +394,9 @@ identity spec's section 5, which said not to (updated there).
   finds no audio, flags the book, and doesn't unload it.
 - **Nothing may assume the folder empties or disappears** once the book is unloaded: the
   `.fuse_hidden…` files were seen to stay after Fabulor closed, after a Rescan and a relaunch, with
-  no process of Pryme's holding them.
+  no process of Pryme's holding them. Fabulor's part, checked in the real app (2026-12-28): while a
+  book is loaded, mpv holds its playing audio file and the cover picture beside it open; both are
+  closed as soon as the book is unloaded, and nothing in the folder stays open after that.
 
 Tests: folder deleted while playing, then a small scan: still loaded (row flagged missing when the
 folder is gone; unchanged when it was left behind). The same with an explicit Rescan: flagged,
@@ -607,6 +609,11 @@ leaves Qt holding a dead watch whose `addPath` returns False (4.3).
   watch on the parent sees the root go and come back; its events only trigger a check of the
   roots under it, never a scan. One watch per distinct parent (Pryme's two locations share
   `/mnt/DriveD`). What an unmount sends is not known yet (not tested, to keep the drive mounted).
+- **The folder of every missing book that still exists** (`sync_missing`, 2026-12-28), however it
+  was flagged and across restarts, with no time limit. On the FUSE drive `.fuse_hidden` files keep
+  a deleted book's folder in place, so files copied back into it never change the root's listing.
+  The list is read again at the start, after every scan, after a failed open flags a book and when
+  a location is added. An event there brings a small scan of its location.
 - **Unknown folders still empty or being written** (not in `books`, found under a root).
   Added when a scan reports such a folder as not ready. Removed when it is inserted or relinked,
   when it vanishes, when it is judged not to be a book (unchanged, no audio, not empty; a book

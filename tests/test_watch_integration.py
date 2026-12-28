@@ -39,7 +39,8 @@ def watched(tmp_path, monkeypatch):
     loc.mkdir()
     db.add_scan_location(str(loc))
     scanner = LibraryScanner(str(db.db_path))
-    watcher = fw.FolderWatcher(scanner, ScannerWorker.AUDIO_EXTS)
+    watcher = fw.FolderWatcher(scanner, ScannerWorker.AUDIO_EXTS,
+                               missing=db.get_missing_book_paths)
     results, rereads = [], []
     scanner.small_scan_result.connect(results.append)
     scanner.small_scan_result.connect(watcher.on_scan_result)
@@ -144,6 +145,44 @@ def test_a_flagged_book_whose_folder_comes_back_before_its_audio(watched, tmp_pa
     assert _spin(10, until=lambda: not db.is_book_missing(str(book))), \
         [(r["unsettled"], r["reread"]) for r in results]
     assert _spin(10, until=lambda: len(db.get_book_files(str(book))) == 2)
+
+
+
+@pytest.mark.parametrize("flagged", ["running", "earlier"])
+@pytest.mark.parametrize("cover_first", [False, True])
+def test_files_copied_back_into_a_missing_books_leftover_folder(watched, tmp_path, monkeypatch,
+                                                                flagged, cover_first):
+    """The folder never left the location (a .fuse_hidden file kept it), so its root never
+    changes. Flagged while running, or in an earlier run; last changed long ago."""
+    from fabulor.library import scanner as sc
+    db, loc, scanner, watcher, results, rereads = watched
+    book = _flagged_and_away(db, loc, tmp_path)
+    book.mkdir()
+    (book / ".fuse_hidden0000001a00000001").write_bytes(b"x" * 64)
+    db.set_book_missing(str(book), flagged == "earlier")
+    with monkeypatch.context() as m:                    # ctime can't be set back
+        real = sc.last_change
+        for mod in (sc, fw):
+            m.setattr(mod, "last_change", lambda p: real(p) - 7200)
+        watcher.start([str(loc)], held=True)
+        scanner.start_small(wait=False)
+        assert _spin(5, until=lambda: results)
+        watcher.release()
+        if flagged == "running":
+            db.set_book_missing(str(book), True)
+            watcher.sync_missing()
+        assert _spin(5, until=lambda: str(book) in watcher.core._missing)
+        _spin(0.5)
+    assert str(book) not in watcher.core._tracks
+    if cover_first:
+        (book / "cover.jpg").write_bytes(b"x" * 100)
+        _spin(2)
+        assert db.is_book_missing(str(book))
+    _arrive(book, "01.mp3")
+    _arrive(book, "02.mp3")
+    assert _spin(10, until=lambda: not db.is_book_missing(str(book))), results
+    assert _spin(10, until=lambda: len(db.get_book_files(str(book))) == 2)
+    assert _spin(5, until=lambda: watcher.core._missing == {})
 
 
 def _slow_listing(monkeypatch, seconds, times=1):
