@@ -11,8 +11,9 @@ Start the app from the branch first. Double tap = Next, triple tap = Previous in
 - [ ] Settings > Controls, "Earbud and media key skips": Long skip and Chapter change what the double
       and triple tap do. The arrow keys reach the row.
 - [ ] Keyboard media keys, if yours has them, do the same.
-- [ ] Play something on the phone with KDE Connect connected, then pause it and tap: Fabulor reacts,
-      not the phone.
+- [ ] With the phone on KDE Connect: press play in Fabulor once, then tap: Fabulor reacts, also after
+      a pause. KDE sends taps to the player that played last, so right after Fabulor starts, or after
+      the phone has played, taps go to the phone until Fabulor plays once.
 - [ ] Tap with Fabulor minimised.
 - [ ] Close Fabulor: it disappears from KDE's media widget.
 
