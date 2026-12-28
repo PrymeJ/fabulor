@@ -3,7 +3,8 @@
 Everything here is a **dated, point-in-time artifact**. Nothing in this folder is maintained after
 the day it was written, and nothing here is authoritative about how the app works *now*. The live,
 maintained documents are all at the repo root: `CLAUDE.md`, `NOTES.md`, `SESSION.md`, `TODO.md`,
-`DEBT_INVENTORY.md`, `TESTING.md`, `KEYBINDINGS.md`.
+`DEBT_INVENTORY.md`, `TESTING.md`, `KEYBINDINGS.md`, `WHATS_BUILT.md`; rules for one area are in
+`.claude/rules/`.
 
 **Start at [`INDEX.md`](INDEX.md)** — one line per document with its actual finding, not just its
 title. Read it before starting any perf/theme/panel investigation.

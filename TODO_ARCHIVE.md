@@ -5,6 +5,17 @@ list scannable. Kept, not deleted, per the project's normal practice of not thro
 that isn't fully duplicated in NOTES.md/SESSION.md/a commit message. Order is the same relative
 order these entries had in TODO.md before the split (2026-07-30).
 
+- [2026-12-28, DONE on branch `docs/split-claude-md`] CLAUDE.md split: 348 KB down to 111 KB. See
+  SESSION.md, 2026-12-28 Session 5. The entry as it stood:
+  - [2026-12-28] CLAUDE.md is too big: 348 KB, roughly 85-90k tokens, loaded at the start of every
+    session (Pryme). Critical Architecture Rules 52%, "What's Built" 19%, the changelog at the end 16%.
+    Suggested, not agreed: move text without rewriting it.
+    - Changelog: to NOTES.md, keeping only rules not already stated elsewhere.
+    - "What's Built": to its own file, read when needed.
+    - Rules for one area (player, stats, library, themes, database, panels): to files loaded only when
+      that area's code is opened (`.claude/rules/` with `paths:`); test that they load.
+    - CLAUDE.md keeps the general rules, how to run the app, and one line per moved rule.
+    - Check by script that every line of the old file still exists somewhere.
 - [2026-12-28, CLOSED, not a bug] "Listening after a Restart isn't recorded". The entry below assumed
   that Restart plays on by itself. It doesn't: the book comes back paused at 0:00, and pressing Play
   opens a new session. Pryme pointed this out; confirmed in the real app at a real end of book, with
