@@ -77,6 +77,14 @@ def _string_list(items=()):
     return arg
 
 
+def _reply(message, value):
+    """A reply holding one value. Not `createReply([value])`: PySide6 sends that list itself as the
+    value (`av`), which KDE can't read; it then skips the player."""
+    reply = message.createReply()
+    reply.setArguments([value])
+    return reply
+
+
 class MediaControls(QObject):
     """Fabulor's MPRIS player. Emits `command` for each command that arrives."""
 
@@ -203,10 +211,10 @@ class MediaControls(QObject):
         properties = {ROOT: self._root_properties, PLAYER: self.player_properties}.get(
             args[0] if args else None)
         if member == "GetAll" and properties:
-            connection.send(message.createReply([properties()]))
+            connection.send(_reply(message, properties()))
             return True
         if member == "Get" and properties and len(args) == 2 and args[1] in properties():
-            connection.send(message.createReply([QDBusVariant(properties()[args[1]])]))
+            connection.send(_reply(message, QDBusVariant(properties()[args[1]])))
             return True
         connection.send(message.createErrorReply(
             QDBusError.ErrorType.InvalidArgs, f"{member}{tuple(args)} is not supported"))

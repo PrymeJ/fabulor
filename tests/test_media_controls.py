@@ -64,23 +64,27 @@ def test_commands_arrive(tmp_path):
 
 
 @needs_bus
-def test_properties_have_the_types_the_standard_asks_for(tmp_path):
-    props = "org.freedesktop.DBus.Properties"
+def test_replies_have_exactly_the_types_the_standard_asks_for(tmp_path):
+    """Whole lines, not substrings: a value wrapped in one list too many (`av 1 v s "Paused"`) made
+    KDE skip Fabulor and send every earbud tap to the phone's player (2026-12-28)."""
+    props, player = "org.freedesktop.DBus.Properties", "org.mpris.MediaPlayer2.Player"
     _, out = _on_private_bus(tmp_path, f"""
-call {props} Get ss org.mpris.MediaPlayer2.Player PlaybackStatus
-call {props} Get ss org.mpris.MediaPlayer2.Player CanGoNext
-call {props} Get ss org.mpris.MediaPlayer2.Player Metadata
+call {props} Get ss {player} PlaybackStatus
+call {props} Get ss {player} CanGoNext
+call {props} Get ss {player} Metadata
+call {props} Get ss {player} Rate
 call {props} Get ss org.mpris.MediaPlayer2 SupportedUriSchemes
+call {props} GetAll s {player}
 call {props} GetAll s org.mpris.MediaPlayer2
-call {props} Get ss org.mpris.MediaPlayer2.Player Nonsense
+busctl --user get-property org.mpris.MediaPlayer2.fabulor /org/mpris/MediaPlayer2 {player} CanPlay
+call {props} Get ss {player} Nonsense
 """)
-    lines = out.splitlines()
-    assert any(l.endswith('s "Paused"') for l in lines), out
-    assert any(l.endswith("b true") for l in lines), out
-    assert any(l.endswith("a{sv} 0") for l in lines), out
-    assert any(l.endswith("as 0") for l in lines), out
-    assert '"Identity" s "Fabulor"' in out
-    assert "is not supported" in out
+    lines = [l for l in out.splitlines() if not l.startswith("dbus-daemon")]
+    assert lines[:5] == ['v s "Paused"', "v b true", "v a{sv} 0", "v d 1", "v as 0"], out
+    assert lines[5].startswith("a{sv} 11 "), out
+    assert lines[6].startswith("a{sv} 7 ") and '"Identity" s "Fabulor"' in lines[6], out
+    assert lines[7] == "b true", out
+    assert "is not supported" in lines[8], out
 
 
 @needs_bus
