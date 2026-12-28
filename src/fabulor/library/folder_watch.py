@@ -8,7 +8,13 @@ Two parts:
 - ``FolderWatcher`` is the Qt shell: a QFileSystemWatcher, one single-shot timer rearmed to
   the core's next due time, and QThreadPool tasks for the disk work (a stat on a dead FUSE
   mount can hang, so never on the main thread). Nothing here opens the database: database
-  work stays in the scanner's small scans.
+  work stays in the scanner's small scans, and the list of missing books comes from a
+  function the app passes in, run on a pool thread.
+
+What is watched: the locations' roots (and their parents), folders being copied in, and the
+folder of every book flagged missing that still exists (sync_missing). A root's listing says
+nothing about the last kind: on a FUSE drive .fuse_hidden files keep a deleted book's folder in
+place, so files copied back into it change only the folder itself.
 
 Connected in app.py (MainWindow._start_folder_watch): started held before the launch scan,
 released when it ends, stopped at quit.
@@ -19,7 +25,7 @@ import os
 from dataclasses import dataclass, field
 
 from . import relink
-from .scanner import ABANDONED_TEMP_S, folder_snapshot, last_change
+from .scanner import ABANDONED_TEMP_S, NO_AUDIO_LIMIT_S, folder_snapshot, last_change
 
 logger = logging.getLogger(__name__)
 
@@ -29,7 +35,8 @@ SNAPSHOT_SLOW_S = 10.0       # ... after that, while it keeps changing
 FAST_PHASE_S = 60.0
 CONFIRM_S = 5.0              # a folder event moves its next snapshot this close
 IDLE_POLL_S = 30.0           # empty and pending folders, and the re-check
-EMPTY_LIMIT_S = 1800.0       # an empty folder (Dolphin's "New Folder") is dropped after this
+EMPTY_LIMIT_S = NO_AUDIO_LIMIT_S    # an empty folder (Dolphin's "New Folder"), or a flagged
+                             # book's folder still without audio, is dropped after this
 PENDING_LIMIT_S = 3600.0     # a pending book, counted from its folder's last change
 UNREADABLE_RETRY_S = ABANDONED_TEMP_S   # scanner.UNREADABLE_QUIET_S: try a pending book again
 RETRY_MARGIN_S = 1.0
@@ -45,7 +52,7 @@ EMPTY_SNAPSHOT = hashlib.sha1(b"").hexdigest()
 
 @dataclass
 class _Track:
-    """An unknown folder still empty or being written."""
+    """An unknown folder, or a flagged book's, still empty or being written."""
     path: str
     loc: str
     snap: object = None
@@ -58,6 +65,7 @@ class _Track:
     retry_at: object = None       # a pending book's one retry, at its 10-minute mark
     aged: bool = False            # ``changed`` has come from the disk at least once
     retried: bool = False         # the 10-minute retry was made since the folder last changed
+    returning: bool = False       # a flagged book's folder: known to be a book, audio or not
 
 
 @dataclass
@@ -96,9 +104,10 @@ class WatchCore:
     - ``reread(paths)``: told which known books it asked the scanner to re-read (their
       folder changed and settled within the re-check window).
     - ``clock()``: seconds (monotonic).
+    - ``missing()``: the paths of every book flagged missing. Runs inside ``run_async``.
     """
 
-    def __init__(self, backend, fs, run_async, scanner, clock, reread=None):
+    def __init__(self, backend, fs, run_async, scanner, clock, reread=None, missing=None):
         self._backend, self._fs, self._run_async = backend, fs, run_async
         self._scanner, self._clock = scanner, clock
         self._reread = reread or (lambda paths: None)
@@ -118,6 +127,12 @@ class WatchCore:
         self._ident_wanted = set()
         self._root_check_at = None
         self._existence_at = None
+        self._missing_paths = missing
+        self._missing = {}            # a missing book's watched folder -> its (st_dev, st_ino)
+        self._missing_stale = set()   # had an event: its watch may have ended, so add it again
+        self._missing_busy = False
+        self._missing_again = False
+        self._missing_at = None       # the list couldn't be read: when to try again
 
     # --- watches --------------------------------------------------------------------------
 
@@ -164,12 +179,14 @@ class WatchCore:
             self._set_absent(root)
         if scan and not root.absent:
             self._scan([loc])
+        self.sync_missing()
 
     def remove_location(self, loc):
         root = self._roots.pop(loc, None)
         if root is None:
             return
         self._unwatch(loc)
+        self._forget_missing(loc)
         for parent, locs in list(self._parents.items()):
             locs.discard(loc)
             if not locs:
@@ -187,8 +204,11 @@ class WatchCore:
     def stop(self):
         """At quit: every watch removed, nothing more scheduled."""
         self._running = False
-        for path in list(self._tracks):
+        for path in set(self._tracks) | set(self._missing):
             self._unwatch(path)
+        self._missing.clear()
+        self._missing_stale.clear()
+        self._missing_at = None
         for loc in self._roots:
             self._unwatch(loc)
         for parent in self._parents:
@@ -212,6 +232,7 @@ class WatchCore:
                            f"{EXISTENCE_S:.0f}s")
         root.absent = True
         root.ident = None
+        self._forget_missing(root.loc)
         self._sched.fired.discard(root.loc)
         if self._existence_at is None:
             self._existence_at = self._clock() + EXISTENCE_S
@@ -221,6 +242,71 @@ class WatchCore:
             if relink.is_under(path, loc):
                 return loc
         return None
+
+    # --- missing books --------------------------------------------------------------------
+
+    def sync_missing(self):
+        """Watch the folder of every missing book that still exists, and stop watching the
+        others. Asked for after anything that can flag or unflag a book: every scan, a failed
+        open, a location added, and the start. No time limit. An event there brings a small
+        scan of its location (on_directory_changed), which decides as for any flagged book:
+        without audio in its folder it stays missing."""
+        if not self._running or self._missing_paths is None:
+            return
+        if self._missing_busy:
+            self._missing_again = True
+            return
+        self._missing_busy, self._missing_at = True, None
+        listed, fs = self._missing_paths, self._fs
+        locs = [loc for loc, root in self._roots.items() if not root.absent]
+        stale, self._missing_stale = self._missing_stale, set()
+
+        def look():
+            idents = {p: fs.ident(p) for p in listed()
+                      if any(relink.is_under(p, loc) for loc in locs)}
+            return {"idents": {p: i for p, i in idents.items() if i is not None}}
+        self._run_async(look, lambda found: self._on_missing(found, stale))
+
+    def _on_missing(self, found, stale):
+        self._missing_busy = False
+        if not self._running:
+            return
+        idents = found.get("idents")
+        if idents is None:                      # the database was busy, say
+            self._missing_stale |= stale
+            self._missing_at = self._clock() + EXISTENCE_S
+            return
+        for path in [p for p in self._missing if p not in idents]:
+            del self._missing[path]             # back in the library, or its folder is gone
+            if path not in self._tracks:
+                self._unwatch(path)
+        added = 0
+        for path, ident in idents.items():
+            if self._missing.get(path) == ident and path not in stale:
+                continue
+            loc = self._loc_of(path)
+            if loc is None or self._roots[loc].absent:
+                continue
+            added += path not in self._missing
+            if self._watch(path):
+                self._missing[path] = ident
+            else:
+                self._missing.pop(path, None)
+                logger.warning(f"[WATCH] can't watch the missing book's folder {path!r}")
+        if added:
+            logger.warning(f"[WATCH] {added} missing book folder(s) still exist; watching "
+                           f"{len(self._missing)}")
+        if self._missing_again:
+            self._missing_again = False
+            self.sync_missing()
+
+    def _forget_missing(self, loc):
+        """``loc`` went away or was remounted: the watches under it are dead. The next
+        sync_missing (its scan, once it lists) adds them again."""
+        for path in [p for p in self._missing if relink.is_under(p, loc)]:
+            del self._missing[path]
+            if path not in self._tracks:
+                self._unwatch(path)
 
     # --- events ---------------------------------------------------------------------------
 
@@ -239,9 +325,18 @@ class WatchCore:
         if path in self._parents:
             self._want_ident(sorted(self._parents[path]))     # the roots' existence only
             return
+        if path in self._missing:
+            self._missing_stale.add(path)
         track = self._tracks.get(path)
-        if track is not None and track.state != "awaiting":
-            track.next_due = min(track.next_due, now + CONFIRM_S)
+        if track is not None:
+            if track.state != "awaiting":
+                track.next_due = min(track.next_due, now + CONFIRM_S)
+        elif path in self._missing:
+            # A missing book's folder changed: a small scan of its location, like a change
+            # to the location's root.
+            self._sched.fired.add(self._loc_of(path))
+            if not self._held:
+                self._sched.debounce_at = now + DEBOUNCE_S
 
     def on_scan_result(self, result):
         """A small scan's report (ScannerWorker.result)."""
@@ -293,6 +388,9 @@ class WatchCore:
         for path in result.get("unsettled", []):
             mentioned.add(path)
             self._track(path, snapshots.get(path), now)
+        for path in result.get("returning", []):
+            if path in self._tracks:
+                self._tracks[path].returning = True
         request = result.get("request")
         for path in result.get("flagged", []):
             self._gone.pop(path, None)
@@ -312,11 +410,13 @@ class WatchCore:
                     and (answered is None or path in answered)):
                 track.state = "copying"         # the scan stopped, or its location went
                 track.next_due = now + CONFIRM_S
+        self.sync_missing()
 
     def on_scan_failed(self, *_args):
         """A small scan failed: it sends no result, so its requests are made again."""
         if self._running:
             self._retry_unanswered("the scan failed")
+            self.sync_missing()
 
     def _outstanding(self):
         return bool(self._flag_sent) or bool(self._reread_sent) or any(
@@ -405,7 +505,8 @@ class WatchCore:
 
     def _drop(self, path, why):
         self._tracks.pop(path, None)
-        self._unwatch(path)
+        if path not in self._missing:           # a missing book's folder stays watched
+            self._unwatch(path)
         logger.warning(f"[WATCH] stopped tracking {path!r}: {why}")
 
     def _interval(self, track, now):
@@ -452,9 +553,11 @@ class WatchCore:
         if has_audio and not unfinished:
             ready[track.path] = snap                         # two snapshots the same
             return
-        if snap == EMPTY_SNAPSHOT:
+        # A returning book isn't judged "not a book" while only its cover has arrived.
+        if snap == EMPTY_SNAPSHOT or (track.returning and not has_audio and not unfinished):
             if now - track.changed > EMPTY_LIMIT_S:
-                self._drop(track.path, "still empty")
+                self._drop(track.path, "still empty" if snap == EMPTY_SNAPSHOT
+                           else "a missing book's folder, still without audio")
                 return
         elif not has_audio and not unfinished:
             self._drop(track.path, "unchanged, no audio: not a book")
@@ -488,7 +591,7 @@ class WatchCore:
         if not self._running:
             return None
         times = [self._sched.debounce_at, self._root_check_at, self._existence_at,
-                 self._lost_check_at]
+                 self._lost_check_at, self._missing_at]
         if not self._snapshot_busy:
             times += [t.next_due for t in self._tracks.values() if t.state != "awaiting"]
             times += [t.retry_at for t in self._tracks.values()
@@ -541,6 +644,8 @@ class WatchCore:
             absent = [loc for loc, root in self._roots.items() if root.absent]
             self._existence_at = now + EXISTENCE_S if absent else None
             self._want_ident(absent)
+        if self._missing_at is not None and now >= self._missing_at:
+            self.sync_missing()
         self._start_snapshots(now)
 
     def _scan(self, locations):
@@ -635,6 +740,7 @@ class WatchCore:
                 logger.warning(f"[WATCH] location {loc!r} changed device or inode; "
                                f"watching it again")
                 self._watch(loc)
+                self._forget_missing(loc)
                 root.ident = ident
                 rescan.append(loc)
         if not any(root.absent for root in self._roots.values()):
@@ -706,7 +812,7 @@ class FolderWatcher(QObject):
 
     reread_requested = Signal(list)
 
-    def __init__(self, scanner, audio_exts, clock=None, parent=None):
+    def __init__(self, scanner, audio_exts, clock=None, parent=None, missing=None):
         super().__init__(parent)
         import time
         self._qt_watch = QFileSystemWatcher(self)
@@ -717,7 +823,8 @@ class FolderWatcher(QObject):
         self._relay.done.connect(self._on_done)
         self._clock = clock or time.monotonic
         self.core = WatchCore(self._qt_watch, DiskAccess(audio_exts), self._run_async,
-                              scanner, self._clock, reread=self.reread_requested.emit)
+                              scanner, self._clock, reread=self.reread_requested.emit,
+                              missing=missing)
         self._qt_watch.directoryChanged.connect(self._on_directory_changed)
 
     def _run_async(self, fn, callback):
@@ -771,6 +878,10 @@ class FolderWatcher(QObject):
     def on_inserted_books(self, inserted):
         """A full scan's inserted books, {path: snapshot before its files were read}."""
         self.core.start_rechecks(list(inserted), inserted)
+        self._rearm()
+
+    def sync_missing(self):
+        self.core.sync_missing()
         self._rearm()
 
     def on_scan_failed(self, *args):

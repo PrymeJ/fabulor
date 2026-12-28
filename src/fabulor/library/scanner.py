@@ -164,6 +164,9 @@ _RSYNC_TEMP = re.compile(r'^\..+\.[A-Za-z0-9]{6}$')    # rsync's hidden ".name.X
 # A temporary file untouched this long is abandoned (a cancelled copy) and no longer holds
 # the folder back; the folder is judged by its other files.
 ABANDONED_TEMP_S = 600.0
+# How long after its last change a folder without audio may still be a book arriving: a
+# flagged book's folder here (_run_small_scan), and what the watcher keeps tracking.
+NO_AUDIO_LIMIT_S = 1800.0
 
 
 # A re-read request's snapshot meaning "read it now, whatever its snapshot", as long as it has
@@ -437,6 +440,7 @@ class ScannerWorker(QObject):
             self.inserted_books.emit(dict(self._inserted))
 
     def _run_small_scan(self):
+        import time
         db = LibraryDB(self.db_path)
         locations = self._locations if self._locations is not None else db.get_scan_locations()
         known_paths = db.get_all_book_paths()
@@ -444,6 +448,9 @@ class ScannerWorker(QObject):
         result = {"relinked": [], "inserted": [], "reread": [], "flagged": [],
                   "held": [], "unsettled": [], "pending": [], "gone_unflagged": [],
                   "snapshots": {}, "unflagged": [], "reread_skipped": [],
+                  # Flagged books among "unsettled": the watcher keeps tracking them while
+                  # they hold files but no audio, where an unknown folder is "not a book".
+                  "returning": [],
                   # {path: snapshot before its files were read} for inserted and re-read
                   # books: the re-check's baseline.
                   "read_snapshots": {},
@@ -491,14 +498,24 @@ class ScannerWorker(QObject):
         # stored one (the same files came back: a remount, a move back). Otherwise it may be
         # a copy still being written (Pryme, 2026-12-23: a re-read of the first of two files
         # kept the book at 30 s), so it settles like a new folder and is re-read after.
+        # Without audio it stays flagged and unchanged (a re-read would clear the flag and
+        # zero its duration, so it could never relink). But a copy from another drive makes
+        # the folder before its audio, and nothing written inside it touches the watched
+        # root: if it changed recently it is reported, never waited for, so the watcher
+        # tracks it (Pryme, 2026-12-28: such a book stayed missing until a Rescan).
         stored_sigs = db.get_content_sig_map([str(d) for d in reread_dirs])
         stored_shapes = db.get_content_shape_map([str(d) for d in reread_dirs])
-        reread_later = []
+        reread_later, no_audio_yet = [], {}
         for folder in reread_dirs:
             state = self._folder_state(folder)
             if state is None:
                 continue
-            _has_audio, sig, snap, unfinished, shape = state
+            has_audio, sig, snap, unfinished, shape = state
+            if not has_audio:
+                changed = last_change(folder)
+                if changed is not None and time.time() - changed < NO_AUDIO_LIMIT_S:
+                    no_audio_yet[str(folder)] = snap
+                continue
             same = sig and stored_sigs.get(str(folder)) == sig
             shifted = (not same and sig and shape
                        and stored_shapes.get(str(folder)) == shape)
@@ -544,8 +561,10 @@ class ScannerWorker(QObject):
             settled, unsettled, stopped = self._settle(rest, previous)
         else:
             settled, unsettled, stopped = self._ready_now(rest, previous)
-        result["unsettled"] = unsettled
+        result["unsettled"] = sorted([*unsettled, *no_audio_yet])
         result["snapshots"] = {p: previous[p][0] for p in unsettled if p in previous}
+        result["snapshots"].update(no_audio_yet)
+        result["returning"] = sorted((set(unsettled) & reread) | set(no_audio_yet))
         if stopped:
             return self._small_end(result, processed, True)
         done, n = self._small_batch(db, settled, known_paths,
@@ -569,7 +588,8 @@ class ScannerWorker(QObject):
         # A watcher's scan doesn't wait, so by default, while folders are still being
         # copied, it leaves gone rows alone (one may be the old row of a folder being moved
         # across drives) and reports them; the watcher asks again with flag_gone=True at the
-        # 30 s mark, which flags whatever is still copying.
+        # 30 s mark, which flags whatever is still copying. A flagged book without audio yet
+        # (no_audio_yet) holds nothing: its path is known, so it can't be a gone row's move.
         if self._flag_gone is None:
             hold = not self._wait and bool(unsettled)
         else:
@@ -639,7 +659,8 @@ class ScannerWorker(QObject):
 
     def _list_locations(self, db, locations, known_paths, flagged):
         """List each location root; open only unknown folders and flagged books' folders.
-        Returns (listed, skipped, new_dirs, reread_dirs, walked)."""
+        Returns (listed, skipped, new_dirs, reread_dirs, walked); reread_dirs holds every
+        flagged book whose folder is listed, with or without audio."""
         listed, skipped = set(), set()
         new_dirs, reread_dirs, walked = [], [], []
         for loc in locations:
@@ -668,14 +689,9 @@ class ScannerWorker(QObject):
                     # folder emptied of audio waits for a Rescan; spec section 3 step 1.)
                     found = True
                     if path in flagged:
-                        # Re-read only if it holds audio again, as the full scan does;
-                        # otherwise it stays flagged and unchanged (a re-read would clear
-                        # the flag and zero its duration, so it could never relink).
-                        try:
-                            if self._has_audio(entry):
-                                loc_reread.append(entry)
-                        except OSError:
-                            skipped.add(path)
+                        # With or without audio: _run_small_scan re-reads only one that
+                        # holds audio, and reports one that may still be arriving.
+                        loc_reread.append(entry)
                 else:
                     loc_new.append(entry)     # tracked even while empty (spec 4.1)
                     try:

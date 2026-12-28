@@ -670,11 +670,13 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         # scan (_start_folder_watch), held until that scan ends; stopped in closeEvent.
         from .library.folder_watch import FolderWatcher
         from .library.scanner import ScannerWorker
-        self.folder_watcher = FolderWatcher(self.scanner, ScannerWorker.AUDIO_EXTS, parent=self)
+        self.folder_watcher = FolderWatcher(self.scanner, ScannerWorker.AUDIO_EXTS, parent=self,
+                                            missing=self.db.get_missing_book_paths)
         self._watch_started = False
         self.scanner.small_scan_result.connect(self.folder_watcher.on_scan_result)
         self.scanner.small_scan_failed.connect(self.folder_watcher.on_scan_failed)
         self.scanner.inserted_books.connect(self.folder_watcher.on_inserted_books)
+        self.scanner.finished.connect(lambda *_a: self.folder_watcher.sync_missing())
         # The change check (review/Plan_261223_change_aware_rescan.md): every book's folder
         # against its stored fingerprint, on its own thread; changed books are re-read in
         # batches of 20. The launch pass starts after the launch scan (_arm_change_check).
@@ -2110,6 +2112,8 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         if book is None:
             return
         self.db.set_book_missing(path, True)
+        # Its folder may still exist (.fuse_hidden files on a FUSE drive): watch it.
+        self.folder_watcher.sync_missing()
         self.library_panel.refresh(force=True)
         self.tags_panel.refresh_books()
         self.stats_panel.refresh_current_tab()

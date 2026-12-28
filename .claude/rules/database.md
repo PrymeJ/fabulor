@@ -54,3 +54,7 @@ Consequences of this shared fact, each independently load-bearing:
 Copied from WHATS_BUILT.md (Book-folder watch).
 
 Round K (2026-12-26): a folder still changing after its settle is checked again (at once, then every `SETTLE_RETRY_S` = 10 s, 10 s at once for a temp file), and so is a re-read the scanner skipped; a book asked for while its own re-read runs is read again after it (the scanner fingerprints before reading); the launch pass waits for `BookWatcher.ready`. Never leave an unsettled or skipped book to "the next pass": with only the main window showing, none comes.
+
+The same holds for a small scan: a folder it decides not to read yet must be in its result (`unsettled`), or the watcher never tracks it, and nothing written inside a folder touches the watched root. Found 2026-12-28: a flagged book's folder without audio was skipped silently, so a book copied back from another drive stayed missing until a Rescan. It is now reported (and in `returning`) for 30 minutes after its last change; pinned by `test_a_flagged_book_whose_folder_comes_back_before_its_audio`.
+
+Nor can the root's listing be the only trigger: on a FUSE drive `.fuse_hidden` files keep a deleted book's folder in place, so copying the book back changes nothing in the root, and `BookWatcher` skips missing books. `WatchCore.sync_missing` watches the folder of every missing book that still exists. New code that sets or clears `is_missing` outside a scan must call `folder_watcher.sync_missing()` after it; pinned by `test_a_missing_book_copied_back_into_its_leftover_folder_returns`.

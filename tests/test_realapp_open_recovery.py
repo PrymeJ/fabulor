@@ -379,6 +379,25 @@ def test_a_flagged_book_coming_back_as_a_copy_ends_with_all_its_files(tmp_path_f
     assert r["two_files"] and r["duration"] > 55
 
 
+@pytest.mark.parametrize("kind", ["playing", "restart"])
+def test_a_missing_book_copied_back_into_its_leftover_folder_returns(tmp_path_factory, kind):
+    """Pryme, 2026-12-28 (FUSE drive): .fuse_hidden files kept the folder, so the location's
+    listing never changed, and nothing watched a missing book's folder."""
+    r = _run(f"watch_leftover_{kind}", tmp_path_factory, stall_s=150)
+    if kind == "playing":
+        assert r["played"] and r["flagged"]
+    assert r["missing_before_copy"] is True
+    assert r["back"], r
+    assert r["files"] == 3 and r["back_after_s"] < 30 and r["leftover_still_there"]
+
+
+def test_an_unloaded_book_leaves_none_of_its_files_open(tmp_path_factory):
+    """An open file is what makes a FUSE drive keep a .fuse_hidden copy and the folder."""
+    r = _run("watch_leftover_playing", tmp_path_factory, stall_s=150)
+    assert r["open_playing"], "the check sees the playing book's files"
+    assert r["closed"] and r["open_unloaded"] == [] and r["open_after_reread"] == []
+
+
 @pytest.mark.parametrize("how", ["drop", "fail"])
 def test_a_lost_insert_request_is_made_again(tmp_path_factory, how):
     """Item 4: a dropped request (stop() clears the queue) or a failed scan sends no

@@ -1,3 +1,30 @@
+## Session Summary — 2026-12-28 Session 8 — a missing book copied back returns by itself
+
+Branch `fix/watch-returning-missing-book`, not merged.
+
+- **Bug (Pryme):** a book flagged missing and copied back from another drive (Dolphin) stayed
+  missing until a Rescan.
+- **Cause, reproduced:** the copy makes the folder before its audio. The small scan ignored a
+  flagged folder without audio, so the watcher never tracked it, and writes inside the folder don't
+  touch the watched root. Same result for an empty folder, one holding only `01.mp3.part` and one
+  holding only `cover.jpg`, live or already there at launch.
+- **Fix:** such a folder is reported as unsettled if it changed in the last 30 minutes, so the
+  watcher tracks it. It is not re-read or unflagged before it has audio (spec 3.1), no scan waits
+  for it, and it doesn't delay flagging other gone books.
+- **Mid-copy:** a new result key, `returning`, marks these as known books, so the watcher keeps
+  them for 30 minutes after their last change instead of dropping them as "not a book".
+- **Launch** uses the same scan, so it needed no code of its own.
+- **Second cause (Pryme, on DriveD):** on a FUSE drive the deleted book's open files stay as
+  `.fuse_hidden`, so the folder never leaves the location and copying the files back changes nothing
+  in the root. Nothing watched a missing book's folder: no scan ran at all. The folder watcher now
+  watches the folder of every missing book that still exists, however it was flagged, across
+  restarts and with no time limit; a change there scans its location.
+- **Open files, checked in the real app:** a loaded book has its playing audio file and its cover
+  picture open (both by mpv). Both are closed as soon as it is unloaded. The `.fuse_hidden` files
+  that stay afterwards are not held by Fabulor.
+- **Side effect:** a Rescan counts such a folder as still being copied, which is also what it says
+  for up to 30 minutes about a missing book whose folder was only emptied.
+
 ## Session Summary — 2026-12-28 Session 7 — rules load with the code they protect
 
 Docs only. Pryme checked the split line by line: nothing lost, but some rules didn't load with the

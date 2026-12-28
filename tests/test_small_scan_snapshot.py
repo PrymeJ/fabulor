@@ -6,6 +6,7 @@ Real extraction (real MP3 frames); timing constants shrunk per test."""
 import os
 import time
 
+import pytest
 from PySide6.QtCore import QEventLoop, QTimer
 from PySide6.QtWidgets import QApplication
 
@@ -450,6 +451,52 @@ def test_a_flagged_book_coming_back_as_a_copy_is_not_read_half_copied(tmp_path):
     assert got[0]["reread"] == [str(a)]
     assert not db.is_book_missing(str(a))
     assert len(db.get_book_files(str(a))) == 2
+
+
+def _flagged_without_audio(tmp_path, files):
+    import shutil
+    db, loc, books = _library(tmp_path)
+    a = books[0]
+    shutil.rmtree(a)
+    db.mark_books_missing([str(a)])
+    a.mkdir()
+    for name in files:
+        (a / name).write_bytes(b"x" * 100)
+    return db, books
+
+
+@pytest.mark.parametrize("wait", [False, True])
+@pytest.mark.parametrize("files", [(), ("01.mp3.part",), ("cover.jpg",)])
+def test_a_flagged_book_without_audio_yet_is_reported_not_read(tmp_path, files, wait):
+    """Reported as unsettled so the watcher tracks it, but still flagged, unchanged and never
+    waited for (a waiting scan is a Rescan or a failed open's retry), and it holds back no
+    other gone row's flag."""
+    import shutil
+    db, (a, b) = _flagged_without_audio(tmp_path, files)
+    before = db.get_book(str(a)).duration
+    shutil.rmtree(b)
+    worker = _small(db, interval=5.0, limit=30.0, wait=wait)
+    got = _results(worker)
+    t = time.monotonic()
+    worker.run_small_scan()
+    assert time.monotonic() - t < 2.0
+    assert got[0]["unsettled"] == got[0]["returning"] == [str(a)]
+    assert got[0]["snapshots"] == {str(a): folder_snapshot(a, AUDIO)[1]}
+    assert got[0]["reread"] == [] and got[0]["unflagged"] == []
+    assert got[0]["flagged"] == [str(b)]
+    assert db.is_book_missing(str(a)) and db.get_book(str(a)).duration == before
+
+
+def test_a_flagged_book_emptied_long_ago_is_not_reported(tmp_path, monkeypatch):
+    from fabulor.library import scanner as sc
+    db, (a, _b) = _flagged_without_audio(tmp_path, ("cover.jpg",))
+    real = sc.last_change
+    monkeypatch.setattr(sc, "last_change", lambda p: real(p) - sc.NO_AUDIO_LIMIT_S - 1)
+    worker = _small(db, wait=False)
+    got = _results(worker)
+    worker.run_small_scan()
+    assert got[0]["unsettled"] == [] and got[0]["returning"] == []
+    assert db.is_book_missing(str(a))
 
 
 def test_a_waiting_scan_settles_a_returning_copy_before_reading_it(tmp_path):

@@ -858,6 +858,79 @@ def main():
         out["reported_unsettled"] = any(a in r.get("unsettled", []) for r in results)
         out["reads"] = sum(a in r.get("reread", []) for r in results)
 
+    elif scenario.startswith("watch_leftover_"):
+        # Pryme, 2026-12-28, on a FUSE drive: the playing book's folder copied away and its
+        # files deleted. The open ones stay as .fuse_hidden files, so the folder never
+        # leaves the location's listing; playback flags the book; the files are copied back
+        # into the same folder. "restart": flagged like that in an earlier run, an hour ago.
+        kind = scenario[len("watch_leftover_"):]
+        a = make_book("A - Leftover", 3, 100)
+        with open(os.path.join(a, "cover.jpg"), "wb") as fh:
+            fh.write(cover_jpeg("red"))
+        ScannerWorker(str(db.db_path)).run_scan()
+        away = os.path.join(root, "away")
+        shutil.copytree(a, away)
+
+        def open_files():
+            """This process's open files in the book's folder (deleted ones too)."""
+            names = []
+            for fd in os.listdir("/proc/self/fd"):
+                try:
+                    target = os.readlink(f"/proc/self/fd/{fd}")
+                except OSError:
+                    continue
+                if target.startswith(a + os.sep):
+                    names.append(os.path.basename(target).replace(" (deleted)", ""))
+            return sorted(names)
+
+        def delete_files():
+            for f in os.listdir(a):
+                os.remove(os.path.join(a, f))
+            with open(os.path.join(a, ".fuse_hidden0000001a00000001"), "wb") as fh:
+                fh.write(b"\x00" * 64)
+
+        if kind == "restart":
+            delete_files()
+            db.mark_books_missing([a])
+            from fabulor.library import folder_watch, scanner
+            real = scanner.last_change                       # ctime can't be set back
+            scanner.last_change = folder_watch.last_change = lambda p: real(p) - 3600
+            mw = start()
+            scanner.last_change = folder_watch.last_change = real
+        else:
+            save_position(a, 20.0)
+            mw = start()
+            wait_until(lambda: mw.player.time_pos is not None, 10)
+            settle(1)
+            mw.toggle_play_pause()
+            out["played"] = wait_playing(mw)
+            settle(1)
+            out["open_playing"] = open_files()
+            delete_files()
+            mw.player.seek_async(150.0)                      # part 2: gone
+            out["flagged"] = wait_until(lambda: db.is_book_missing(a), 60)
+            t = time.monotonic()
+            out["closed"] = wait_until(lambda: not open_files(), 10)
+            out["closed_after_s"] = round(time.monotonic() - t, 2)
+        settle(6)                                            # nothing left under way
+        out["missing_before_copy"] = db.is_book_missing(a)
+        out["open_unloaded"] = open_files()
+        out["tracked_before_copy"] = a in mw.folder_watcher.core._tracks
+        scans = []
+        mw.scanner.small_scan_result.connect(scans.append)
+        t = time.monotonic()
+        for f in sorted(os.listdir(away)):
+            shutil.copyfile(os.path.join(away, f), os.path.join(a, f))
+            settle(0.5)
+        out["back"] = wait_until(lambda: not db.is_book_missing(a), 40)
+        out["back_after_s"] = round(time.monotonic() - t, 1)
+        out["scans"] = len(scans)
+        out["files"] = len(db.get_book_files(a))
+        out["leftover_still_there"] = any(f.startswith(".fuse_hidden") for f in os.listdir(a))
+        if kind == "playing" and out["back"]:
+            settle(6)
+            out["open_after_reread"] = open_files()
+
     elif scenario in ("watch_lost_drop", "watch_lost_fail"):
         # Item 4: the watcher's insert request is lost (dropped from the queue, as stop()
         # does) or its scan fails; a new book must still go in.
