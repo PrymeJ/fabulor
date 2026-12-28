@@ -1084,12 +1084,6 @@ class PanelManager:
         # survive into the next Book Detail open, and a deleted-widget guard is required at the
         # consuming site since Qt C++ objects can be destroyed between the two events.
         self._book_detail_return_focus_widget = None
-        # Set by reclip_visual_area_for_layout_change when the layout reflows
-        # underneath an open panel; consumed once by
-        # _resume_blur_after_book_detail to decide whether the visual_area blur
-        # should animate back in (new, never-blurred content underneath) or snap
-        # (the same backdrop that was already blurred).
-        self._layout_reflowed_under_panel: bool = False
         self.sidebar_animation.finished.connect(self._on_sidebar_hidden)
 
         # Settle watch for call_when_panels_settled (see that method). Deliberately
@@ -1695,23 +1689,15 @@ class PanelManager:
         # _apply_visual_area_clip recomputes from live geometry — but it is what
         # recovers the blur if anything else zeroed it while Book Detail was open.
         #
-        # animate=False for an ORDINARY close: the backdrop being returned to was
-        # already blurred the whole time, so replaying the 1500ms build reads as a
-        # re-render rather than a softening.
-        #
-        # animate=True when the layout REFLOWED while the panel was open (the
-        # playing book was removed, so the ambient carousel now occupies a region
-        # that never had blur on it). That content is genuinely new and unblurred,
-        # and snapping it to full radius in one frame is the abrupt transition
-        # reported live 2026-08-14 — main animates here and reads better for
-        # exactly this case. The flag is consumed so the next close goes back to
-        # the snap.
-        reflowed, self._layout_reflowed_under_panel = (
-            self._layout_reflowed_under_panel, False)
-        self._start_visual_area_blur(panel, animate=reflowed, from_zero=reflowed)
+        # animate=False: the backdrop being returned to was blurred the whole time, so
+        # replaying the 1500ms build reads as a re-render rather than a softening. That
+        # includes a close after the playing book was removed: the carousel gets its clip as
+        # soon as it has slid in (MainWindow._on_carousel_slide_finished), so it is already
+        # blurred when Book Detail uncovers it. Until 2026-12-28 that case ramped from zero,
+        # because the carousel was still sharp at this point.
+        self._start_visual_area_blur(panel, animate=False)
 
-    def _start_visual_area_blur(self, panel, animate: bool = True,
-                                from_zero: bool = False):
+    def _start_visual_area_blur(self, panel, animate: bool = True):
         """Set the clip and run the visual_area blur-in — called ONLY from a
         panel's slide-FINISHED callback, never at panel-open.
 
@@ -1747,17 +1733,7 @@ class PanelManager:
             # which is the very thing the sync call below exists to prevent.
             self.main_window.sync_carousel_blur(target, True)
             return
-        # from_zero: force the ramp to start at 0 instead of the effect's current
-        # radius. Needed when the blur was never dropped but the CONTENT beneath
-        # it is new — the playing book removed, the ambient carousel now under a
-        # region that was blurred for the old layout. The radius is already at
-        # target in that case, so the default setStartValue(blurRadius()) makes
-        # this a 10->10 no-op that renders as a snap (reported live 2026-08-14;
-        # main gets a real fade here only because it zeroes the radius at
-        # panel-open, which this branch deliberately does not).
-        start = 0.0 if from_zero else self.blur_effect.blurRadius()
-        if from_zero:
-            self.blur_effect.setBlurRadius(0.0)
+        start = self.blur_effect.blurRadius()
         # The carousel is a sibling of visual_area with its own effect — set its
         # clip now so it blurs in step rather than staying sharp.
         self.main_window.sync_carousel_blur(start, True)
@@ -1793,25 +1769,12 @@ class PanelManager:
         return _BLUR_IN_MS
 
     def blurred_panel(self):
-        """The panel the visual_area blur is currently clipped to, or None.
+        """The open panel that can have a blur behind it, or None. Book Detail wins over
+        whatever it covers. None for the library panel: it is full-width and opaque, so
+        nothing behind it blurs (see _apply_visual_area_clip).
 
-        Used by MainWindow._carousel_clip_rect: the carousel is a SIBLING of
-        visual_area with its own effect, so it needs to know which panel edge to
-        clip against. Returns None for the library panel — it is full-width and
-        opaque, so nothing behind it blurs (see _apply_visual_area_clip).
-
-        BOOK DETAIL WINS over whatever it is covering (2026-08-14). It is
-        full-width from y=32 down, so when it is open it — not the underlay — is
-        the panel whose edge the carousel must clip against. Checking it first
-        matters because Book Detail opens OVER another panel and both are
-        visible at once: returning the underlay (Stats) made
-        _carousel_clip_rect intersect the carousel's rect with STATS' rect,
-        which do not overlap, yielding an EMPTY clip. An empty clip means "blur
-        nothing" (ClippedBlurEffect.draw draws the source straight through), so
-        a carousel built while Book Detail was open came up sharp inside an
-        otherwise-blurred region — the stale band reported live 2026-08-14 after
-        removing the playing book from Book Detail over Stats, which builds the
-        carousel underneath the still-open panel.
+        Answers "is there one", sliding or not. For the panel whose edge a blur clip must
+        follow, use settled_blur_panel.
         """
         if self.book_detail_panel.isVisible():
             return self.book_detail_panel
@@ -1820,6 +1783,39 @@ class PanelManager:
             if panel.isVisible():
                 return panel
         return None
+
+    def settled_blur_panel(self):
+        """The panel a blur clip must follow right now, or None (= blur nothing).
+
+        None while that panel slides. Sliding out: its close has already cleared the clips
+        and is fading the radius, so a new clip would blur a window it is leaving
+        (_is_closing). Sliding in: _start_visual_area_blur sets the clips when it arrives;
+        blurring sooner runs ahead of the panel.
+
+        Under Book Detail this is the panel it opened over, not Book Detail: that panel's
+        clips are left up for the close to uncover (_park_blur_for_book_detail). Clipping to
+        Book Detail's full width would also blur the strip beside the panel, which would
+        then snap sharp when Book Detail has gone.
+        """
+        panels = {
+            'settings': self.settings_panel,
+            'speed': self.speed_panel,
+            'sleep': self.sleep_panel,
+            'sprint': self.sprint_panel,
+            'stats': self.stats_panel,
+            'tags': self.tags_panel,
+        }
+        if self.book_detail_panel.isVisible():
+            key = self._book_detail_underlay
+        else:
+            key = next((k for k, p in panels.items() if p.isVisible()), None)
+        panel = panels.get(key)
+        if panel is None or not panel.isVisible():
+            return None
+        anim = getattr(self, dict(self._CLOSE_ANIMS)[key])
+        if anim.state() == QAbstractAnimation.State.Running:
+            return None
+        return panel
 
     def _apply_visual_area_clip(self, panel):
         """Confine visual_area's blur to the region `panel` actually occludes, so
@@ -1882,40 +1878,24 @@ class PanelManager:
     def reclip_visual_area_for_layout_change(self):
         """Recompute both blur clips against the CURRENT layout, panel unchanged.
 
-        _apply_visual_area_clip has exactly one other caller
-        (_start_visual_area_blur, at panel slide-finish), so the clips are
-        computed once when a panel opens and never revisited. That is fine while
-        the layout underneath is static — but removing the playing book reflows
-        it while a panel is still open, and both clips then describe geometry
-        that no longer exists.
+        The clips are otherwise computed once, when a panel's slide finishes. Removing the
+        playing book reflows the layout under an open panel: visual_area grows from 280px to
+        454px and the carousel appears, so both clips must be read again. (Measured live
+        2026-08-14, Book Detail over Stats, as the book was excluded: visual_area's clip still
+        QRect(0, 0, 260, 280), the carousel's QRect(0, 0, 0, 0).)
 
-        Measured live 2026-08-14, at the instant the book was excluded with Book
-        Detail open over Stats:
+        Deliberately NOT a clear: the panel is still open and its backdrop should still be
+        blurred. Does nothing while that panel slides (settled_blur_panel).
 
-            va_clip  = QRect(0, 0, 260, 280)   <- COVER_AREA_HEIGHT, has-book layout
-            car_clip = QRect(0, 0, 0, 0)       <- empty: carousel blurs nothing
-
-        visual_area then grows to 454px for the no-book state and the carousel
-        appears, but nothing recomputes either clip until the panel closes and
-        _start_visual_area_blur finally runs (measured: va_clip 454 by then). In
-        between, visual_area is blurred only in its top 280px with everything
-        below sharp, and the carousel is entirely sharp — the "top part
-        scrolling without blur, bottom stale" artifact.
-
-        Deliberately NOT a clear: the panel is still open and its backdrop
-        should still be blurred. This recomputes against the new geometry rather
-        than dropping the blur, so nothing is grabbed and nothing flashes.
+        The carousel has only just started its own slide here, so its clip comes out empty;
+        MainWindow._on_carousel_slide_finished sets the real one.
         """
-        panel = self.blurred_panel()
+        panel = self.settled_blur_panel()
         if panel is None or not self.config.get_blur_enabled():
             return
         self._apply_visual_area_clip(panel)
         # Radius is already correct and unchanged — only the clips are stale.
         self.main_window.sync_carousel_blur(self.blur_effect.blurRadius(), True)
-        # Tell the close path that what is underneath is no longer the backdrop
-        # the user last saw blurred — see _resume_blur_after_book_detail, which
-        # animates rather than snaps when this is set.
-        self._layout_reflowed_under_panel = True
 
     def apply_blur_live(self, enabled: bool):
         """Apply or clear blur on the ALREADY-OPEN Settings panel the instant the

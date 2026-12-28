@@ -1,5 +1,6 @@
 ---
 paths:
+  - "src/fabulor/app.py"
   - "src/fabulor/ui/panels.py"
   - "src/fabulor/ui/book_detail_panel.py"
   - "src/fabulor/ui/transport_bar_blur.py"

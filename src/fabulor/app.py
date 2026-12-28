@@ -1634,7 +1634,9 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         open panel actually occludes) but for the carousel's own geometry, which
         differs: the carousel is full window width while visual_area is inset
         10px each side, so the same panel edge lands at a different local x.
-        Returns None (= blur nothing) when no panel is open or blur is off.
+        Returns None (= blur nothing) when no settled panel is open or blur is off.
+        Read from the carousel's current position, so it is only right once its own
+        slide-in has finished (_on_carousel_slide_finished recalculates it then).
         """
         car = getattr(self, '_carousel', None)
         if car is None:
@@ -1642,7 +1644,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         pm = getattr(self, 'panel_manager', None)
         if pm is None or not self.config.get_blur_enabled():
             return None
-        panel = pm.blurred_panel()
+        panel = pm.settled_blur_panel()
         if panel is None:
             return None
         from .ui.transport_bar_blur import panel_rect_in_common_space
@@ -2220,7 +2222,14 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         self._carousel_slide_anim.setStartValue(QPoint(CAROUSEL_STRIPE_W, y))
         self._carousel_slide_anim.setEndValue(QPoint(0, y))
         self._carousel_slide_anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._carousel_slide_anim.finished.connect(self._on_carousel_slide_finished)
         self._carousel_slide_anim.start()
+
+    def _on_carousel_slide_finished(self):
+        """Recalculate the carousel's clip where it came to rest. Every clip set before this
+        was read off-screen (empty) or part-way in (too narrow). The covers only start to
+        appear after the slide, so the blur is on before there is anything but the stripe."""
+        self.sync_carousel_blur(self.blur_effect.blurRadius(), True)
 
     def _hide_carousel(self):
         """Stop and remove the carousel."""

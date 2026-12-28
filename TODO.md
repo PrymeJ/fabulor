@@ -674,15 +674,23 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
   the app handles it gracefully (no crash, some sane fallback) rather than assuming it does. Not a
   known bug — a gap in test coverage to close.
 
-### Carousel/blur edge cases around book removal (batch logged 2026-09-17, need reproduction)
-- [2026-09-17] BUG, visual, minor, needs repro: the no-book carousel's blur shows half-static/
-  half-scrolling when the currently-active book is deleted. Also check what happens if that book's
-  path is later rescanned (does the carousel recover cleanly, or does the stale-half persist).
-  Possibly related to the already-tracked "Garbled backdrop after excluding the playing book from
-  Book Detail" entry (see "Blur grab hide/show side effects" above) — that entry's own symptom
-  (frosted region half-stale, half-live after excluding the playing book) sounds similar enough
-  that these may be the same underlying issue reached via a different removal path (deleted outright
-  vs. excluded from Book Detail); check for overlap before treating as fully separate.
+### Carousel/blur edge cases around book removal (logged 2026-09-17, fix waiting for review)
+- [2026-09-17] BUG, visual, minor: the no-book carousel's blur shows half-static/half-scrolling
+  when the currently-active book is deleted. **Reproduced and fixed 2026-12-28 on branch
+  `fix/carousel-blur-after-removal`, waiting for Pryme's review and live check; not merged.**
+  - Repro: Frosty, a multi-file book playing, Stats or Speed open; delete the book's folder. It
+    plays on until its next file is needed, then unloads under the open panel.
+  - Frozen lower part: `TransportBarBlurOverlay.force_refresh_now` grabbed the old transport-bar
+    rect again although the controls had just been hidden, so a picture of the carousel stayed on
+    top of it. It now recomputes the rect (at volume 0 the mute icon is still there).
+  - Unblurred upper part: the carousel's clip was read while it was off-screen, or part-way in
+    when a panel was opening. It is now read again when its slide ends, and no clip is set for a
+    panel that is sliding in or out.
+  - Folder back while the panel was still open: the book returned, the stale half stayed until the
+    panel closed. A panel closed and reopened, or the book played again, was always clean.
+  - Overlap with "Garbled backdrop after excluding the playing book from Book Detail" below: the
+    same function and the same carousel clip, reached without Book Detail. See the note there.
+  - Tests: `tests/test_realapp_carousel_blur.py`.
 
 ### Not-yet-decided small features (batch logged 2026-09-17)
 - [2026-12-25] A screen for `book_copy_candidates` (identity spec section 7: deferred Book
@@ -806,6 +814,20 @@ predicted. Without that, a future regression here will re-open a bug whose cause
 verified — and this session already recorded three separate mechanisms that were probe-confirmed to
 execute correctly while the artifact persisted, so "the fix worked" is weaker evidence here than
 usual.
+
+**Update 2026-12-28 (branch `fix/carousel-blur-after-removal`, not merged): still open, the August
+cause is still unconfirmed.** The probe asked for above was not run on the code from before
+`63838bc`, so nothing here settles what made that artifact. What was measured, on `main` as of
+`9a7ecb6`, excluding the playing book from Book Detail over Stats:
+- the frozen half does not appear: the parked frame is hidden at removal;
+- the `visual_area` clip is right, but the carousel's clip came out empty, because it is read while
+  the carousel is still off-screen. So the carousel half of `63838bc` never took effect, and the
+  carousel was sharp while Book Detail slid away, with the blur then building up over 1.5 s
+  (`d52be3a`).
+
+The branch sets the carousel's clip when it has slid in, clips to the panel under Book Detail rather
+than to Book Detail, and removes `d52be3a`'s ramp: the blur stays at full strength through the close.
+The rule-outs in the original entry below stand as written.
 
 ---
 
