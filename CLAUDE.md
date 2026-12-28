@@ -641,6 +641,17 @@ They are as binding as the rules above. A new rule for one area goes into its fi
 added here; a rule that applies everywhere goes above. **A rule belongs with the file someone would
 edit to break it, not with its topic.**
 
+**Checking the rules is Claude's job.** Pryme can't be expected to notice a broken rule.
+
+- **Before committing a code change**, list the files you changed and open every rule file whose paths
+  match them, unless its full text is already in context. Check the diff against those rules. In your
+  report, name the rule files you checked and any rule the change comes close to. Never skip this
+  because an edit was small or made by a script.
+- **When a bug turns out to come from breaking a written rule**, say so plainly in the report: which
+  rule, and whether its file was loaded when the edit was made. Then fix the reason in the same
+  branch: add the missing path if it wasn't loaded, or make the wording clearer if it was. Add a test
+  that fails when the rule is broken, if one is possible.
+
 **`.claude/rules/player-view.md`**: Main window player view and book switching. Loads with `app.py`, `book_switch.py`, `library_controller.py`, `session_recorder.py`, `ui/controls.py`, `ui/carousel.py`, `ui/ui_helpers.py`.
 
 - DO NOT read `self.progress_slider.value()` (or any slider's `.value()`) in `_on_file_ready` to compute the "new position" for a switch animation
