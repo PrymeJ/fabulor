@@ -230,3 +230,4 @@ __marimo__/
 # Raw A/B test run data (tools/book_detail_backdrop_ab_test.py) — reproducible from a live run,
 # not something that belongs versioned; findings derived from it live in NOTES.md/TODO.md instead.
 tools/ab_results/
+/TRIPWIRES.txt
