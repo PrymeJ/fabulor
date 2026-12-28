@@ -24,7 +24,7 @@ from realapp_click_races_driver import (CLICKS, CLOSING_AT, DETAIL_AT_MS, OPENIN
 HERE = os.path.dirname(os.path.abspath(__file__))
 DRIVER = os.path.join(HERE, "realapp_click_races_driver.py")
 GROUPS = ("opening", "closing0", "closing1", "closing2", "closing3", "detail_stats_a", "detail_stats_b",
-          "detail_tags_a", "detail_tags_b", "tripwire")
+          "detail_tags_a", "detail_tags_b", "speed", "tripwire")
 STALL_S = 170
 
 pytestmark = pytest.mark.skipif(ctypes.util.find_library("mpv") is None,
@@ -115,6 +115,20 @@ def test_book_detail_over_a_panel_sliding_out_has_nothing_to_return_to(results, 
     r = _case(results, f"detail_{under}_b", f"{under}-over_closing")
     assert r["underlay"] is None
     assert r["open"] == [] and not r["overlay"] and r["radius"] == 0
+
+
+@pytest.mark.parametrize("key", PANELS)
+def test_the_speed_button_opens_speed_from_any_panel(results, key):
+    r = _case(results, "speed", key)
+    assert r["open"] == ["speed"] and not r["wedged"]
+    assert r.get("closed_first", True)
+    assert r["library_after"] == ["library"], "no other panel opens after the Speed button"
+
+
+def test_the_speed_button_over_a_panel_with_no_close_flow_blocks_nothing(results):
+    r = _case(results, "speed", "no_closer")
+    assert r["open"] == ["stats"] and not r["wedged"]
+    assert r["library_after"] == ["library"]
 
 
 def test_a_blur_with_no_panel_is_recorded_and_cleared(results):

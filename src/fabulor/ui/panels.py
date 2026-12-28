@@ -2464,6 +2464,19 @@ class PanelManager:
             # below would return early and _on_closed would wait on the OPEN slide instead.
             # The caller falls back to _open_speed_flow, whose gate drops the click.
             return False
+        # Looked up before anything is committed: a panel missing here used to raise after
+        # _pending_panel_open was set, which blocked every panel until a restart (Sprint,
+        # until 2026-12-28).
+        closer = {
+            "library": self._close_library_flow,
+            "settings": self._close_settings_flow,
+            "sleep": self._close_sleep_flow,
+            "sprint": self._close_sprint_flow,
+            "stats": self._close_stats_flow,
+            "tags": self._close_tags_flow,
+        }.get(key)
+        if closer is None:
+            return False
 
         def _on_closed():
             try:
@@ -2477,14 +2490,6 @@ class PanelManager:
                 self._start_speed_entry()
 
         self._pending_panel_open = "speed"
-        closer = {
-            "library": self._close_library_flow,
-            "settings": self._close_settings_flow,
-            "speed": self._close_speed_flow,
-            "sleep": self._close_sleep_flow,
-            "stats": self._close_stats_flow,
-            "tags": self._close_tags_flow,
-        }[key]
         closer()
         # CONNECT AFTER closer(), never before. Qt fires `finished` slots in
         # connection order, and each _close_*_flow connects its own _on_*_hidden

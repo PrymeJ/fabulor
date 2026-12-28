@@ -230,6 +230,35 @@ def main():
             settle()
             pm._close_book_detail_flow()
             out[f"{under}-over_closing"] = {**state(), "hit": hit, "underlay": named}
+    elif group == "speed":
+        def press():
+            QTest.mouseClick(mw.speed_button, Qt.MouseButton.LeftButton)
+
+        for key in PANELS:
+            reset()
+            opened(key)
+            press()
+            first = state()
+            if key == "speed":              # its own panel: the first press closes it
+                press()
+                first = {**state(), "closed_first": first["open"] == []}
+            wedged = pm._pending_panel_open is not None
+            reset()
+            opened("library")
+            out[key] = {**first, "wedged": wedged, "library_after": state()["open"]}
+            pm._pending_panel_open = None   # one failure must not fail the panels after it
+        # A panel with no close flow in the table: the press does nothing, nothing is wedged.
+        reset()
+        opened("stats")
+        pm._CLOSE_ANIMS = (*pm._CLOSE_ANIMS, ("nameless", "stats_panel_animation"))
+        pm.active_full_panel = lambda: "nameless"
+        press()
+        wedged = pm._pending_panel_open is not None
+        del pm._CLOSE_ANIMS, pm.active_full_panel
+        s = state()
+        reset()
+        opened("library")
+        out["no_closer"] = {**s, "wedged": wedged, "library_after": state()["open"]}
     elif group == "tripwire":
         # A blur armed with no panel at all, by whatever route: recorded and cleared.
         reset()
