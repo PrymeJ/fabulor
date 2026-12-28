@@ -1073,6 +1073,15 @@ isolation.
 - [2026-07-03] Excluding the currently-playing book behaves differently for M4B vs VT — design decision
 
 ### Cleanup / process
+- [2026-12-28] CLAUDE.md is too big: 348 KB, roughly 85-90k tokens, loaded at the start of every
+  session (Pryme). Critical Architecture Rules 52%, "What's Built" 19%, the changelog at the end 16%.
+  Suggested, not agreed: move text without rewriting it.
+  - Changelog: to NOTES.md, keeping only rules not already stated elsewhere.
+  - "What's Built": to its own file, read when needed.
+  - Rules for one area (player, stats, library, themes, database, panels): to files loaded only when
+    that area's code is opened (`.claude/rules/` with `paths:`); test that they load.
+  - CLAUDE.md keeps the general rules, how to run the app, and one line per moved rule.
+  - Check by script that every line of the old file still exists somewhere.
 - [2026-06-25] Pre-release cleanup pass (remove Q-key shortcut, stray debug prints, check bundled SQLite version)
 
 ### Big deferred architecture
