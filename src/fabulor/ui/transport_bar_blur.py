@@ -46,7 +46,7 @@ import os
 import time
 
 from PySide6.QtCore import QEasingCurve, QEvent, QObject, QPoint, QPropertyAnimation, QRect, Qt, QTimer
-from PySide6.QtGui import QColor, QCursor, QFontMetrics, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor, QCursor, QFontMetrics, QPainter, QPen, QPixmap, QRegion
 from PySide6.QtWidgets import (
     QGraphicsBlurEffect, QGraphicsOpacityEffect, QGraphicsScene, QLabel,
     QPushButton, QWidget,
@@ -125,6 +125,9 @@ _PRESSED_POLL_MS = 50
 # Fade-IN only, on appear — dismiss stays instant (see hide_for_panel) so the
 # transport bar snaps back to live view the moment the panel starts closing.
 _FADE_IN_MS = 1500
+# Opening on the Themes tab: the cover's blur takes 400 ms there (panels.py's
+# _BLUR_IN_THEMES_TAB_MS), and both halves should arrive together.
+_FADE_IN_DRAWN_MS = 400
 
 # HISTORY: this used to be a fixed-interval QTimer poll (_REFRESH_INTERVAL_MS,
 # last value 1200ms, previously tuned through a two-tier attempt that was tried
@@ -502,9 +505,25 @@ class _HoverPaintFilter(QObject):
         return False  # never consume — must not affect real hover/click delivery
 
 
+class _RestyleFilter(QObject):
+    """Themes tab only: a StyleChange on content_container means a theme was just applied
+    (preview, revert or selection), so the drawn blur must be redone."""
+
+    def __init__(self, overlay):
+        super().__init__()
+        self._overlay = overlay
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.Type.StyleChange:
+            self._overlay._schedule_restyle_redraw()
+        return False
+
+
 class TransportBarBlurOverlay:
     """Owns the overlay widget, the bounding-rect computation, and the
     dirty-tracking lifecycle for one MainWindow's mini transport bar."""
+
+    _drawn_mode = False     # see DRAWN MODE in __init__
 
     def __init__(self, main_window):
         self.main_window = main_window
@@ -824,6 +843,15 @@ class TransportBarBlurOverlay:
         # (tab-switch/panel-open).
         self._grab_suppress_until = 0.0
 
+        # DRAWN MODE (experiment, 2026-12-29), Settings' Themes tab only: the source is the
+        # controls drawn into a pixmap (_draw_and_blur) instead of a photograph of the window.
+        # Nothing is hidden, so the hovered swatch gets no leave/enter, and a preview can be
+        # followed instead of waited out. _drawn_mode (a class attribute) is on; see
+        # set_drawn_mode.
+        self._last_drawn = None         # (rect, QImage) last blurred, before the blur
+        self._restyle_pending = False
+        self._restyle_filter = _RestyleFilter(self)
+
     def _vol_stack_active_widget(self):
         current = self._vol_stack.currentWidget()
         # volume_slider lives INSIDE vol_container (the actual stack page) — when
@@ -864,6 +892,32 @@ class TransportBarBlurOverlay:
         """
         checker = getattr(panel, 'covers_opaquely', None)
         return bool(callable(checker) and checker())
+
+    def set_drawn_mode(self, on: bool):
+        """Switch the blur's source between the photograph (every panel and tab) and drawing
+        the controls (Settings' Themes tab). Keeps whatever is on screen: the next refresh
+        uses the new source. hide_for_panel resets it."""
+        if on == self._drawn_mode:
+            return
+        self._drawn_mode = on
+        self._last_drawn = None
+        if on:
+            self._common_ancestor.installEventFilter(self._restyle_filter)
+        else:
+            self._common_ancestor.removeEventFilter(self._restyle_filter)
+
+    def _schedule_restyle_redraw(self):
+        """Coalesced: one theme apply sends several StyleChange events. A zero singleShot is a
+        queued call, which Qt runs before the window's own low-priority repaint request."""
+        if self._restyle_pending:
+            return
+        self._restyle_pending = True
+        QTimer.singleShot(0, self._restyle_redraw)
+
+    def _restyle_redraw(self):
+        self._restyle_pending = False
+        if self._drawn_mode:
+            self.force_refresh_now()
 
     def show_for_panel(self, panel):
         """Mandatory full-rect first pass, called once on panel-open. Computes
@@ -918,7 +972,7 @@ class TransportBarBlurOverlay:
         t_rect_done = time.perf_counter()
 
         self._active_panel = panel
-        blurred = self._grab_and_blur(self._bounding_rect)
+        blurred = self._capture(self._bounding_rect)
         t_grab_blur_done = time.perf_counter()
         self._overlay.setPixmap(blurred)
         # Manual-paint hover fix (2026-08-16): a copy of this same clean grab,
@@ -941,6 +995,7 @@ class TransportBarBlurOverlay:
         self._overlay.raise_()
         if self._fade_in_anim.state() == QPropertyAnimation.State.Running:
             self._fade_in_anim.stop()
+        self._fade_in_anim.setDuration(_FADE_IN_DRAWN_MS if self._drawn_mode else _FADE_IN_MS)
         self._fade_in_anim.start()
         t_blit_done = time.perf_counter()
 
@@ -1270,7 +1325,9 @@ class TransportBarBlurOverlay:
         # gap — see NOTES.md/TODO.md, flagged as a candidate mechanism for the
         # still-open frozen-overlay bug, deliberately not touched here.
         theme_manager = getattr(self.main_window, 'theme_manager', None)
-        if getattr(theme_manager, '_is_hover_active', False):
+        # Drawn mode skips this gate and the next: it follows the preview (_restyle_redraw)
+        # and never photographs the window, which is what both guard.
+        if not self._drawn_mode and getattr(theme_manager, '_is_hover_active', False):
             logger.warning(f"[TIMER-TRACE] refresh_dirty tick={_tick} EARLY-RETURN reason=hover_active_gate")
             self._rearm_after_decline()
             return
@@ -1281,7 +1338,7 @@ class TransportBarBlurOverlay:
         # union untouched in the tracker for the next tick to pick up — nothing
         # is consumed or dropped, this tick just declines to act on it yet.
         last_restyle = getattr(theme_manager, '_last_apply_stylesheets_at', None)
-        if last_restyle is not None and (time.perf_counter() - last_restyle) < _POST_RESTYLE_COOLDOWN_S:
+        if not self._drawn_mode and last_restyle is not None and (time.perf_counter() - last_restyle) < _POST_RESTYLE_COOLDOWN_S:
             logger.warning(f"[TIMER-TRACE] refresh_dirty tick={_tick} EARLY-RETURN reason=cooldown_gate")
             self._rearm_after_decline()
             return
@@ -1313,7 +1370,15 @@ class TransportBarBlurOverlay:
             return
 
         _t_grab0 = time.perf_counter()
-        blurred_slice = self._grab_and_blur(dirty)
+        if self._drawn_mode:
+            # The whole rect every time: one cheap draw, and comparing it with the last one
+            # is what stops our own setPixmap's repaint from causing another round.
+            dirty = QRect(self._bounding_rect)
+            blurred_slice = self._draw_and_blur(dirty, skip_if_unchanged=True)
+            if blurred_slice is None:
+                return
+        else:
+            blurred_slice = self._grab_and_blur(dirty)
         if _GRAB_TRACE_ENABLED:
             logger.warning(
                 f"[REFRESH-DIRTY-COST] tick={_tick} grab_and_blur_ms="
@@ -1476,10 +1541,13 @@ class TransportBarBlurOverlay:
         logger.warning(f"[TIMER-TRACE] force_refresh_now: full-rect refresh rect={rect}")
         moved = rect != self._bounding_rect
         self._bounding_rect = rect
-        blurred = self._grab_and_blur(rect)
+        blurred = self._capture(rect)
         self._overlay.setPixmap(blurred)
         if moved:
             self._overlay.setGeometry(rect)
+        if moved or self._drawn_mode:
+            # (Drawn mode: a preview changes the colors, and the old theme's snapshot would
+            # leave a patch behind when a button's hover ends.)
             # The hover-restore source is indexed in overlay coordinates, so it must cover
             # the same rect. Kept when the rect is unchanged: this grab may contain a
             # hovered button, and the snapshot has to stay the unhovered one.
@@ -1561,6 +1629,7 @@ class TransportBarBlurOverlay:
             f"tick_count_this_session={getattr(self, '_refresh_tick_count', 0)}"
         )
         self._disarm_grabbing()
+        self.set_drawn_mode(False)
         if self._fade_in_anim.state() == QPropertyAnimation.State.Running:
             self._fade_in_anim.stop()
         self._opacity_effect.setOpacity(1.0)
@@ -1962,7 +2031,7 @@ class TransportBarBlurOverlay:
                 self._preview_paint_memo = memo
                 if not full_rect.isEmpty():
                     common_rect = full_rect.translated(self._bounding_rect.topLeft())
-                    fresh = self._grab_and_blur(common_rect)
+                    fresh = self._capture(common_rect)
                     pixmap = QPixmap(self._overlay.pixmap())
                     painter = QPainter(pixmap)
                     painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
@@ -2230,6 +2299,55 @@ class TransportBarBlurOverlay:
         painter.drawPixmap(rect.topLeft(), self._panel_open_snapshot, rect)
         painter.end()
         self._overlay.setPixmap(pixmap)
+
+    def _capture(self, rect: QRect) -> QPixmap:
+        """The blurred picture of `rect` (content_container space), from the current source."""
+        return self._draw_and_blur(rect) if self._drawn_mode else self._grab_and_blur(rect)
+
+    def _draw_and_blur(self, rect: QRect, skip_if_unchanged: bool = False) -> QPixmap | None:
+        """Drawn mode's source: main_window's own background (color or gradient), then
+        content_container's children over it, the theme's background image included
+        (visual_area paints it). The result is opaque, so no sharp control shows through.
+        Hides nothing. None when `skip_if_unchanged` and nothing differs from the last draw.
+
+        Children one by one, because the overlay is one of them: drawing it would blur the
+        blur again on every pass."""
+        t0 = time.perf_counter()
+        pad = int(_BLUR_RADIUS * 4)
+        area = rect.adjusted(-pad, -pad, pad, pad)
+        ancestor = self._common_ancestor
+        dpr = self.main_window.devicePixelRatioF()
+        src = QPixmap(area.size() * dpr)
+        src.setDevicePixelRatio(dpr)
+        src.fill(Qt.GlobalColor.transparent)
+        # Drawing sends real Paint events to the tracked widgets: ours, not a change.
+        suppressed_before = self._grab_suppress_until
+        self._grab_suppress_until = float('inf')
+        painter = QPainter(src)
+        try:
+            area_mw = area.translated(ancestor.mapTo(self.main_window, QPoint(0, 0)))
+            self.main_window.render(painter, QPoint(0, 0), QRegion(area_mw),
+                                    QWidget.RenderFlag.DrawWindowBackground)
+            for child in ancestor.children():       # in stacking order
+                if (not isinstance(child, QWidget) or child is self._overlay
+                        or child.isHidden()):
+                    continue
+                part = child.geometry().intersected(area)
+                if part.isEmpty():
+                    continue
+                child.render(painter, part.topLeft() - area.topLeft(),
+                             QRegion(part.translated(-child.pos())),
+                             QWidget.RenderFlag.DrawChildren)
+        finally:
+            painter.end()
+            self._grab_suppress_until = suppressed_before
+        t1 = time.perf_counter()
+        if rect == self._bounding_rect:
+            drawn = (QRect(rect), src.toImage())
+            if skip_if_unchanged and drawn == self._last_drawn:
+                return None
+            self._last_drawn = drawn
+        return self._blur_pad_crop(src, rect, pad, t0=t0, t1=t1, padded_rect=area, tag="drawn")
 
     def _grab_and_blur(self, rect: QRect, panel=None, blur: bool = True,
                         extra_mouse_blocked_widgets=None,
