@@ -39,6 +39,10 @@ app state allows it (that gating lives in each action's handler, not in the disp
 | `Z` | Open Sleep timer | Only when a book is loaded (the Sleep button is hidden otherwise), and no full panel is already open. Does not close the panel if it's already open. | Same as `L`. |
 | `R` | Open Listening Sprint | Only when a book is loaded (the Sprint button is hidden otherwise), and no full panel is already open. Does not close the panel if it's already open. | Same as `L`. |
 
+Media keys and earbud taps don't come through `shortcuts.py`: KDE passes them on (`media_controls.py`),
+with or without focus, and they never close an open panel. Play/Pause = play/pause, Next = skip
+forward, Previous = rewind; Settings > Controls can switch the last two to Long skip or Chapter.
+
 `G`/`P`/`A`/`S`/`Z`/`R` all share `L`'s shape exactly: **open-only** (pressing the key again while
 its own panel is already open does nothing — these keys never close a panel, only the sidebar's
 own buttons and the panel's own close controls do that) and gated by the same one-overlay-at-a-time

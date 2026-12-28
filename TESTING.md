@@ -1,3 +1,21 @@
+## Earbud gestures and media keys — 2026-12-28 Session 6
+
+Start the app from the branch first. Double tap = Next, triple tap = Previous in Galaxy Buds Manager.
+
+- [ ] Single tap: pauses; single tap again: plays on.
+- [ ] Double tap: one regular skip forward. Triple tap: one regular rewind. Either ear.
+- [ ] Double-tap until more than a minute has been skipped: the Undo button slides in.
+- [ ] Take an earbud out, if your settings pause on that: it pauses. Take it out while paused: it
+      stays paused.
+- [ ] Tap with the Library, Stats, or an edit in Book Detail open: it works and the panel stays open.
+- [ ] Settings > Controls, "Earbud and media key skips": Long skip and Chapter change what the double
+      and triple tap do. The arrow keys reach the row.
+- [ ] Keyboard media keys, if yours has them, do the same.
+- [ ] Play something on the phone with KDE Connect connected, then pause it and tap: Fabulor reacts,
+      not the phone.
+- [ ] Tap with Fabulor minimised.
+- [ ] Close Fabulor: it disappears from KDE's media widget.
+
 ## Clicks while a panel slides — 2026-12-28 Session 2 — passed, Pryme, 2026-12-28
 
 - [x] Right-click the cover while each panel slides in: nothing happens, no sidebar over the panel.

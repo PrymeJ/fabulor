@@ -1322,5 +1322,22 @@ def build_controls_tab(mw):
         mw.digit_autoplay_buttons[val] = btn
     short_layout.addLayout(digit_row)
 
+    # What an earbud's double and triple tap do (media_controls.py). A tap arrives as the same
+    # Next/Previous command as a keyboard's media key, so the row covers both.
+    media_header = QLabel("Earbud and media key skips")
+    media_header.setObjectName("settings_header")
+    short_layout.addWidget(media_header)
+
+    media_row = QHBoxLayout()
+    mw.media_skip_buttons = {}
+    for action, label in [("skip", "Skip"), ("long_skip", "Long skip"), ("chapter", "Chapter")]:
+        btn = QPushButton(label)
+        btn.setObjectName("pattern_button")
+        btn.clicked.connect(lambda _, a=action: mw.media_skip_action_changed.emit(a))
+        media_row.addWidget(btn)
+        mw.media_skip_buttons[action] = btn
+    media_row.addStretch()
+    short_layout.addLayout(media_row)
+
     short_layout.addStretch()
     mw.tabs.addTab(shortcuts_tab, "Controls")

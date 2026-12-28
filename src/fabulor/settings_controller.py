@@ -25,6 +25,7 @@ class SettingsController:
         main.chapter_digit_autoplay_changed.connect(self._update_chapter_digit_autoplay)
         main.chapter_list_source_changed.connect(self._update_chapter_list_source)
         main.sidebar_hotspot_enabled_changed.connect(self._update_sidebar_hotspot_enabled)
+        main.media_skip_action_changed.connect(self._update_media_skip_action)
         main.keyboard_marker_style_changed.connect(self._update_keyboard_marker_style)
         main._refresh_panel_visuals = self.sync_all_settings_visuals
         main._validate_smart_rewind_settings = self._validate_smart_rewind_settings
@@ -86,6 +87,13 @@ class SettingsController:
 
     def _update_sidebar_hotspot_visuals(self):
         self.visuals.set_sidebar_hotspot_selection(self.config.get_sidebar_hotspot_enabled())
+
+    def _update_media_skip_action(self, action):
+        self.config.set_media_skip_action(action)
+        self._update_media_skip_visuals()
+
+    def _update_media_skip_visuals(self):
+        self.visuals.set_media_skip_selection(self.config.get_media_skip_action())
 
     def _update_keyboard_marker_style(self, style):
         self.config.set_keyboard_marker_style(style)
@@ -214,6 +222,7 @@ class SettingsController:
         self._update_digit_autoplay_visuals()
         self._update_chapter_source_visuals()
         self._update_sidebar_hotspot_visuals()
+        self._update_media_skip_visuals()
         self._update_keyboard_marker_style_visuals()
         self.panels.update_speed_panel_visuals(theme_name)
         self.panels.update_sleep_panel_visuals()

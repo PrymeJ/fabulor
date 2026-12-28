@@ -1,3 +1,23 @@
+## Session Summary — 2026-12-28 Session 6 — earbud gestures
+
+Branch `feature/earbud-gestures`, on top of `docs/split-claude-md`. Not merged; needs a test with the
+real earbuds (TESTING.md).
+
+- **How:** Fabulor registers as an MPRIS player (`media_controls.py`, PySide6's QtDBus, no new
+  dependency). KDE passes it Bluetooth taps, keyboard media keys and its media widget's buttons.
+- **Gestures:** single tap = play/pause, double = skip forward, triple = rewind, regular skip length.
+- **New setting:** Settings > Controls, "Earbud and media key skips": Skip (default), Long skip,
+  Chapter. It was only a suggestion in TODO.md; the default is what Pryme settled.
+- **An open panel stays open** on a tap. The buttons and keys still close it: a tap can come while
+  a Book Detail edit is open, and closing the panel would throw the edit away.
+- **Play while playing and Pause while paused do nothing**, so the Pause an earbud sends when
+  taken out can't start a book.
+- **Found on the way:** a plain empty Python list goes out on D-Bus as `av`, not `as`; strict
+  receivers drop such a signal.
+- `player.py` is untouched. Tests: `tests/test_media_controls.py`, on a private bus. Also run in the
+  real app (offscreen, scratch library) with the calls KDE sends.
+- Full suite on the branch: 1987 passed, 2 skipped, 0 failed.
+
 ## Session Summary — 2026-12-28 Session 5 — CLAUDE.md split
 
 Branch `docs/split-claude-md`. Docs only, no code changed.

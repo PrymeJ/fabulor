@@ -5,6 +5,44 @@ list scannable. Kept, not deleted, per the project's normal practice of not thro
 that isn't fully duplicated in NOTES.md/SESSION.md/a commit message. Order is the same relative
 order these entries had in TODO.md before the split (2026-07-30).
 
+- [2026-12-28, BUILT on `feature/earbud-gestures`] Earbud gestures and media keys. The entry as it stood:
+  - **[2026-12-21] Earbud gestures and media keys via MPRIS — feature, not designed.** Pryme asked
+    whether earbud gestures (double tap → skip forward, triple tap → rewind) could control Fabulor.
+    Answer (from general knowledge of the Linux stack, not tested on this machine): yes, built into
+    Fabulor, no separate helper. A grep on 2026-12-21 found no MPRIS, D-Bus or media-key code in
+    `src/`. How it works:
+    - The earbud's firmware turns taps into Bluetooth AVRCP commands (Play/Pause, Next, Previous,
+      sometimes volume). Fabulor never sees "double tap", only the command. Which gesture sends which
+      command is the earbud's choice; many models let it be changed in their phone app, and some
+      gestures (noise cancelling, voice assistant) never leave the earbud.
+    - BlueZ turns AVRCP into media keys, and KDE routes media keys to the player registered over
+      MPRIS (`org.mpris.MediaPlayer2.Player` on D-Bus). So Fabulor must register an MPRIS player.
+      mpv's own MPRIS support is a separate Lua plugin and isn't active with embedded libmpv.
+      PySide6's QtDBus covers it, so no new dependency.
+    - Fabulor decides what Next/Previous mean: skip/rewind (the usual audiobook choice), chapter,
+      or long skip. Could be a setting.
+    - The same work gives KDE's media widget, lock-screen controls, keyboard media keys, and
+      title/cover/position shown by the desktop.
+
+    **Settled with Pryme (2026-12-28), next session's task.** Samsung Galaxy Buds; the gestures below
+    are from Galaxy Buds Manager's Touchpad page and are the same for either ear:
+    - Single tap (play or pause): play/pause.
+    - Double tap (next track): skip forward.
+    - Triple tap (previous track): rewind.
+    - Double tap on the earbud's edge changes the volume by itself; nothing to build.
+    - First version: controls only, no cover, title or position for KDE's media widget.
+    - Skip and rewind use the regular skip length by default.
+    - Settings > Controls has space for a few options (Pryme). Which ones isn't settled; suggested:
+      one row for what double and triple tap do, Skip (default) / Long skip / Chapter.
+
+    **First step:** confirm that the three commands reach the desktop over MPRIS.
+
+    **To check before building:** whether AVRCP commands arrive while the earbuds are in call mode
+    (HFP) and not only in listening mode (A2DP) — varies by model. Earbud skips should go through
+    `handle_forward`/`handle_rewind` so repeated skips build up toward Undo like the buttons and keys
+    do. Counting repeated commands inside Fabulor (two quick Nexts meaning something else) would
+    delay every single Next, so not planned. A Windows build would need the separate
+    SystemMediaTransportControls equivalent.
 - [2026-12-28, DONE on branch `docs/split-claude-md`] CLAUDE.md split: 348 KB down to 111 KB. See
   SESSION.md, 2026-12-28 Session 5. The entry as it stood:
   - [2026-12-28] CLAUDE.md is too big: 348 KB, roughly 85-90k tokens, loaded at the start of every

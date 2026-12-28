@@ -1064,7 +1064,7 @@ isolation.
 
 ### Volume / transport UI
 - [2026-11-16] Play silently does nothing after the audio server restarts (lost audio stream, no warning)
-- [2026-12-21] Earbud/media-key control via MPRIS — feature, NEXT SESSION; gestures settled
+- [2026-12-28] Earbud gestures: built on `feature/earbud-gestures`; waiting for a test with the real earbuds
 - [2026-12-25] Mini player: fold the window to a small strip — feature, low priority, not started
 
 ### Misc UI polish
@@ -1139,43 +1139,12 @@ isolation.
   (`WindowBlocked`) only sees separate modal dialogs. Also the blur and frost grabs, which may
   assume the whole window is visible, and keyboard shortcuts that open something hidden.
 
-- **[2026-12-21] Earbud gestures and media keys via MPRIS — feature, not designed.** Pryme asked
-  whether earbud gestures (double tap → skip forward, triple tap → rewind) could control Fabulor.
-  Answer (from general knowledge of the Linux stack, not tested on this machine): yes, built into
-  Fabulor, no separate helper. A grep on 2026-12-21 found no MPRIS, D-Bus or media-key code in
-  `src/`. How it works:
-  - The earbud's firmware turns taps into Bluetooth AVRCP commands (Play/Pause, Next, Previous,
-    sometimes volume). Fabulor never sees "double tap", only the command. Which gesture sends which
-    command is the earbud's choice; many models let it be changed in their phone app, and some
-    gestures (noise cancelling, voice assistant) never leave the earbud.
-  - BlueZ turns AVRCP into media keys, and KDE routes media keys to the player registered over
-    MPRIS (`org.mpris.MediaPlayer2.Player` on D-Bus). So Fabulor must register an MPRIS player.
-    mpv's own MPRIS support is a separate Lua plugin and isn't active with embedded libmpv.
-    PySide6's QtDBus covers it, so no new dependency.
-  - Fabulor decides what Next/Previous mean: skip/rewind (the usual audiobook choice), chapter,
-    or long skip. Could be a setting.
-  - The same work gives KDE's media widget, lock-screen controls, keyboard media keys, and
-    title/cover/position shown by the desktop.
-
-  **Settled with Pryme (2026-12-28), next session's task.** Samsung Galaxy Buds; the gestures below
-  are from Galaxy Buds Manager's Touchpad page and are the same for either ear:
-  - Single tap (play or pause): play/pause.
-  - Double tap (next track): skip forward.
-  - Triple tap (previous track): rewind.
-  - Double tap on the earbud's edge changes the volume by itself; nothing to build.
-  - First version: controls only, no cover, title or position for KDE's media widget.
-  - Skip and rewind use the regular skip length by default.
-  - Settings > Controls has space for a few options (Pryme). Which ones isn't settled; suggested:
-    one row for what double and triple tap do, Skip (default) / Long skip / Chapter.
-
-  **First step:** confirm that the three commands reach the desktop over MPRIS.
-
-  **To check before building:** whether AVRCP commands arrive while the earbuds are in call mode
-  (HFP) and not only in listening mode (A2DP) — varies by model. Earbud skips should go through
-  `handle_forward`/`handle_rewind` so repeated skips build up toward Undo like the buttons and keys
-  do. Counting repeated commands inside Fabulor (two quick Nexts meaning something else) would
-  delay every single Next, so not planned. A Windows build would need the separate
-  SystemMediaTransportControls equivalent.
+- **[2026-12-28] Earbud gestures: test with the real earbuds, then merge.** Built on
+  `feature/earbud-gestures`; checks in TESTING.md. Not known until then:
+  - whether KDE sends the taps to Fabulor when the phone's players (KDE Connect) are registered too;
+  - whether the taps arrive in call mode (HFP) and not only in listening mode (A2DP).
+  Left for later: title, cover and position in KDE's media widget; a Windows version
+  (SystemMediaTransportControls).
 
 - **[2026-11-16] Play silently does nothing after the audio server restarts.** Seen live: the book
   wouldn't play, and Next/Prev left the chapter slider pinned at full. The log showed mpv
