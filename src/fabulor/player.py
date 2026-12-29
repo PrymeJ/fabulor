@@ -1077,7 +1077,22 @@ class Player(QObject):
         load_path = file_path if file_path is not None else self._play_target
         start_pos = local_pos if local_pos is not None else target_pos
         self.instance.pause = True
-        self.instance.command('loadfile', _mpv_path(load_path), 'replace', '0', f'start={start_pos}')
+        args = [_mpv_path(load_path), 'replace']
+        if self.instance.mpv_version_tuple >= (0, 38, 0):
+            args.append('0')    # the index argument; before 0.38 the options come third
+        args.append(f'start={start_pos}')
+        try:
+            self.instance.command('loadfile', *args)
+        except Exception as e:
+            # mpv refused the command, so the file is still loaded and no file-loaded or
+            # end-file event will come to clear the state above: undo the reload's part of it
+            # and seek in place (slower on a long VBR file). is_seeking and _seek_target stay:
+            # they are this seek's, and its settle clears them.
+            logger.warning(f"[MP3-RELOAD] loadfile refused ({e!r}); seeking in place")
+            self._mp3_seek_reload_pending = False
+            self._mp3_seek_visual_lock = False
+            self.instance.command_async('seek', start_pos, 'absolute+exact')
+            self.instance.pause = not was_playing
 
     def defer_vt_restore(self, pos: float) -> None:
         """Stash a VT restore-on-load target to be issued later by _on_file_loaded's VT

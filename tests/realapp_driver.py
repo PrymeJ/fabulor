@@ -269,6 +269,61 @@ def main():
         out["missing"] = db.is_book_missing(book)
         out["errors"] = errors
 
+    elif scenario.startswith("long_mp3_seek_"):
+        # The long MP3 seek reloads the file: as this mpv wants it ("native"), or refused by
+        # mpv ("refused": the other version's argument form, which any mpv rejects). Seek
+        # while playing and while paused, then restore a saved position (the same reload).
+        import mpv
+        refused = scenario.endswith("_refused")
+        real_command = mpv.MPV.command
+
+        def command(self, name, *args, **kw):
+            if name == "loadfile" and str(args[-1]).startswith("start="):
+                out["mpv"], out["sent"] = list(self.mpv_version_tuple), len(args)
+                if refused:         # drop the index argument, or add it
+                    args = (*args[:2], *(() if len(args) == 4 else ("0",)), args[-1])
+            return real_command(self, name, *args, **kw)
+
+        mpv.MPV.command = command
+        book = make_book("A - Single", 1, 600)
+        ScannerWorker(str(db.db_path)).run_scan()
+        book_id = save_position(book, 5.0)
+        errors = []
+        sys.excepthook = lambda t, v, tb: errors.append(f"{t.__name__}: {ascii(str(v))}")
+
+        def state(mw):
+            p = mw.player
+            return {"pos": p.time_pos, "raw": p._cached_time_pos, "paused": bool(p.pause),
+                    "seeking": p.is_seeking, "target": p._seek_target,
+                    "reload_pending": p.mp3_seek_reload_pending, "lock": p.mp3_seek_visual_lock}
+
+        def seek(mw, pos):
+            try:
+                mw.player.seek_async(pos)
+            except Exception as e:
+                errors.append(f"seek: {type(e).__name__}: {e}")
+            settle(2.5)
+            return state(mw)
+
+        mw = start()
+        out["loaded"] = wait_until(lambda: mw.player.duration, 10)
+        settle(1)
+        mw.toggle_play_pause()
+        out["played"] = wait_playing(mw)
+        settle(1)
+        out["playing"] = seek(mw, 200.0)
+        out["playing_later"] = (settle(1), state(mw))[1]
+        mw.player.pause = True
+        settle(0.5)
+        out["paused"] = seek(mw, 400.0)
+        mw.close()
+        settle(1)
+        out["stored"] = stored(book_id)
+        mw = start()
+        settle(3)
+        out["restored"] = state(mw)
+        out["errors"] = errors
+
     elif scenario == "reload_no_fade":
         # The cover-art theme on and a cover.jpg: a reload of the same book after a retry
         # must not start a theme fade (the cover theme has random jitter), and no fade may

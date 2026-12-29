@@ -1,3 +1,17 @@
+## Session Summary — 2026-12-29 Session 4 — long MP3 seeks on mpv 0.37
+
+Branch `fix/mp3-seek-old-mpv`.
+
+- **Bug:** a seek of more than 60 s in an MP3 reloads the file with `loadfile`, always sending the index
+  argument that mpv added in 0.38. On 0.37 (Ubuntu 24.04) it raised "Invalid value for mpv parameter".
+  Restoring a saved position more than 60 s in is the same seek, so reopening a book failed too.
+- **What it left behind (measured on 0.37):** mpv paused, `is_seeking`, the reload flag and the icon
+  lock stuck on; after a reopen the app showed 6:40 while mpv was at 0:00.
+- **Fix:** `_mp3_stop_and_load` picks the arguments by `mpv_version_tuple`. If mpv refuses the command
+  anyway, it clears the reload flags, seeks in the file that is still loaded and restores play or pause.
+- **Test:** `tests/test_long_mp3_seek_reload.py`, both forms, and in the real app with the command
+  accepted and refused. The real-app checks also passed in an Ubuntu 24.04 container on mpv 0.37.0.
+
 ## Session Summary — 2026-12-29 Session 3 — a single-file book with a non-UTF-8 audio name plays
 
 Branch `fix/non-utf8-audio-playback`; reviewed and merged to `main`.
