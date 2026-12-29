@@ -1,3 +1,16 @@
+## Session Summary — 2026-12-29 Session 2 — a location's queries touch only its own books
+
+Branch `fix/folder-prefix-match`.
+
+- **Bug:** the four location queries in `db.py` used `LIKE`, where `_` matches any character and ASCII
+  case is ignored. Removing `/a/Book_1` also hid the books of `/a/BookX1` and `/a/book_1`; adding a
+  location back and the missing-book check had the same fault.
+- **Fix:** an exact prefix compare, shared by all four (`_UNDER_SQL`). Same results as before for the
+  three locations of the real library.
+- **Test:** `tests/test_location_prefix.py`; six of its checks fail on the old code.
+- **Found, not fixed (TODO.md):** a single-file book whose audio file name isn't valid UTF-8 is
+  indexed but can't be played.
+
 ## Session Summary — 2026-12-29 Session 1 — the player controls blurred on the Themes tab
 
 Branch `experiment/themes-tab-blur`; live checks passed (Pryme), merged to `main` (`bc0306b`).

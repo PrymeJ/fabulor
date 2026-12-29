@@ -76,6 +76,17 @@ _UPSERT_FILE_NOTICE_SET = (
     "                tag_notice=" + " | ".join(
         _tag_notice_case(f, b, f != "year") for f, b in FILE_NOTICE_BITS.items()) + ",")
 
+# "The book's folder is inside this location." An exact prefix compare, never LIKE: LIKE
+# reads "_" as any character and ignores ASCII case, so removing /a/Book_1 also hid the
+# books of /a/BookX1 and /a/book_1 (2026-12-29). Bind with _under_args(path).
+_UNDER_SQL = "substr(path, 1, length(?)) = ?"
+
+
+def _under_args(path) -> tuple:
+    prefix = str(path).rstrip("/") + "/"
+    return (prefix, prefix)
+
+
 class LibraryDB:
     """Handles all SQLite database operations for the audiobook library."""
     
@@ -432,8 +443,8 @@ class LibraryDB:
         rescan does."""
         with self._get_conn() as conn:
             conn.execute(
-                "UPDATE books SET is_deleted = 0 WHERE path LIKE ? AND is_deleted = 1 AND is_excluded = 0",
-                (str(path).rstrip("/") + "/%",)
+                f"UPDATE books SET is_deleted = 0 WHERE {_UNDER_SQL} AND is_deleted = 1 AND is_excluded = 0",
+                _under_args(path)
             )
 
     def get_scan_locations(self):
@@ -446,8 +457,8 @@ class LibraryDB:
         """Removes a directory from the scan list."""
         with self._get_conn() as conn:
             conn.execute(
-                "UPDATE books SET is_deleted = 1 WHERE path LIKE ?",
-                (str(path).rstrip("/") + "/%",)
+                f"UPDATE books SET is_deleted = 1 WHERE {_UNDER_SQL}",
+                _under_args(path)
             )
             conn.execute("DELETE FROM scan_locations WHERE path = ?", (str(path),))
 
@@ -830,13 +841,13 @@ class LibraryDB:
         books whose folder vanished from disk but were never explicitly
         excluded, missing, or location-removed — those get flagged via
         mark_books_missing. books.path is a folder path (str(book_dir) in
-        scanner.py), so the same `path + "/%"` prefix match used by
+        scanner.py), so the same _UNDER_SQL prefix match used by
         remove_scan_location/restore_books_under_path applies here."""
         with self._get_conn() as conn:
             rows = conn.execute(
                 "SELECT path FROM books WHERE is_deleted = 0 AND is_excluded = 0 "
-                "AND is_missing = 0 AND path LIKE ?",
-                (str(path).rstrip("/") + "/%",)
+                f"AND is_missing = 0 AND {_UNDER_SQL}",
+                _under_args(path)
             ).fetchall()
             return {row[0] for row in rows}
 
@@ -854,8 +865,8 @@ class LibraryDB:
         recurring via a path the original fix didn't cover)."""
         with self._get_conn() as conn:
             rows = conn.execute(
-                "SELECT path FROM books WHERE is_deleted = 0 AND path LIKE ?",
-                (str(path).rstrip("/") + "/%",)
+                f"SELECT path FROM books WHERE is_deleted = 0 AND {_UNDER_SQL}",
+                _under_args(path)
             ).fetchall()
             return {row[0] for row in rows}
 
