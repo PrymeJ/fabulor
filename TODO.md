@@ -702,17 +702,6 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
   without an obvious place to hide when unused. Needs feasibility/layout thinking before deciding,
   not just a yes/no.
 
-### Listening Sprint backward-seek compensation doesn't net forward+backward excursions
-- [2026-08-11] The pure tick-to-tick `_last_known_pos` diff in `SprintPanel.update_sprint_state`
-  can't tell a genuine rewind from "seeked forward then came back" — seeking forward 20 minutes then
-  back to the same spot on a 10-minute sprint currently inflates it to ~30 minutes, since the diff
-  has no memory of the position before the forward jump. Needs the detector to track more than one
-  prior sample (e.g. a high-water mark, or the position at each direction change) rather than a
-  single previous-tick value. Deliberately shipped gated behind a config toggle
-  (`sprint_backward_seek_compensation`, default Off) rather than fixed — see NOTES.md 2026-08-11 for
-  the full mechanism and the earlier (already-fixed) wall-clock/audio-position unit-mismatch bug in
-  the same feature.
-
 ### Right-click / theme-restyle performance
 - [2026-08-02] Theme-apply ordering/deferral proposed for book-switch flow stutter (cover-theme on) — directional (A→B stutters, B→A doesn't), root cause not instrumented yet
 - [2026-08-02] **ROOT CAUSE FOUND:** ANY `mw.setStyleSheet()` call costs **~436ms live** (offscreen harness reads ~25% high) regardless of argument — full sheet, 1 rule, identical string, and EMPTY string all measure the same; Qt does not no-op an identical sheet and clearing is not cheaper. Cost tracks VISIBILITY (~22% higher with the four heavy panels shown, at identical widget count). **(A), (E) and (F) are all now dead** — splitting the sheet saves nothing, emptying the root saves nothing (the 8ms figure was a measurement error), and E's guard sites fire only 1-5×/session while the existing no-op guard already catches 44. **The "depth is the multiplier" framing needs re-checking**: `review/Investigation_260802_restyle_cost_depth_and_narrowing.md` (same day, later) measured depth flat over a 2-month window across this exact codebase — re-verify against current widget-tree depth before treating depth reduction as the remaining lever; the Stats delegate migration (2026-08-05..09) may have already addressed the VISIBILITY lever instead. See NOTES.md 2026-08-02

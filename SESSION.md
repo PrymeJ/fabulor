@@ -1,3 +1,14 @@
+## Session Summary — 2026-12-29 Session 6 — sprint backward-seek compensation stops double-counting
+
+Branch `fix/sprint-backward-seek`, not merged; needs Pryme's live check.
+
+- **Bug:** with backward-seek compensation On, seeking forward 20 minutes and back to the same spot
+  turned a 10-minute sprint into ~30 minutes (TODO since 2026-08-11).
+- **Fix:** new `sprint_ledger.py` (`HeardLedger`) keeps the audio the sprint has actually played; a
+  backward jump adds only the heard part of what it jumps over, and a forward jump back over it takes
+  that off again. Details: NOTES.md 2026-12-29.
+- **Test:** `tests/test_sprint_ledger.py`. The setting still defaults Off.
+
 ## Session Summary — 2026-12-29 Session 5 — a tag search takes `_` and `%` literally
 
 Branch `fix/tag-search-wildcards`, merged to `main`.

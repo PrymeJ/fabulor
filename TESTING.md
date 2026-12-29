@@ -1718,18 +1718,20 @@ Test against both an embedded-M4B/CUE book AND a multi-file (VT) book.
       the button synchronously — the panel-open-only sync path alone is not enough, since it never
       re-runs on a disarm that happens while the panel is already open)
 
-### Backward-seek compensation (added 2026-08-11, config-gated, default Off)
+### Backward-seek compensation (added 2026-08-11, config-gated, default Off; reworked 2026-12-29)
 - [ ] Toggle Off (default) — seeking backward during an active sprint does NOT change the displayed
       remaining time at all
 - [ ] Toggle On — seeking backward visibly extends the remaining time by the rewound distance,
       converted to WALL-CLOCK seconds (at e.g. 2x speed, a 5-second backward seek should add ~5
       seconds to the timer, NOT 10 — regression check for the speed/wall-clock unit-mismatch bug;
       test explicitly at a non-1x speed, the bug was invisible at 1x)
-- [ ] Toggle On, seek forward then seek back to the same spot — KNOWN GAP, not fixed: this currently
-      still inflates the sprint duration by the full backward distance with no credit for the earlier
-      free forward seek (a 10-min sprint, +20min forward, -20min back, becomes a ~30-min sprint).
-      This is why the setting defaults Off — do not treat this as a regression, it's the documented
-      reason the toggle exists. See NOTES.md 2026-08-11 and TODO.md.
+- [ ] Toggle On, seek forward 20 minutes then straight back to the same spot — the remaining time
+      does NOT change (fixed 2026-12-29; before, a 10-min sprint became ~30 min). If a few seconds
+      played before coming back, only those seconds are added
+- [ ] Toggle On, rewind 30s, then seek forward 30s again without listening — the 30s added by the
+      rewind is taken off again
+- [ ] Toggle On, rewind further back than the sprint has played (e.g. 2 min into a sprint, rewind
+      5 min) — only the 2 min played during the sprint are added
 - [ ] Setting persists after relaunch
 
 ### Book switch cancels an active sprint (added 2026-08-11)

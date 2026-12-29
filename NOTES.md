@@ -1,3 +1,33 @@
+## 2026-12-29 — Listening Sprint: backward-seek compensation credits only audio the sprint played
+
+Closes the gap recorded in the 2026-08-11 entry ("Backward compensation's remaining structural gap").
+The tick-to-tick `_last_known_pos` diff credited every backward move in full, so a forward seek
+followed by a seek back credited the whole distance even though none of it had been heard.
+
+**Model.** `sprint_ledger.HeardLedger` keeps the ranges of audio the sprint has actually played
+(global seconds, merged). Each 200ms tick is classified:
+- **playback:** forward, not paused, and no further than `dt * speed + PLAYBACK_SLACK_S` (1.0s). Its
+  range is added to the heard ranges. Using the tick's real `dt` keeps a late tick (a ~0.4s restyle
+  stall) counted as playback.
+- **backward jump:** returns the heard part of the span jumped over (positive: audio to hear again).
+- **forward jump:** returns minus the heard part of the span jumped over (re-listening skipped after
+  all, so the debt is paid back).
+
+`SprintPanel` keeps `_rewind_credit_s` (wall-clock, never below 0) and adds its change to
+`_sprint_duration_s`, still dividing audio seconds by speed (the 2026-08-11 unit fix). Effects: forward
+20 minutes and back adds nothing (or just what played in between); rewinding past the sprint's start
+adds only what the sprint played; seeking forward over rewound audio takes the extension off again.
+The ledger records every tick whatever the setting, so turning it On mid-sprint starts from what was
+really played; EOC mode still ignores it. Small backward jitter now credits only heard audio, which it
+always is during playback, so nothing changes there.
+
+**Removed:** the temporary `SPRINT-REWIND-TRACE` warning (its VT-boundary question was answered on
+2026-08-11, and a false backward reading can no longer credit unheard audio). A `logger.debug` line
+replaces it. The setting still defaults Off: whether to turn it on by default is Pryme's call after a
+live check (TESTING.md, "Backward-seek compensation").
+
+**Tests:** `tests/test_sprint_ledger.py` (13, pure logic). Not yet live-verified.
+
 ## 2026-12-29 — Themes tab blur: the chapter hint vanished while held (`render()` and graphics effects)
 
 **Background.** Settings' Themes tab had no blur over the player controls, because the normal grab

@@ -849,6 +849,7 @@ src/fabulor/
 ├── library_controller.py     # Library logic, scan wiring, apply_library_state, _set_bg_suppressed
 ├── settings_controller.py    # Settings logic (dynamic binding)
 ├── session_recorder.py       # SessionRecorder — session open/pause/resume/close, checkpoint, furthest-pos tracking
+├── sprint_ledger.py          # HeardLedger — audio a Listening Sprint has actually played, for backward-seek compensation (pure, no Qt)
 ├── book_switch.py            # BookSwitchState — single authority for the book-switch transition lifecycle (phase, deadzone, pre-switch captures, deferred flags)
 ├── media_controls.py         # MediaControls: earbud gestures and media keys over MPRIS (QtDBus); started from main.py only
 ├── shortcuts.py              # ShortcutDispatcher — data-driven global key bindings (Action enum, Binding table, declarative per-binding spam-guards); wired in MainWindow.keyPressEvent. See KEYBINDINGS.md
