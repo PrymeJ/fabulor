@@ -666,13 +666,6 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
   handling, rather than warranting its own dedicated pass.
 
 ### Cover/metadata scan gaps (batch logged 2026-09-17, need reproduction)
-- [2026-11-18] SMALL, not urgent: `db.py`'s path-prefix queries (`restore_books_under_path`,
-  `remove_scan_location`, `get_visible_book_paths_under`, and the one at ~line 590) match with
-  `path LIKE (prefix + '/%')`. The separator is right, but `_` in `LIKE` matches any single
-  character, so a location or folder name containing `_` also matches siblings that differ only at
-  that position (`/a/Book_1/%` matches `/a/BookX1/...`). Rare in practice. Fix: `substr(path, 1,
-  len) = prefix` or `LIKE ... ESCAPE`. Found while writing the book-identity spec, whose own new SQL
-  avoids `LIKE` (spec 4.4).
 - [2026-12-23, after 2026-12-30] **Delete `fabulorenv-conda/`** (the old conda venv, kept for
   rollback) if the system-Python venv has caused no problems by then: `rm -rf fabulorenv-conda`.
   Pryme's call; the rebuild itself is in TODO_ARCHIVE.md.
@@ -681,7 +674,9 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
   2026-12-22 such books are skipped with a `[SCAN-SKIP]` warning instead of failing: a book folder
   with such a name (skipped in Phase 1, counted in `skipped_dirs`) and a multi-file book with such
   audio names. A Latin-1 cover image and a single-file book with a Latin-1 audio name are indexed
-  normally (`0e18964`). Before that, one such folder made the scan's final write raise: nothing was
+  normally (`0e18964`), but such a single-file book can't be played (found 2026-12-29): python-mpv's
+  `play()` encodes the path as strict UTF-8 and raises; `os.fsencode` bytes given to mpv's
+  `loadfile` do play. Before that, one such folder made the scan's final write raise: nothing was
   saved and `finished` was never emitted, so no later scan could start (confirmed by Pryme; every
   scan now finishes, reporting "Scan failed." on an unexpected exception). Full support would store
   such paths as `os.fsencode` bytes, touching every path column. Rare on a drive written from

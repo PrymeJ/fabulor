@@ -5,6 +5,18 @@ list scannable. Kept, not deleted, per the project's normal practice of not thro
 that isn't fully duplicated in NOTES.md/SESSION.md/a commit message. Order is the same relative
 order these entries had in TODO.md before the split (2026-07-30).
 
+- [2026-12-29, DONE] Location queries matched other locations' books. The four queries now compare
+  the exact prefix (`_UNDER_SQL` in `db.py`), pinned by `tests/test_location_prefix.py`. It was wider
+  than the entry says: `LIKE` also ignores ASCII letter case, so removing `/a/Book_1` hid the books of
+  `/a/book_1` as well as `/a/BookX1`. The entry as it stood:
+  - [2026-11-18] SMALL, not urgent: `db.py`'s path-prefix queries (`restore_books_under_path`,
+    `remove_scan_location`, `get_visible_book_paths_under`, and the one at ~line 590) match with
+    `path LIKE (prefix + '/%')`. The separator is right, but `_` in `LIKE` matches any single
+    character, so a location or folder name containing `_` also matches siblings that differ only at
+    that position (`/a/Book_1/%` matches `/a/BookX1/...`). Rare in practice. Fix: `substr(path, 1,
+    len) = prefix` or `LIKE ... ESCAPE`. Found while writing the book-identity spec, whose own new SQL
+    avoids `LIKE` (spec 4.4).
+
 - [2026-12-29, DONE] Carousel blur after the playing book is removed. The entry as it stood:
   - [2026-09-17] BUG, visual, minor: the no-book carousel's blur shows half-static/half-scrolling
     when the currently-active book is deleted. **Reproduced and fixed 2026-12-28 (`cc228c9`),
