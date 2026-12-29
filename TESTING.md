@@ -13,6 +13,11 @@ the position, `current-ao` and the action. **In normal use there should be none.
 - [ ] The same, but pick another book while the banner shows (one in mono or another sample rate too):
       the window pauses for 1.4 s at most, and the new book is ready at its own position once the
       output is back.
+- [ ] Then pick a second book while the first one still waits: only the second comes back, paused, at its
+      own position.
+- [ ] Fabulor started while WirePlumber is stopped: the banner shows; after `start` the last book is there,
+      paused, at its position, and **no sound starts by itself**. Play works.
+- [ ] The same, with Play pressed during the banner: it starts playing once the output is back.
 - [ ] Multi-file book: after a recovery, Next/Prev across files and Undo land where they should.
 - [ ] Suspend and resume, playing and paused.
 - [ ] Bluetooth headphones connected and disconnected while playing.

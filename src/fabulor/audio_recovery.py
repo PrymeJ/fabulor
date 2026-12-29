@@ -150,16 +150,14 @@ class AudioRecovery(QObject):
     # --- A dropped book ---------------------------------------------------------------------
 
     def take_dropped_book(self, book_id, pos, playing):
-        """mpv unloaded ``book_id`` because its output failed. Returns False if this isn't
-        ours: the book's output had never opened, so it isn't a loaded book that lost it."""
-        ours = self.state == RELOADING and self.book_id == book_id
-        if not ours and not self._player.output_was_open:
-            return False
-        if ours:
-            self.wait_state["playing"] = playing
-            self._log("the reload lost its output")
-            self._failed_try()
-            return True
+        """mpv unloaded ``book_id`` because its output failed, or never opened."""
+        if self.kind == DROPPED and self.book_id == book_id:
+            # Ours already. Counting from 0 again here would retry for ever.
+            if self.state == RELOADING:
+                self.wait_state["playing"] = playing
+                self._log("the reload lost its output")
+                self._failed_try()
+            return                           # else a reload given up on failed late
         # An ao-reload whose output went away under it arrives here too: keep its count.
         if self.kind != FROZEN or self.state == GAVE_UP:
             self._tries = 0
@@ -170,7 +168,6 @@ class AudioRecovery(QObject):
         self._host.audio_pause_session(self._detector.moved_at)
         self._log(f"DETECTED dropped book (playing={playing}): checking for an output")
         self._start_check()
-        return True
 
     def forget_reload(self):
         """The reload failed for another reason (a missing or broken file): not ours."""

@@ -216,7 +216,7 @@ class Player(QObject):
         # Sound output (audio_recovery.py). _file_open: mpv has this book's file open (False
         # from load_book until file-loaded, and after any error end-file). _output_dropped:
         # mpv unloaded it because its output failed; until the next load_book nothing can
-        # seek. output_was_open: this load reached a working output.
+        # seek. output_was_open: this load reached a working output (a reload has worked).
         self._file_open: bool = False
         self._output_dropped: bool = False
         self.output_was_open: bool = False

@@ -2960,28 +2960,29 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
     # --- Sound output recovery (audio_recovery.py) --------------------------------------------
 
     def _take_dropped_book(self, reason, book_id):
-        """A loaded book mpv unloaded because its sound output failed: hold its position and
-        reload it once there is an output. False for every other failure (a missing or broken
-        file, a book whose output never opened), which goes through the usual check."""
+        """A book mpv dropped because its sound output failed, whether or not it had ever
+        opened: hold its position and reload it once there is an output. False for every
+        other failure (a missing or broken file), which goes through the usual check."""
         rec = self.audio_recovery
         if reason != self.player.AUDIO_OUTPUT_FAILED:
             if rec.holds_dropped_book:
                 rec.forget_reload()
             return False
-        if not rec.holds_dropped_book and self._waiting_state_for(book_id) is not None:
+        if (not rec.holds_dropped_book and self._reload_pending is None
+                and self._waiting_state_for(book_id) is not None):
             return False                         # a failed open is already being resolved
         # Where the book was: a seek that was on its way, else the exact position (the saved
-        # one can be 0.1% of the book behind), else the saved one.
+        # one can be 0.1% of the book behind), else the saved one. A book that never got
+        # ready has only the stored one: the player is still at its file's start.
         pos = self.player._failed_seek_target
-        if pos is None and self._position_trusted():
+        if pos is None and self._load_pos_known and self._position_trusted():
             pos = self.player.time_pos
         if not pos:
             pos = self._last_saved_pos if self._load_pos_known else self._stored_position(book_id)
         pos = self._in_stored_layout(pos)
         playing = (self._reload_pending["playing"] if self._reload_pending is not None
                    else self._playing_at_failure())
-        if not rec.take_dropped_book(book_id, pos, playing):
-            return False
+        rec.take_dropped_book(book_id, pos, playing)
         self.player._failed_seek_target = None
         self._reload_pending = None
         if rec.holds_dropped_book:               # else it gave up, and let go of the position

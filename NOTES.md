@@ -48,8 +48,13 @@ core for 30 s, and every ordinary mpv call blocks behind it, `terminate()` inclu
   shared `open_check`, so a file that is gone takes the usual missing-file path. Three tries, then
   "No sound. Restart Fabulor.". Without `pactl` both kinds go straight to that banner: the reload opens
   an output too.
-- A dropped book is taken only if its output had opened (`output_was_open`): a corrupt or missing file
-  never enters the retries.
+- Every book mpv drops with the output failure is taken, whether or not its output had ever opened. At
+  first only books that had one were, so after a launch with no output, or a second pick during the
+  wait, Play did nothing even once the output was back (`main` too). Such a book comes back paused
+  unless Play was pressed, at its stored position: the player is still at its file's start. A corrupt
+  or missing file fails with another reason and never enters the retries.
+- A failure that arrives after its reload was already given up on doesn't count again, or the three
+  tries would never end.
 - A paused book isn't touched. After a WirePlumber restart its first Play is silent for about 2 s.
 - The frozen span is taken off the listening time (`SessionRecorder.pause(at)`).
 - `Player.position_known` (a file open and a known length) now gates every save of the position.
@@ -61,7 +66,7 @@ core for 30 s, and every ordinary mpv call blocks behind it, `terminate()` inclu
 sample rate and channel count, so such a pick, and Restart at the end, never blocked. Another format
 makes mpv open a new output, and that blocked the window for 30 s, on `main` too
 (`_restore_position` sets the speed behind it). So did Next into a file of another format in a
-multi-file book. Every load and cross-file seek is now watched. The picked book is usually taken as
+multi-file book. Every load and cross-file seek is now watched. The picked book is taken as
 dropped: it waits with the banner and then comes back at its own saved position, playing if Play was
 pressed meanwhile. A book without chapters still blocks for up to about 1.4 s, once: reading its
 chapter list (`Player.chapter_list`) asks mpv directly.

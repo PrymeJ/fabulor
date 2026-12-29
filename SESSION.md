@@ -9,6 +9,8 @@ Branch `fix/audio-output-recovery`; **not live-tested yet, not merged**.
 - **Follow-up:** picking a book in another sample rate or channel count while there was no output froze
   the window for 30 s (`main` too). Every book load now has the same protection. Without `pactl` a
   dropped book is no longer reloaded either.
+- **Second follow-up:** a book whose output never opened (Fabulor started, or a second book picked, with no
+  output) now waits and comes back too, paused unless Play was pressed.
 - **Also:** a position is never saved without an open file of known length, and frozen time isn't
   counted as listening.
 - **New dependency:** `pactl` (README). Without it the "Restart Fabulor" banner shows instead.

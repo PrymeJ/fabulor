@@ -959,6 +959,7 @@ isolation.
 
 ### Volume / transport UI
 - [2026-11-16] Play silently does nothing after the audio server restarts — fixed, live test pending; chapter slider pinned at full still unexplained
+- [2026-12-29] A reloaded single MP3 can stay paused when it should play (rare race)
 - [2026-12-29] A book whose file can't be read for a moment loses its position
 - [2026-12-28] Earbud gestures: done on Linux; a Windows version and two small extras left
 - [2026-12-25] Mini player: fold the window to a small strip — feature, low priority, not started
@@ -1030,15 +1031,21 @@ isolation.
   - **A Listening Sprint runs on while the sound is gone.** It counts wall-clock time, so one that
     ends then is saved as completed (`sprint_sessions`) though nothing played. Same for the Sleep
     timer, which saves nothing. Left as they are on purpose (Pryme).
-  - **A book whose output never opened isn't retried.** Launching Fabulor with no output, or picking a
-    second book while a first one waits for the output: "Failed to load…", and Play does nothing even
-    after the output is back (same on `main`; the position is kept). The recovery only takes books
-    that had an output, as agreed for corrupt and missing files. Idea: take any book mpv dropped for
-    an output failure, which still leaves those files out. Needs Pryme's OK.
   - **The window can freeze while PipeWire itself is down**, before and after the fix: mpv tries to
     reopen its output on its own and waits for the server; the UI blocks on its next mpv call.
     Measured as long as the downtime, and 30 s in one run where the server didn't return until the
     window was free again. The fix covers only the output openings Fabulor starts.
+
+- **[2026-12-29] A reloaded single MP3 can stay paused when it should play.** An old race, from before
+  the audio recovery work. When a failed open or seek reloads an MP3 saved more than 60 s in,
+  `_restore_position`'s own stop-and-load remembers the pause state it read at that moment, and its
+  file-loaded handler (`Player._on_file_loaded`) applies it on mpv's thread, over the unpause from
+  `_reload_succeeded`. `_resume_session_when_playing` unpauses again, but stops polling once it has seen
+  the book playing. Likely order, not traced: it looks between those two.
+  Seen only with random 0-0.3 s delays added around those steps, in
+  `test_a_single_mp3_restored_past_60s_comes_back_playing_at_the_target`: 2 of 24 runs at `ad049db`,
+  3 of 23 at `082ed24`; without the delays none in 15. Pressing Play works around it. Idea: let the
+  reload's play state be set in one place, after the stop-and-load has finished.
 
 - **[2026-12-29] A book whose file can't be read for a moment loses its position.** Found while
   testing the above, and not part of it: the playing book's only file was overwritten with zeros, the

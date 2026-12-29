@@ -266,7 +266,7 @@ def test_frozen_without_pactl_goes_straight_to_the_banner():
 def test_a_dropped_book_isnt_reloaded_without_pactl():
     """The reload opens an output too, so it needs the check as much as ao-reload does."""
     r = Rig(UNKNOWN)
-    assert r.rec.take_dropped_book(7, 152.0, True)
+    r.rec.take_dropped_book(7, 152.0, True)
     r.run(30)
     assert r.reloads == [] and r.rec.state == ar.GAVE_UP
     assert r.banner == ar.TEXT_NO_SOUND and r.did[-1] == "gave up" and r.rec.pos == 152.0
@@ -301,17 +301,38 @@ def test_a_late_check_result_is_ignored_after_cancel():
 def test_dropped_book_reloads_where_it_was_and_as_it_was(playing):
     r = Rig(NO_OUTPUT, NO_OUTPUT, READY)
     r.moving = False
-    assert r.rec.take_dropped_book(7, 152.0, playing)
+    r.rec.take_dropped_book(7, 152.0, playing)
     assert r.rec.holds_dropped_book and r.reloads == [] and r.banner == ar.TEXT_WAITING
     r.run(4)
     assert r.reloads == [(152.0, playing)] and r.rec.state == ar.IDLE and r.banner is None
 
 
-def test_a_book_whose_output_never_opened_is_not_taken():
-    r = Rig()
+def test_a_book_whose_output_never_opened_waits_too():
+    """Launched, or picked, while there was no output (Pryme, 2026-12-29)."""
+    r = Rig(NO_OUTPUT)
     r.output_was_open = False
-    assert not r.rec.take_dropped_book(7, 152.0, True)
-    assert r.rec.state == ar.IDLE and r.reloads == []
+    r.rec.take_dropped_book(7, 152.0, False)
+    r.run(30)
+    assert r.reloads == [] and r.banner == ar.TEXT_WAITING
+    r.answers = [READY]
+    r.run(7)
+    assert r.reloads == [(152.0, False)] and r.rec.state == ar.RELOADING
+    r.output_was_open = True
+    r.run(1)
+    assert r.rec.state == ar.IDLE and r.banner is None
+
+
+@pytest.mark.parametrize("opened", [True, False])
+def test_a_late_failure_of_a_given_up_reload_doesnt_start_the_count_again(opened):
+    """A reload timed out, and its failure came in afterwards: still three tries in all."""
+    r = Rig()
+    r.reload_works, r.output_was_open = False, opened
+    r.rec.take_dropped_book(7, 152.0, True)
+    for _ in range(20):
+        r.run(16)                            # past RELOAD_S
+        r.rec.take_dropped_book(7, 0.0, True)
+    assert [p for p, _ in r.reloads] == [152.0] * 3
+    assert r.rec.state == ar.GAVE_UP and r.banner == ar.TEXT_NO_SOUND
 
 
 def test_dropped_book_gives_up_after_three_reloads_and_play_tries_again():
@@ -331,7 +352,7 @@ def test_a_reload_that_loses_its_output_again_counts_as_a_try():
     r.rec.take_dropped_book(7, 152.0, True)
     r.output_was_open = False
     for _ in range(3):
-        assert r.rec.take_dropped_book(7, 0.0, True)
+        r.rec.take_dropped_book(7, 0.0, True)
         r.run(1.4)
     assert [p for p, _ in r.reloads] == [152.0] * 3 and r.rec.state == ar.GAVE_UP
 
@@ -540,6 +561,29 @@ def test_dropped_book_position(seek, time_pos, expected):
     mw._playing_at_failure = lambda: False
     assert mw._take_dropped_book(Player.AUDIO_OUTPUT_FAILED, 7) is True
     mw.audio_recovery.take_dropped_book.assert_called_once_with(7, expected, False)
+
+
+@pytest.mark.parametrize("time_pos", [None, 0.0, 0.025])
+def test_a_book_that_never_got_ready_keeps_its_stored_position(time_pos):
+    """A launch with no output: the player is at the file's start (an MP3's isn't exactly 0)."""
+    mw = window("_take_dropped_book", time_pos=time_pos)
+    mw.audio_recovery.holds_dropped_book = False
+    mw._load_pos_known, mw._stored_position = False, lambda book_id: 150.0
+    mw._playing_at_failure = lambda: False
+    assert mw._take_dropped_book(Player.AUDIO_OUTPUT_FAILED, 7) is True
+    mw.audio_recovery.take_dropped_book.assert_called_once_with(7, 150.0, False)
+
+
+def test_a_reload_after_a_relink_is_taken_but_a_running_check_is_left_alone():
+    mw = window("_take_dropped_book", _failed_seek_target=60.0)
+    mw.audio_recovery.holds_dropped_book = False
+    mw._waiting_state_for = lambda book_id: {"playing": True}
+    assert mw._take_dropped_book(Player.AUDIO_OUTPUT_FAILED, 7) is False
+    mw.audio_recovery.take_dropped_book.assert_not_called()
+    mw._reload_pending = {"book_id": 7, "playing": True}
+    assert mw._take_dropped_book(Player.AUDIO_OUTPUT_FAILED, 7) is True
+    mw.audio_recovery.take_dropped_book.assert_called_once_with(7, 60.0, True)
+    assert mw._reload_pending is None
 
 
 @pytest.mark.parametrize("result", [open_check.OK, open_check.MISSING])

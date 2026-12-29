@@ -609,7 +609,10 @@ reopens it), calls `Player.watch_output_open` first, which frees mpv if it gets 
 mpv: extend the running one, never start a second. (Not `_advance_or_finish`: it runs on mpv's thread,
 and a frozen book never reaches a file's end.) New property writes in `Player` that can run during a
 watch go through `_set_mpv`, not `self.instance.x = …`. And a position may be saved only while
-`Player.position_known`. NOTES.md, 2026-12-29; pinned by `tests/test_audio_recovery.py`.
+`Player.position_known`. `AudioRecovery` takes every book mpv dropped with
+`Player.AUDIO_OUTPUT_FAILED`, also one whose output never opened (a launch, a pick); any other failure
+goes the usual way. It comes back playing only if Play was pressed: a launch must never start sound by
+itself. NOTES.md, 2026-12-29; pinned by `tests/test_audio_recovery.py`.
 
 ### DO NOT set `_virtual_timeline` for CUE books
 CUE mode is indicated solely by `_chapter_list` being non-`None` with `_virtual_timeline` remaining `None`. Setting `_virtual_timeline` would activate VT file-switching machinery on a single-file book.
