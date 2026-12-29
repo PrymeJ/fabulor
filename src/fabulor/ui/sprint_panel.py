@@ -6,6 +6,7 @@ from PySide6.QtCore import Qt, QEvent, QRect, QRegularExpression, Signal, QTimer
 from PySide6.QtGui import QRegularExpressionValidator, QColor
 from ..themes import preset_ramp_rgb, ramp_text_colors, safe_ramp_hover_factor
 from ..player import _CHAPTER_WALK_TOLERANCE
+from ..sprint_ledger import HeardLedger
 from mpv import ShutdownError
 from .line_edit_dragfix import DragSafeLineEdit
 from .ramp_highlight_fade import RampHighlightFade
@@ -97,10 +98,14 @@ class SprintPanel(QWidget):
         # transition, not every 200ms tick. Reset on unpause and on every
         # disarm path via disable_sprint() (see its own comment).
         self._grace_warning_active = False
-        # pos value from the previous update_sprint_state tick, for backward-seek
-        # detection (Pass 3). Reset to None on arm and disarm so a stale pre-arm/
-        # post-disarm position is never diffed against the next sprint's first tick.
-        self._last_known_pos = None
+        # The audio that counts as heard (everything before the sprint's start, plus what
+        # it has played), for backward-seek compensation
+        # (see sprint_ledger.py). Reset on arm and disarm so a previous sprint's ranges
+        # and last position never carry into the next one. _rewind_credit_s is the
+        # compensation currently added to _sprint_duration_s, in WALL-CLOCK seconds,
+        # never below 0.
+        self._heard = HeardLedger()
+        self._rewind_credit_s = 0.0
         # True while "Sprint failed"/"Sprint completed" is showing — update_sprint_state
         # must not touch display_text_updated during this window, or its own per-tick emit
         # would stomp the message back to "" almost immediately. Same shape as sleep's
@@ -114,13 +119,12 @@ class SprintPanel(QWidget):
         self._grace_percentage = self.config.get_sprint_grace_percentage()
         self._grace_fixed_s = self.config.get_sprint_grace_fixed_s()
         self._grace_custom_s = self.config.get_sprint_grace_custom_s()
-        # Backward-seek compensation (Pass 3 gated behind a setting, default Off,
-        # 2026-08-11): the pure tick-to-tick _last_known_pos diff cannot tell a
-        # genuine rewind from "seeked forward then came back" — the latter reads
-        # as a large backward jump relative to the elevated post-forward-seek
-        # position, even though net audio progress is zero. Confirmed live: a
-        # 10-minute sprint, seek forward 20 minutes, seek back to the same spot,
-        # became a 30-minute sprint. Off by default until that's fixed properly.
+        # Backward-seek compensation (Pass 3, behind a setting, default On since
+        # 2026-12-29). The first version diffed each tick against the previous one and
+        # could not tell a genuine rewind from "seeked forward then came back": a
+        # 10-minute sprint, seek forward 20 minutes, seek back to the same spot, became
+        # a 30-minute sprint, so the setting was Off by default from 2026-08-11. Fixed
+        # 2026-12-29 by not crediting audio that was only skipped over (HeardLedger).
         self._backward_compensation = self.config.get_sprint_backward_seek_compensation()
         # Shared with app.py's _INDICATOR_DISMISS_MS — how long "Sprint failed"/
         # "Sprint completed" show in the indicator zone before clearing.
@@ -232,7 +236,7 @@ class SprintPanel(QWidget):
         backward_layout = QHBoxLayout()
         backward_layout.setSpacing(5)
         self._backward_compensation_btns = {}
-        for enabled, text in [(False, "Off"), (True, "On")]:
+        for enabled, text in [(True, "On"), (False, "Off")]:
             btn = QPushButton(text)
             btn.setObjectName("pattern_button")
             btn.clicked.connect(lambda _, e=enabled: self._set_backward_compensation(e))
@@ -646,7 +650,8 @@ class SprintPanel(QWidget):
         self._grace_pool_s = self._resolve_grace_pool(self._sprint_duration_s)
         self._sprint_paused_at = None
         self._grace_used_s = 0.0
-        self._last_known_pos = None
+        self._heard.reset()
+        self._rewind_credit_s = 0.0
         # time.time(), NOT time.monotonic() — update_sprint_state's current_time
         # parameter comes from app.py's _sync_playback_state, which is always
         # time.time()-based (matches sleep_timer.py's own _sleep_timer_end_time
@@ -692,7 +697,8 @@ class SprintPanel(QWidget):
         self._grace_pool_s = self._resolve_grace_pool(self._sprint_duration_s)
         self._sprint_paused_at = None
         self._grace_used_s = 0.0
-        self._last_known_pos = None
+        self._heard.reset()
+        self._rewind_credit_s = 0.0
         self._sprint_start_time = time.time()
         self._sprint_active = True
         if self.player:
@@ -747,7 +753,8 @@ class SprintPanel(QWidget):
         self._sprint_paused_at = None
         self._grace_pool_s = None
         self._grace_used_s = 0.0
-        self._last_known_pos = None
+        self._heard.reset()
+        self._rewind_credit_s = 0.0
         self._sprint_mode = None
         self._sprint_eoc_anchor = None
         self.player.user_seek_pending = False
@@ -796,50 +803,36 @@ class SprintPanel(QWidget):
         if self._cancel_message_active:
             return
 
-        # Backward-seek accounting: if pos moved backward since last tick, the
-        # user re-listened to content. _sprint_duration_s and elapsed/remaining
-        # are all WALL-CLOCK seconds (current_time is time.time()) — but the
-        # rewind distance measured via pos is AUDIO-position seconds. These are
-        # different units whenever speed != 1.0: rewinding 40s of audio at 8x
-        # only costs 5s of the user's actual wall-clock time to re-listen to.
-        # Divide by speed to convert the audio-distance penalty into the
-        # wall-clock unit _sprint_duration_s is measured in. Confirmed live
-        # 2026-08-11: adding the raw (unconverted) audio delta made an 8x-speed
-        # 5s backward seek add 40s to the sprint duration instead of 5s — an
-        # 8x-inflated penalty, not the reported "doubling" it first looked like.
-        # Counted regardless of pause state (a backward seek while paused is
-        # still a backward seek; the grace pool drains independently of this).
+        # Backward-seek accounting: the sprint is extended by the audio the user will
+        # hear a second time. HeardLedger keeps the audio heard before and during the
+        # sprint and returns, per tick, how much of it a jump crossed: positive
+        # for a backward jump, negative for a forward jump back over it. Seeking forward
+        # then back crosses only unheard audio and changes nothing (the 2026-08-11 bug:
+        # a tick-to-tick diff turned that into a 20-minute extension).
         #
-        # Gated behind _backward_compensation (default Off, config-backed) —
-        # confirmed live 2026-08-11 that a pure tick-to-tick diff cannot tell a
-        # genuine rewind from "seeked forward then came back": a 10-minute
-        # sprint, forward-seek 20 minutes, then back to the same spot, became a
-        # 30-minute sprint even though net audio progress was zero. See
-        # __init__'s _backward_compensation comment. EOC mode ignores backward
-        # seeks entirely — its clock is elapsed wall-time toward a fixed chapter
-        # boundary, not a duration budget that could be "extended" by a rewind.
-        if self._backward_compensation and self._sprint_mode != 'end_of_chapter':
-            if (self._last_known_pos is not None
-                    and pos is not None
-                    and pos < self._last_known_pos):
-                rewind_delta = self._last_known_pos - pos
-                speed = self.player.speed or 1.0
-                self._sprint_duration_s += rewind_delta / speed
-                # TEMPORARY (Pass 3 VT-boundary verification, 2026-08-11): confirms
-                # whether a natural VT file-boundary crossing can present as a false
-                # backward-seek reading here. Remove once verified — see NOTES.md.
-                logger.warning(
-                    f"SPRINT-REWIND-TRACE: pos={pos:.3f} "
-                    f"prev={self._last_known_pos:.3f} "
-                    f"delta={rewind_delta:.3f} speed={speed:.2f} "
-                    f"wall_clock_penalty={rewind_delta / speed:.3f} "
-                    f"new_duration={self._sprint_duration_s:.1f}")
-        # _last_known_pos updates unconditionally on every tick where pos is not
-        # None, regardless of direction AND regardless of the gate above — so
-        # toggling compensation On mid-sprint compares against the immediately
-        # preceding tick, not a stale pre-toggle position.
-        if pos is not None:
-            self._last_known_pos = pos
+        # The ledger returns AUDIO-position seconds; _sprint_duration_s is WALL-CLOCK
+        # seconds (current_time is time.time()). Divide by speed: re-hearing 40s of
+        # audio at 8x costs 5s of the user's time. Confirmed live 2026-08-11 that the
+        # raw audio delta made an 8x-speed 5s backward seek add 40s.
+        # Counted regardless of pause state (a seek while paused is still a seek; the
+        # grace pool drains independently of this).
+        #
+        # The ledger records every tick regardless of the setting, so turning
+        # compensation On mid-sprint starts from what has really been played. Only the
+        # credit is gated. EOC mode ignores it entirely: its clock is elapsed wall-time
+        # toward a fixed chapter boundary, not a duration budget a rewind could extend.
+        speed = self.player.speed or 1.0
+        heard_delta = self._heard.update(current_time, pos, speed, is_paused)
+        if (heard_delta
+                and self._backward_compensation
+                and self._sprint_mode != 'end_of_chapter'):
+            new_credit = max(0.0, self._rewind_credit_s + heard_delta / speed)
+            self._sprint_duration_s += new_credit - self._rewind_credit_s
+            logger.debug(
+                f"sprint rewind credit: pos={pos:.3f} heard_delta={heard_delta:.3f} "
+                f"speed={speed:.2f} credit={self._rewind_credit_s:.1f}->{new_credit:.1f} "
+                f"duration={self._sprint_duration_s:.1f}")
+            self._rewind_credit_s = new_credit
 
         if is_paused:
             if self._sprint_paused_at is None:

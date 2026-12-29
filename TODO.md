@@ -51,6 +51,22 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
     (`paused` True); relinked and past the boundary, no failed open. Not seen again in 12 runs under
     load on the branch and 12 on `main`.
   If one fails again, note the date and what else was running.
+- [2026-12-29] Three more, once each in a full run with 5 test processes at once and `/tmp` (in RAM) close
+  to its quota; all passed when run alone right after:
+  - `test_realapp_open_recovery.py::test_a_book_relinked_in_time_opens_the_window_on_it` and
+    `::test_a_scan_slower_than_the_limit_shows_the_carousel_then_restores`: over their time limits
+    (2.3s against 1.6s, 2.9s against 2.5s).
+  - `test_watch_integration.py::test_a_flagged_book_coming_back_as_a_copy_waits_and_is_re_checked`: one
+    book still in a dict that should have been empty. 3 of 3 passes alone.
+
+### The test run can segfault with the test files in a certain order
+- [2026-12-29] Running these in this order crashes in `test_book_watch.py`'s `pump()`, on `main`
+  (`1df7e6a`) in 4 of 6 runs: `test_panel_settle_resume`, `test_open_recovery`, `test_change_check`,
+  `test_media_controls`, `test_book_detail_tag_chips_keys`, `test_panel_backdrop`,
+  `test_settings_close_hover_guard`, `test_book_watch`, then more files (the crash comes before them). The
+  backtrace is a Qt timer firing (`QTimerInfoList::activateTimers` into `notifyInternal2`), so probably
+  on an object already deleted (not confirmed). None of the first seven alone followed by
+  `test_book_watch` does it (3 runs each). Not known whether the app or only a test leaves the timer behind.
 
 ### A hovered Speed or Next button flickers when Settings tabs are switched with the keys — not to be fixed now (Pryme)
 - [2026-12-29] With the mouse parked on the Speed or Next button, switching Settings tabs with the
@@ -701,17 +717,6 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
   works invisibly-until-populated, but Series would face the same "empty most of the time" problem
   without an obvious place to hide when unused. Needs feasibility/layout thinking before deciding,
   not just a yes/no.
-
-### Listening Sprint backward-seek compensation doesn't net forward+backward excursions
-- [2026-08-11] The pure tick-to-tick `_last_known_pos` diff in `SprintPanel.update_sprint_state`
-  can't tell a genuine rewind from "seeked forward then came back" — seeking forward 20 minutes then
-  back to the same spot on a 10-minute sprint currently inflates it to ~30 minutes, since the diff
-  has no memory of the position before the forward jump. Needs the detector to track more than one
-  prior sample (e.g. a high-water mark, or the position at each direction change) rather than a
-  single previous-tick value. Deliberately shipped gated behind a config toggle
-  (`sprint_backward_seek_compensation`, default Off) rather than fixed — see NOTES.md 2026-08-11 for
-  the full mechanism and the earlier (already-fixed) wall-clock/audio-position unit-mismatch bug in
-  the same feature.
 
 ### Right-click / theme-restyle performance
 - [2026-08-02] Theme-apply ordering/deferral proposed for book-switch flow stutter (cover-theme on) — directional (A→B stutters, B→A doesn't), root cause not instrumented yet
