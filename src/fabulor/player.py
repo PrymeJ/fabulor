@@ -104,13 +104,25 @@ _LOGICAL_POS_RESYNC_THRESHOLD = 2.5
 # landed; it only needs to cover float noise, not magnitude uncertainty.
 _POST_SETTLE_BACKWARD_TOLERANCE: float = 0.05
 
+def _mpv_path(path):
+    """``path`` as python-mpv can send it: unchanged, or as its raw bytes when the name isn't
+    valid UTF-8 (a Latin-1 name on Linux), which python-mpv's own encoding raises on."""
+    try:
+        path.encode('utf-8')
+    except UnicodeEncodeError:
+        return os.fsencode(path)
+    return path
+
+
 class Player(QObject):
     chapter_changed = Signal(int)
     file_loaded = Signal()
     file_switched = Signal()
     book_ready = Signal()
     load_failed = Signal(str)  # reason string from mpv end-file event
-    _playlist_resolved = Signal(str, str)  # play_target, chapters_file ('' if none)
+    # play_target, chapters_file ('' if none). play_target is `object`, never `str`: Qt's string
+    # conversion replaces the bytes of a name that isn't valid UTF-8 (measured 2026-12-29).
+    _playlist_resolved = Signal(object, str)
 
     def __init__(self, db, config=None):
         super().__init__()
@@ -544,6 +556,8 @@ class Player(QObject):
         except OSError:
             return None
 
+        # Decoded like the text above, so a Latin-1 name in both still matches.
+        audio_stem = os.fsencode(audio_file.stem).decode('utf-8', errors='replace').lower()
         chapters = []
         current_title = ''
         file_validated = False
@@ -558,7 +572,7 @@ class Player(QObject):
                     fname = stripped.split('"')[1]
                 else:
                     fname = stripped.split()[1]
-                if Path(fname).stem.lower() != audio_file.stem.lower():
+                if Path(fname).stem.lower() != audio_stem:
                     return None
                 file_validated = True
                 continue
@@ -762,12 +776,20 @@ class Player(QObject):
                 # VT book: fire book_ready now (Qt thread, VT data ready)
                 logger.debug("[BOOKSWITCH-TRACE] _on_playlist_resolved: emitting book_ready (ungated branch)")
                 self.book_ready.emit()
-            self.instance.play(play_target)
+            self._play_file(play_target)
             if self._start_paused:
                 self.instance.pause = True
         else:
             logger.debug("[BOOKSWITCH-TRACE] _on_playlist_resolved: gated, stashing _held_play")
             self._held_play = (play_target, chapters_file)
+
+    def _play_file(self, path):
+        """instance.play(), which raises on a name that isn't valid UTF-8."""
+        target = _mpv_path(path)
+        if isinstance(target, bytes):
+            self.instance.command('loadfile', target)
+        else:
+            self.instance.play(target)
 
     def ungate_play(self):
         """Call after panel animation finishes (or immediately for non-library loads)."""
@@ -782,7 +804,7 @@ class Player(QObject):
             # VT book: fire book_ready now (Qt thread, VT data ready)
             logger.debug("[BOOKSWITCH-TRACE] ungate_play: emitting book_ready (held-play branch)")
             self.book_ready.emit()
-        self.instance.play(play_target)
+        self._play_file(play_target)
         if self._start_paused:
             self.instance.pause = True
 
@@ -1055,7 +1077,7 @@ class Player(QObject):
         load_path = file_path if file_path is not None else self._play_target
         start_pos = local_pos if local_pos is not None else target_pos
         self.instance.pause = True
-        self.instance.command('loadfile', load_path, 'replace', '0', f'start={start_pos}')
+        self.instance.command('loadfile', _mpv_path(load_path), 'replace', '0', f'start={start_pos}')
 
     def defer_vt_restore(self, pos: float) -> None:
         """Stash a VT restore-on-load target to be issued later by _on_file_loaded's VT

@@ -931,7 +931,7 @@ class ScannerWorker(QObject):
                     if entry.is_dir() and not is_hidden_name(entry.name):
                         # A path SQLite can't store (not valid UTF-8, e.g. a Latin-1 name)
                         # would fail the whole scan's write. Skip just this folder; as a
-                        # skipped dir it never reads as "gone" either. Full support: TODO.md.
+                        # skipped dir it never reads as "gone" either. Accepted: TODO_ARCHIVE.md.
                         try:
                             str(entry).encode('utf-8')
                         except UnicodeEncodeError:
@@ -1291,7 +1291,7 @@ class ScannerWorker(QObject):
                              key=relink.file_order_key)
         if len(audio_files) > 1:
             # A multi-file book stores each file's path in book_files; a name that isn't
-            # valid UTF-8 can't be stored. Skip only this book (full support: TODO.md).
+            # valid UTF-8 can't be stored. Skip only this book (accepted: TODO_ARCHIVE.md).
             try:
                 for af in audio_files:
                     str(af).encode('utf-8')

@@ -669,21 +669,14 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
 - [2026-12-23, after 2026-12-30] **Delete `fabulorenv-conda/`** (the old conda venv, kept for
   rollback) if the system-Python venv has caused no problems by then: `rm -rf fabulorenv-conda`.
   Pryme's call; the rebuild itself is in TODO_ARCHIVE.md.
-- [2026-12-22] Low priority: full support for non-UTF-8 (e.g. Latin-1) file and folder names on
-  Linux. Python reads them as text with surrogate characters and SQLite rejects those. Since
-  2026-12-22 such books are skipped with a `[SCAN-SKIP]` warning instead of failing: a book folder
-  with such a name (skipped in Phase 1, counted in `skipped_dirs`) and a multi-file book with such
-  audio names. A Latin-1 cover image and a single-file book with a Latin-1 audio name are indexed
-  normally (`0e18964`), but such a single-file book can't be played (found 2026-12-29): python-mpv's
-  `play()` encodes the path as strict UTF-8 and raises; `os.fsencode` bytes given to mpv's
-  `loadfile` do play. Before that, one such folder made the scan's final write raise: nothing was
-  saved and `finished` was never emitted, so no later scan could start (confirmed by Pryme; every
-  scan now finishes, reporting "Scan failed." on an unexpected exception). Full support would store
-  such paths as `os.fsencode` bytes, touching every path column. Rare on a drive written from
-  Linux; more likely with files copied from old Windows/FAT media.
 - [2026-09-17] TEST, minor: add a deliberately corrupted image file as a book's cover and confirm
   the app handles it gracefully (no crash, some sane fallback) rather than assuming it does. Not a
   known bug — a gap in test coverage to close.
+- [2026-12-29] SMALL, not urgent: the two tag prefix lookups in `db.py` (`get_paths_for_tag_prefix`,
+  `get_tag_suggestions`) use `LIKE`, so a `_` or `%` typed in a tag matches any character: searching
+  `#sci_f` also finds a tag `sci-fi`. It only shows extra matches. Fix: escape both characters
+  (`LIKE ? ESCAPE`); keep the case-insensitive match. Left out of the location fix of the same day
+  (Pryme).
 
 ### Not-yet-decided small features (batch logged 2026-09-17)
 - [2026-12-25] A screen for `book_copy_candidates` (identity spec section 7: deferred Book
