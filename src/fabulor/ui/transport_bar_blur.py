@@ -505,6 +505,17 @@ class _HoverPaintFilter(QObject):
         return False  # never consume — must not affect real hover/click delivery
 
 
+class _OverlayOpacityEffect(QGraphicsOpacityEffect):
+    """The overlay's fade-in effect. With `skip` on it draws nothing, which keeps the overlay
+    out of its own source while the controls are drawn (_draw_controls), without hiding it."""
+
+    skip = False
+
+    def draw(self, painter):
+        if not self.skip:
+            super().draw(painter)
+
+
 class _RestyleFilter(QObject):
     """Themes tab only: a StyleChange on content_container means a theme was just applied
     (preview, revert or selection), so the drawn blur must be redone."""
@@ -622,7 +633,7 @@ class TransportBarBlurOverlay:
         # Fade-in only (see _FADE_IN_MS). Dismiss (hide_for_panel) sets the
         # opacity effect's own opacity back to 1.0 and tears it down instantly
         # — no animation on the way out.
-        self._opacity_effect = QGraphicsOpacityEffect(self._overlay)
+        self._opacity_effect = _OverlayOpacityEffect(self._overlay)
         self._opacity_effect.setOpacity(1.0)
         self._overlay.setGraphicsEffect(self._opacity_effect)
         self._fade_in_anim = QPropertyAnimation(self._opacity_effect, b"opacity")
@@ -1415,6 +1426,8 @@ class TransportBarBlurOverlay:
             if btn_rect.intersects(local):
                 self._paint_button_pressed(btn)
 
+        if self._drawn_mode:
+            self._repaint_hint_on_new_picture()
         # Re-apply the chapter-preview label's box+text for the same reason
         # (2026-08-17) — not hover/pressed-state driven, so not covered by
         # either loop above; checked independently against its own rect.
@@ -1543,6 +1556,7 @@ class TransportBarBlurOverlay:
         self._bounding_rect = rect
         blurred = self._capture(rect)
         self._overlay.setPixmap(blurred)
+        self._repaint_hint_on_new_picture()
         if moved:
             self._overlay.setGeometry(rect)
         if moved or self._drawn_mode:
@@ -1952,6 +1966,18 @@ class TransportBarBlurOverlay:
         longer than a quick hover would."""
         self._paint_button_fill(button, 'accent_dark')
 
+    def _repaint_hint_on_new_picture(self) -> None:
+        """The overlay's whole picture was just replaced, so the memo's "already painted" no
+        longer holds. A hidden hint is simply absent from the new picture: recorded as such,
+        because painting "hidden" would capture its area again."""
+        mw = self.main_window
+        text = mw.chapter_preview_label.text()
+        if mw.preview_opacity.opacity() <= 0.001 or not text:
+            self._preview_paint_memo = (text, 0.0)
+        else:
+            self._preview_paint_memo = None
+            self._paint_preview_label()
+
     def _paint_preview_label(self) -> None:
         """Redraw chapter_preview_label's real box+text on top of the frost,
         clipped to the panel-covered PORTION of its rect only (2026-08-17).
@@ -2304,43 +2330,51 @@ class TransportBarBlurOverlay:
         """The blurred picture of `rect` (content_container space), from the current source."""
         return self._draw_and_blur(rect) if self._drawn_mode else self._grab_and_blur(rect)
 
-    def _draw_and_blur(self, rect: QRect, skip_if_unchanged: bool = False) -> QPixmap | None:
-        """Drawn mode's source: main_window's own background (color or gradient), then
-        content_container's children over it, the theme's background image included
-        (visual_area paints it). The result is opaque, so no sharp control shows through.
-        Hides nothing. None when `skip_if_unchanged` and nothing differs from the last draw.
+    def _draw_controls(self, area: QRect) -> QPixmap:
+        """`area` (content_container space) drawn, not photographed: main_window's own
+        background (color or gradient), then content_container's children over it, the
+        theme's background image included (visual_area paints it). Opaque, so no sharp
+        control shows through the blur. Hides nothing.
 
-        Children one by one, because the overlay is one of them: drawing it would blur the
-        blur again on every pass."""
-        t0 = time.perf_counter()
-        pad = int(_BLUR_RADIUS * 4)
-        area = rect.adjusted(-pad, -pad, pad, pad)
+        The children come from content_container.grab(), not render(). render() paints
+        through a shared painter, and there Qt puts a widget with a graphics effect at twice
+        its offset (opacity exactly 1) or, when that widget is the render's root, drops it (blur,
+        opacity below 1): the chapter hint and visual_area were lost that way. grab() is the
+        path the photograph takes, and gets both right. It would fill the gaps between the
+        controls with the palette's opaque window color; WA_NoSystemBackground leaves them
+        transparent. The overlay is one of the children and leaves itself out
+        (_OverlayOpacityEffect)."""
         ancestor = self._common_ancestor
-        dpr = self.main_window.devicePixelRatioF()
-        src = QPixmap(area.size() * dpr)
-        src.setDevicePixelRatio(dpr)
-        src.fill(Qt.GlobalColor.transparent)
         # Drawing sends real Paint events to the tracked widgets: ours, not a change.
         suppressed_before = self._grab_suppress_until
         self._grab_suppress_until = float('inf')
-        painter = QPainter(src)
+        had_attribute = ancestor.testAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
+        ancestor.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
+        self._opacity_effect.skip = True
         try:
+            controls = ancestor.grab(area)
+            src = QPixmap(controls.size())
+            src.setDevicePixelRatio(controls.devicePixelRatio())
+            src.fill(Qt.GlobalColor.transparent)
             area_mw = area.translated(ancestor.mapTo(self.main_window, QPoint(0, 0)))
+            painter = QPainter(src)
             self.main_window.render(painter, QPoint(0, 0), QRegion(area_mw),
                                     QWidget.RenderFlag.DrawWindowBackground)
-            for child in ancestor.children():       # in stacking order
-                if (not isinstance(child, QWidget) or child is self._overlay
-                        or child.isHidden()):
-                    continue
-                part = child.geometry().intersected(area)
-                if part.isEmpty():
-                    continue
-                child.render(painter, part.topLeft() - area.topLeft(),
-                             QRegion(part.translated(-child.pos())),
-                             QWidget.RenderFlag.DrawChildren)
-        finally:
+            painter.drawPixmap(0, 0, controls)
             painter.end()
+        finally:
+            self._opacity_effect.skip = False
+            ancestor.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, had_attribute)
             self._grab_suppress_until = suppressed_before
+        return src
+
+    def _draw_and_blur(self, rect: QRect, skip_if_unchanged: bool = False) -> QPixmap | None:
+        """Drawn mode's _grab_and_blur. None when `skip_if_unchanged` and nothing differs from
+        the last draw."""
+        t0 = time.perf_counter()
+        pad = int(_BLUR_RADIUS * 4)
+        area = rect.adjusted(-pad, -pad, pad, pad)
+        src = self._draw_controls(area)
         t1 = time.perf_counter()
         if rect == self._bounding_rect:
             drawn = (QRect(rect), src.toImage())
