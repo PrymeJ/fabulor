@@ -52,6 +52,12 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
     load on the branch and 12 on `main`.
   If one fails again, note the date and what else was running.
 
+### A hovered Speed or Next button flickers when Settings tabs are switched with the keys — not to be fixed now (Pryme)
+- [2026-12-29] With the mouse parked on the Speed or Next button, switching Settings tabs with the
+  keys makes the left side of the button (the part under the panel) flicker. Only visible at very
+  low panel opacity. Unconfirmed guess: `TransportBarBlurOverlay.force_refresh_now` replaces the
+  blurred picture and repaints the chapter hint on it, but not hovered buttons.
+
 ### Move the other five panels' backdrop grab to move-aside too (deferred by Pryme — regression risk)
 - [2026-10-20] `TransportBarBlurOverlay._grab_and_blur` now excludes Book Detail from its grab by
   moving it aside (`exclude_by_move`, `06407e3`) instead of hiding it — a hide runs the panel's real

@@ -168,9 +168,9 @@ def test_a_settings_tab_clicked_while_settings_slides_out_leaves_no_blur(results
 
 
 def test_a_settings_tab_clicked_while_settings_is_open_still_sets_the_blur(results):
-    assert not _case(results, "settings_tab", "open_on_themes")["overlay"]
+    assert _case(results, "settings_tab", "open_on_themes")["overlay"]
     assert _case(results, "settings_tab", "open_to_third")["overlay"]
-    assert not _case(results, "settings_tab", "open_back_to_themes")["overlay"]
+    assert _case(results, "settings_tab", "open_back_to_themes")["overlay"]
 
 
 def test_a_blur_with_no_panel_is_recorded_and_cleared(results):

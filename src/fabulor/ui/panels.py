@@ -1236,10 +1236,10 @@ class PanelManager:
         identification the rest of this file already uses
         (tabs.currentIndex() == 0, e.g. _BLUR_IN_THEMES_TAB_MS's use site, and
         ThemeManager's own themes_tab_active check)."""
-        if self.main_window.tabs.currentIndex() == 0:
-            self._transport_bar_blur.hide_for_panel()
-        else:
-            self._apply_transport_bar_blur(self.settings_panel)
+        # EXPERIMENT (2026-12-29): Themes gets the blur too, but from the drawn source, which
+        # hides nothing and follows a preview (TransportBarBlurOverlay.set_drawn_mode).
+        self._transport_bar_blur.set_drawn_mode(self.main_window.tabs.currentIndex() == 0)
+        self._apply_transport_bar_blur(self.settings_panel)
 
     def _apply_transport_bar_blur(self, panel):
         # Clip to `panel`'s own geometry — nothing renders blurred outside what
