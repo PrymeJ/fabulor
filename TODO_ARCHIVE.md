@@ -5,6 +5,123 @@ list scannable. Kept, not deleted, per the project's normal practice of not thro
 that isn't fully duplicated in NOTES.md/SESSION.md/a commit message. Order is the same relative
 order these entries had in TODO.md before the split (2026-07-30).
 
+- [2026-12-29, CLOSED, cause never confirmed] Garbled backdrop after excluding the playing book from Book
+  Detail. Closed by Pryme's decision: not seen since 2026-08-14, it never reached `main` (it came from the
+  `fix/book-detail-blur-park` branch while that was in progress), and the blur code there was reworked by
+  `cc228c9`, so the probe asked for below would only explain code that is gone. If it comes back, start
+  from the ruled-out list. The entry as it stood:
+
+  **STATUS (updated 2026-08-14, end of session):** the artifact no longer reproduces on branch
+  `fix/book-detail-blur-park` — Pryme confirmed it gone. It is kept open because the fix was arrived
+  at by *acting on* the lead below, never by probing the clip rect to confirm that lead was the
+  mechanism. So the symptom is gone and the diagnosis is still an inference.
+
+  What landed, both on this branch:
+  - `63838bc` — recomputes the blur clips and drops the parked frame when the layout reflows under an
+    open panel. This is the "clip boundary in the wrong place" lead described at the bottom of this
+    entry, acted on directly.
+  - `d52be3a` — fades the `visual_area` blur back in when the layout reflowed under the panel, fixing
+    the crisp-then-snap that surfaced once the clip was corrected.
+
+  **Before closing this, do the probe the entry already asks for**: log the `visual_area` clip rect
+  and blur radius at removal time, and confirm they were in fact wrong pre-`63838bc` in the way
+  predicted. Without that, a future regression here will re-open a bug whose cause was never actually
+  verified — and this session already recorded three separate mechanisms that were probe-confirmed to
+  execute correctly while the artifact persisted, so "the fix worked" is weaker evidence here than
+  usual.
+
+  **Update 2026-12-28 (`cc228c9`, live-checked by Pryme and merged 2026-12-29): still open, the August
+  cause is still unconfirmed.** The probe asked for above was not run on the code from before
+  `63838bc`, so nothing here settles what made that artifact. What was measured, on `main` as of
+  `9a7ecb6`, excluding the playing book from Book Detail over Stats:
+  - the frozen half does not appear: the parked frame is hidden at removal;
+  - the `visual_area` clip is right, but the carousel's clip came out empty, because it is read while
+    the carousel is still off-screen. So the carousel half of `63838bc` never took effect, and the
+    carousel was sharp while Book Detail slid away, with the blur then building up over 1.5 s
+    (`d52be3a`).
+
+  The fix sets the carousel's clip when it has slid in, clips to the panel under Book Detail rather
+  than to Book Detail, and removes `d52be3a`'s ramp: the blur stays at full strength through the close.
+  The rule-outs in the original entry below stand as written.
+
+  ---
+
+  **Original entry (2026-08-14), kept verbatim for the ruled-out list:**
+  **Repro:** play a book, open Stats, wait for the blur to settle, open Book Detail on that book,
+  exclude it via the trash button (Book Detail stays open — `_on_book_detail_removed` only closes it
+  for `context=='library'`), then close the panel.
+
+  **Symptom (Pryme's words):** the top part scrolls without blur while the bottom is stale from the
+  open, showing the half speed button and the transport buttons blurred. Then it catches up and shows
+  the full blurred scrolling carousel. Only the garbling is wrong — the frosted scrolling afterwards
+  is correct.
+
+  **Three candidate mechanisms were each ruled out BY PROBE, not by reasoning.** Do not re-propose
+  any of them without new evidence:
+  1. *The carousel's own blur clip* — `blurred_panel()` returned the underlay (Stats) instead of Book
+     Detail, giving an empty clip. Fixed, artifact unchanged. Reverted (`7251782`).
+  2. *The parked transport frame* — `force_refresh_now` no-ops while parked, so the frozen frame
+     survived. Fixed via a `_parked_frame_invalid` flag; probe confirmed the branch fires
+     (`parked=True`, no follow-up grab) and the artifact was unchanged. Reverted (`b15b76a`).
+  3. *The Book Detail panel frost* — `frost_panel_backdrop` grabs once at slide-finish and never
+     refreshes. Dropping it on invalidation was implemented and probe-confirmed to run
+     (`frosted_panel='book_detail_panel'`, cleared, never re-grabbed). Artifact unchanged. Not
+     committed.
+
+  **So the image is held by something not yet identified.** Unchecked candidates: Book Detail's own
+  QSS background (`QWidget#book_detail_panel`, themes.py ~4019 — the panel sets
+  `WA_StyledBackground`), the `visual_area` clip rect during that specific transition, or a cached
+  pixmap elsewhere.
+
+  **CORRECTION (same session, after comparing against `main`): this is NOT reachable on main.** An
+  earlier version of this entry claimed it was; that was an assumption, never tested, and it is
+  wrong. Checked live on `main`: panel closes, carousel scrolls sharp, blur fades in cleanly — late,
+  but coherent, and Pryme calls it acceptable-if-not-ideal. The artifact is branch-specific.
+
+  **What that comparison points at, and it is the most promising lead — but UNVERIFIED.** `main`'s
+  `_suspend_blur_for_book_detail` does four things at open; the branch keeps only the first two
+  (`b94a315` deliberately removed the other two):
+
+      self._clear_transport_bar_blur()      # branch: park_for_panel() instead
+      self.blur_animation.stop()            # branch: kept
+      self.blur_effect.setBlurRadius(0)     # branch: REMOVED
+      self._clear_visual_area_clip()        # branch: REMOVED
+
+  So on the branch, when the book is excluded, the `visual_area` blur is still LIVE at radius 10 with
+  its clip still describing the Stats panel — which is gone, with the carousel now in that region.
+  "Top part scrolling without blur, bottom stale" reads like a clip boundary in the wrong place
+  rather than a frozen snapshot, which would also explain why all three snapshot fixes above changed
+  nothing. **Probe the clip rect and radius at removal time before writing any fix.**
+
+  Note the tension if that lead is right: removing those two lines is exactly what fixed the original
+  crisp-flash complaint (`b94a315`), so the fix is NOT to restore them. It would be to clear or
+  recompute the clip when the underlay goes away.
+
+  **The deeper question Pryme raised, worth settling first: why is anything grabbed here at all?**
+  `ClippedBlurEffect` is a live paint-time effect that follows moving content — it is what keeps the
+  carousel scrolling frosted on `main`. The grab-and-blur overlay exists only because `visual_area` is
+  inset 10px and does not contain the transport bar, and because a panel parented to `main_window`
+  sits in a different subtree — i.e. it is a workaround for widget-tree geometry, not a statement
+  about how blur should work. For Book Detail over Stats, most of the frosted region
+  (`QRect(0, 56, 270, 498)`) is territory the live effect already covers correctly. Pryme's summary:
+  *"there is nothing to grab cleanly here, it is scrolling all the time, and the grab rect is
+  colliding."* Measure which parts of that rect are genuinely outside `visual_area`'s reach (x=0..10,
+  x=260..270, and the transport bar) before assuming a grab is needed for the middle at all.
+
+  **Agreed fallback if a proper fix does not land:** accept `main`'s behaviour for this one
+  transition — crisp, then blur fading in — for the no-book carousel state after a book is removed
+  from Stats. Not ideal, but coherent, and strictly better than the patchwork.
+
+  **Next step should be to colour the widgets, not to read more code** — this is precisely the case
+  CLAUDE.md's "colour widgets first when a bug is about which widget owns which pixel" bullet covers,
+  and four inference-led attempts in one session each produced a correct-but-irrelevant fix. The two
+  probes that were actually run (a stack trace on `hide_for_panel`, a state dump at
+  `force_refresh_now`) each settled their question immediately.
+
+  **Branch-specific** — see the CORRECTION above. Introduced by this branch's blur-park work, most
+  likely by `b94a315` leaving a live `visual_area` blur and clip where `main` had already zeroed
+  both. Do not treat it as pre-existing.
+
 - [2026-12-29, DONE] Listening Sprint backward-seek compensation didn't net forward+backward
   excursions. The ledger no longer credits audio that was only skipped over
   (`sprint_ledger.py`, `HeardLedger`), pinned by `tests/test_sprint_ledger.py`. The setting is
