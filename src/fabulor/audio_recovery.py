@@ -221,8 +221,8 @@ class AudioRecovery(QObject):
                 self._log("no output yet: waiting")
             self._show(TEXT_WAITING)
             self._wait(self.SLOW_RECHECK_S if self._checks > self.SLOW_AFTER else self.RECHECK_S)
-        elif self.kind == FROZEN and result == audio_output.UNKNOWN:
-            self._log("pactl isn't installed, so an ao-reload isn't safe")
+        elif result == audio_output.UNKNOWN:
+            self._log("pactl isn't installed, so opening an output isn't safe")
             self._give_up()
         elif self.kind == FROZEN:
             self._tries += 1

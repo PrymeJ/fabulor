@@ -5,6 +5,7 @@ import subprocess
 import time
 from datetime import datetime, timedelta
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -84,10 +85,52 @@ def _until(cond, s=2.0):
 def test_stuck_watch_cuts_when_mpv_stops_answering(monkeypatch):
     monkeypatch.setattr(StuckWatch, "LIMIT_S", 0.2)
     alive, cuts = [True], []
-    watch = StuckWatch(30.0, lambda: alive[0], cut=lambda: cuts.append(1) or 1)
+    watch = StuckWatch(30.0, lambda: alive[0], cut=lambda: cuts.append(1) or 1,
+                       check=lambda: NO_OUTPUT)
     assert _until(lambda: cuts)
     alive[0] = False
     assert _until(lambda: not watch.active)
+
+
+@pytest.mark.parametrize("result", [READY, UNKNOWN])
+def test_stuck_watch_leaves_a_slow_device_alone(monkeypatch, result):
+    monkeypatch.setattr(StuckWatch, "LIMIT_S", 0.1)
+    monkeypatch.setattr(StuckWatch, "_RECHECK_S", 0.05)
+    alive, cuts, checks = [True], [], []
+    watch = StuckWatch(30.0, lambda: alive[0], cut=lambda: cuts.append(1),
+                       check=lambda: checks.append(1) or result)
+    assert _until(lambda: len(checks) > 3)
+    assert not cuts
+    monkeypatch.setattr(StuckWatch, "LIMIT_UNKNOWN_S", 0.2)
+    assert _until(lambda: cuts, 1.0) == ([1] if result == UNKNOWN else [])
+    alive[0] = False
+
+
+def test_a_watch_knows_when_mpv_is_not_answering():
+    watch = StuckWatch(0.0, lambda: False)
+    assert watch.answering
+    watch.asked()
+    assert watch.answering                               # it has only just been asked
+    watch._asked -= 0.5
+    watch.asked()                                        # a later ping doesn't restart it
+    assert not watch.answering
+    watch.replied()
+    assert watch.answering
+
+
+def test_a_watch_is_extended_until_it_has_ended():
+    watch = StuckWatch(0.0, lambda: True, cut=lambda: None)
+    assert _until(lambda: not watch.active)
+    assert not watch.extend(5)
+    alive = [True]
+    watch = StuckWatch(0.3, lambda: alive[0], cut=lambda: None)
+    assert watch.extend(30)
+    end = time.monotonic() + 0.6
+    while time.monotonic() < end:
+        watch.replied()
+        time.sleep(0.02)
+    assert watch.active
+    alive[0] = False
 
 
 def test_stuck_watch_ends_by_itself_when_mpv_answers():
@@ -220,6 +263,15 @@ def test_frozen_without_pactl_goes_straight_to_the_banner():
     assert r.reopened == 0 and r.banner == ar.TEXT_NO_SOUND
 
 
+def test_a_dropped_book_isnt_reloaded_without_pactl():
+    """The reload opens an output too, so it needs the check as much as ao-reload does."""
+    r = Rig(UNKNOWN)
+    assert r.rec.take_dropped_book(7, 152.0, True)
+    r.run(30)
+    assert r.reloads == [] and r.rec.state == ar.GAVE_UP
+    assert r.banner == ar.TEXT_NO_SOUND and r.did[-1] == "gave up" and r.rec.pos == 152.0
+
+
 def test_a_paused_book_is_not_frozen_and_pausing_stops_the_wait():
     r = Rig(NO_OUTPUT)
     r.paused = True
@@ -347,13 +399,39 @@ def test_position_is_unknown_without_a_length(player):
 def test_writes_are_queued_only_while_an_output_is_being_opened(player):
     player.pause = True
     assert player.instance.pause is True and player.instance.sent == []
-    player._output_watch = object()
+    player._output_watch = SimpleNamespace(answering=True)
+    player.pause = False
+    assert player.pause is True                          # what mpv last reported
+    player._output_watch.answering = False
     player.pause = False
     player.speed = 1.5
     assert player.instance.pause is True                 # not waited for
     assert ("set", "pause", "no") in player.instance.sent
     assert ("set", "speed", "1.5") in player.instance.sent
     assert player.pause is False
+
+
+def test_every_book_load_is_watched_and_one_watch_serves_them_all(player, monkeypatch):
+    made = []
+
+    class Watch:
+        def __init__(self, seconds, alive): made.append(self); self.active, self.extended = True, 0
+        def extend(self, seconds): self.extended += 1; return self.active
+        def replied(self, *_): pass
+        def asked(self): pass
+    monkeypatch.setattr("fabulor.player.StuckWatch", Watch)
+    monkeypatch.setattr("fabulor.player.QTimer", MagicMock())
+    player.instance.play = lambda target: player.instance.sent.append(("play", target))
+    player._play_file("/a.m4b")
+    player._play_file("/b.m4b")
+    assert len(made) == 1 and made[0].extended == 1
+    assert ("play", "/b.m4b") in player.instance.sent
+    made[0].active = False                               # ended: the next load needs its own
+    player._play_file("/c.m4b")
+    assert len(made) == 2
+    player.instance = FakeMpv()                          # a new mpv: the old watch isn't on it
+    player.watch_output_open()
+    assert len(made) == 3
 
 
 # --- Listening time ---------------------------------------------------------------------------
@@ -374,7 +452,6 @@ def test_frozen_time_is_not_listening():
 # --- MainWindow -------------------------------------------------------------------------------
 # Unbound methods on a stand-in, like test_open_recovery.py.
 
-from unittest.mock import MagicMock                              # noqa: E402
 import types                                                     # noqa: E402
 from fabulor import app as app_mod                               # noqa: E402
 from fabulor.app import MainWindow                               # noqa: E402

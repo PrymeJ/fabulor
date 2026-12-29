@@ -10,6 +10,9 @@ the position, `current-ao` and the action. **In normal use there should be none.
 - [ ] Paused, the same: it comes back paused at the same position.
 - [ ] `systemctl --user stop wireplumber` for 10 s while playing, then `start`: the banner "Waiting for
       the sound output…", the window stays responsive, then the sound returns.
+- [ ] The same, but pick another book while the banner shows (one in mono or another sample rate too):
+      the window pauses for 1.4 s at most, and the new book is ready at its own position once the
+      output is back.
 - [ ] Multi-file book: after a recovery, Next/Prev across files and Undo land where they should.
 - [ ] Suspend and resume, playing and paused.
 - [ ] Bluetooth headphones connected and disconnected while playing.

@@ -1030,6 +1030,11 @@ isolation.
   - **A Listening Sprint runs on while the sound is gone.** It counts wall-clock time, so one that
     ends then is saved as completed (`sprint_sessions`) though nothing played. Same for the Sleep
     timer, which saves nothing. Left as they are on purpose (Pryme).
+  - **A book whose output never opened isn't retried.** Launching Fabulor with no output, or picking a
+    second book while a first one waits for the output: "Failed to load…", and Play does nothing even
+    after the output is back (same on `main`; the position is kept). The recovery only takes books
+    that had an output, as agreed for corrupt and missing files. Idea: take any book mpv dropped for
+    an output failure, which still leaves those files out. Needs Pryme's OK.
   - **The window can freeze while PipeWire itself is down**, before and after the fix: mpv tries to
     reopen its output on its own and waits for the server; the UI blocks on its next mpv call.
     Measured as long as the downtime, and 30 s in one run where the server didn't return until the

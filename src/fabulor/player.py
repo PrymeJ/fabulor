@@ -223,6 +223,7 @@ class Player(QObject):
         self.current_output: str | None = None     # mpv's current-ao, from its observer
         self._output_observed = None               # the mpv instance that observer is on
         self._output_watch: StuckWatch | None = None
+        self._watched_mpv = None                   # the mpv instance that watch is on
         self._output_ping: QTimer | None = None    # its own: the UI timer stops during a load
 
     @staticmethod
@@ -487,7 +488,11 @@ class Player(QObject):
         instance = self.instance
         if instance is None:
             return
+        watch = self._output_watch
+        if watch is not None and self._watched_mpv is instance and watch.extend(seconds):
+            return
         self._output_watch = StuckWatch(seconds, instance._event_thread.is_alive)
+        self._watched_mpv = instance
         if self._output_ping is None:
             self._output_ping = QTimer(self)
             self._output_ping.setInterval(200)
@@ -503,6 +508,7 @@ class Player(QObject):
             self._output_watch = None
             self._output_ping.stop()
             return
+        watch.asked()
         self.instance.command_async('ignore').add_done_callback(watch.replied)
 
     def _set_mpv(self, name, value):
@@ -859,13 +865,17 @@ class Player(QObject):
                 self.book_ready.emit()
             self._play_file(play_target)
             if self._start_paused:
-                self.instance.pause = True
+                self._set_mpv('pause', True)
         else:
             logger.debug("[BOOKSWITCH-TRACE] _on_playlist_resolved: gated, stashing _held_play")
             self._held_play = (play_target, chapters_file)
 
     def _play_file(self, path):
-        """instance.play(), which raises on a name that isn't valid UTF-8."""
+        """instance.play(), which raises on a name that isn't valid UTF-8.
+
+        Watched: a book in another sample rate or channel count makes mpv open its output
+        again, and while there is no output that blocked the window for 30 s (2026-12-29)."""
+        self.watch_output_open()
         target = _mpv_path(path)
         if isinstance(target, bytes):
             self.instance.command('loadfile', target)
@@ -887,7 +897,7 @@ class Player(QObject):
             self.book_ready.emit()
         self._play_file(play_target)
         if self._start_paused:
-            self.instance.pause = True
+            self._set_mpv('pause', True)
 
 
     def _on_chapter_change(self, name, value):
@@ -1091,8 +1101,11 @@ class Player(QObject):
     def pause(self, value): 
         if self.instance:
             self._set_mpv('pause', value)
-            if self._output_watch is not None:
-                self._cached_pause = value       # mpv's own report may come late
+            if self._output_watch is not None and not self._output_watch.answering:
+                # mpv's own report will come late, and Play/Pause must still toggle. Only
+                # then: the app takes this for what mpv really does, and a value set early
+                # during an ordinary load made a reloaded MP3 stay paused.
+                self._cached_pause = value
 
     @property
     def time_pos(self):
@@ -1324,6 +1337,7 @@ class Player(QObject):
                         self._seek_state_trace(
                             "seek_async_VT_samefile_NEAR_END_redirected_to_next_file"
                         )
+                        self.watch_output_open()     # its format may differ: _play_file
                         self.instance.play(next_file['file_path'])
                         return
                     return  # last file in the timeline — genuinely too close to EOF
@@ -1361,6 +1375,7 @@ class Player(QObject):
                     f"local_pos={local_pos} final_seek_target={pos}"
                 )
                 self._seek_state_trace("seek_async_VT_crossfile_SET_is_seeking_before_play")
+                self.watch_output_open()             # its format may differ: _play_file
                 self.instance.play(target_file['file_path'])
                 self._seek_state_trace("seek_async_VT_crossfile_after_play")
         else:

@@ -599,12 +599,16 @@ Always navigate to a chapter by seeking to its boundary with a position-based wa
 ### DO NOT restore any emit in `_on_chapter_change` — it is fully suppressed as of 2026-06-01
 `_on_chapter_change` now contains only `return`. `_on_time_pos_change` drives `chapter_changed` universally for all book types (VT, CUE, embedded M4B) via position walk. The old `_is_seeking` guard on `_on_chapter_change` was insufficient: `_on_time_pos_change` clears `_is_seeking` first, so by the time `_on_chapter_change` fires the guard is already False — it emitted stale mpv native chapter values, causing snap-back on Prev/Next while paused. Do not add back any emit here.
 
-### DO NOT open mpv's sound output (`ao-reload`, or reloading a book the output failure dropped) without the output check and the watch
-While WirePlumber is down, opening an output hangs mpv's core with no timeout, and every ordinary mpv
-call then blocks behind it: the window freezes and can't even close. `AudioRecovery` checks for a real
-output first (`audio_output.check_output`, on a thread), and `Player.watch_output_open` frees mpv if
-the output goes away right after. New property writes in `Player` that can run during a watch go
-through `_set_mpv`, not `self.instance.x = …`. And a position may be saved only while
+### DO NOT open mpv's sound output without the watch, nor reopen a lost one without the output check
+While WirePlumber is down, opening an output hangs mpv's core for 30 s, and every ordinary mpv call
+then blocks behind it: the window freezes and can't even close. **Before bringing back a lost
+output** (`ao-reload`, or reloading a dropped book) `AudioRecovery` checks for a real one
+(`audio_output.check_output`, on a thread); without `pactl` it does neither. **Any call that can open
+an output**, every book load and cross-file seek included (another sample rate or channel count
+reopens it), calls `Player.watch_output_open` first, which frees mpv if it gets stuck. One watch per
+mpv: extend the running one, never start a second. (Not `_advance_or_finish`: it runs on mpv's thread,
+and a frozen book never reaches a file's end.) New property writes in `Player` that can run during a
+watch go through `_set_mpv`, not `self.instance.x = …`. And a position may be saved only while
 `Player.position_known`. NOTES.md, 2026-12-29; pinned by `tests/test_audio_recovery.py`.
 
 ### DO NOT set `_virtual_timeline` for CUE books

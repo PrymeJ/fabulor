@@ -7,6 +7,12 @@ import pytest
 from fabulor.player import _NEXT_FILE_MARGIN_S as M, Player
 
 
+@pytest.fixture(autouse=True)
+def _no_output_watch(monkeypatch):
+    """The fake mpv has no event thread for StuckWatch; test_audio_recovery.py covers it."""
+    monkeypatch.setattr(Player, "watch_output_open", lambda self, seconds=4.0: None)
+
+
 class _Mpv:
     def __init__(self):
         self.seeks, self.plays, self.pause = [], [], False

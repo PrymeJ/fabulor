@@ -47,7 +47,7 @@ def has_real_sink(listing):
 def cut_pulse_connections():
     """Shut this process's own connections to the PulseAudio socket; returns how many.
 
-    mpv opens its output with no timeout, so while no session manager answers its core stays
+    mpv waits 30 s for its output to open, so while no session manager answers its core stays
     stuck, and every ordinary mpv call blocks behind it (quitting too). Losing the connection
     makes that open fail at once: mpv drops the file and answers again (measured: 0.15 s).
     No other program is affected."""
@@ -81,16 +81,25 @@ class StuckWatch:
     Player pings mpv from the main thread every 200 ms; mpv's replies call ``replied``. A
     thread of its own cuts the PulseAudio connection when no reply has come for ``LIMIT_S``.
     It covers a main thread that is itself blocked in an mpv call, since then no ping goes
-    out and no reply comes. The thread never calls mpv, so it can't touch a closed one."""
+    out and no reply comes. The thread never calls mpv, so it can't touch a closed one.
+
+    It cuts only if ``check`` finds no real output: a slow device (Bluetooth waking up) may
+    take longer than the limit, and every book load is watched."""
 
     LIMIT_S = 1.5
+    LIMIT_UNKNOWN_S = 5.0      # without pactl a slow device can't be told from a missing one
     _POLL_S = 0.1
+    _RECHECK_S = 0.5
 
-    def __init__(self, seconds, alive, cut=cut_pulse_connections):
+    def __init__(self, seconds, alive, cut=cut_pulse_connections, check=check_output):
         self._until = time.monotonic() + seconds
         self._alive = alive                   # () -> False once that mpv has shut down
         self._cut = cut
+        self._check = check
         self._last_reply = time.monotonic()
+        self._asked = None                    # when the oldest unanswered ping went out
+        self._lock = threading.Lock()
+        self._done = False
         self.cuts = 0
         self._thread = threading.Thread(target=self._run, name="mpv-stuck-watch", daemon=True)
         self._thread.start()
@@ -99,7 +108,29 @@ class StuckWatch:
     def active(self):
         return self._thread.is_alive()
 
+    def extend(self, seconds):
+        """Watch for ``seconds`` from now. False if this watch has already ended.
+
+        Never start a second watch on the same mpv instead: the first would get no more
+        replies, and cut a connection that is fine."""
+        with self._lock:
+            if self._done:
+                return False
+            self._until = max(self._until, time.monotonic() + seconds)
+            return True
+
+    def asked(self):
+        if self._asked is None:
+            self._asked = time.monotonic()
+
+    @property
+    def answering(self):
+        """False while a ping has gone unanswered for longer than a healthy mpv ever takes."""
+        asked = self._asked
+        return asked is None or time.monotonic() - asked < 0.3
+
     def replied(self, *_):
+        self._asked = None
         self._last_reply = time.monotonic()
 
     def _run(self):
@@ -107,11 +138,20 @@ class StuckWatch:
             now = time.monotonic()
             silent = now - self._last_reply
             if silent > self.LIMIT_S:
+                last = self._last_reply
+                result = self._check()
+                if (result == READY or self._last_reply != last
+                        or (result == UNKNOWN and silent <= self.LIMIT_UNKNOWN_S)):
+                    time.sleep(self._RECHECK_S)
+                    continue
                 n = self._cut()
                 self.cuts += 1
-                self._last_reply = now
+                self._last_reply = time.monotonic()
                 logger.warning(f"[AUDIO-RECOVERY] mpv didn't answer for {silent:.1f}s while "
                                f"opening the output: cut {n} own PulseAudio connection(s)")
-            elif now >= self._until and silent < 0.5:
-                return
+            elif silent < 0.5:
+                with self._lock:
+                    if now >= self._until:
+                        self._done = True
+                        return
             time.sleep(self._POLL_S)

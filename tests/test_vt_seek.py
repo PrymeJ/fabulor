@@ -29,6 +29,12 @@ _TEMP_MP3.write(b"\x00" * 1024)
 _TEMP_MP3.close()
 
 
+@pytest.fixture(autouse=True)
+def _no_output_watch(monkeypatch):
+    """The fake mpv has no event thread for StuckWatch; test_audio_recovery.py covers it."""
+    monkeypatch.setattr(Player, "watch_output_open", lambda self, seconds=4.0: None)
+
+
 class _FakeMpv:
     """Minimal mpv stand-in: records command_async/play, exposes a settable `path`."""
     def __init__(self, path=""):

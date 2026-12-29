@@ -6,9 +6,12 @@ Branch `fix/audio-output-recovery`; **not live-tested yet, not merged**.
   book failed to load, and Forward then a save wrote 0:00 over the position.
 - **Fix:** Fabulor notices, waits for a real output, and brings the sound back at the same position.
   A banner shows only while it waits or after three failed tries. Details: NOTES.md 2026-12-29.
+- **Follow-up:** picking a book in another sample rate or channel count while there was no output froze
+  the window for 30 s (`main` too). Every book load now has the same protection. Without `pactl` a
+  dropped book is no longer reloaded either.
 - **Also:** a position is never saved without an open file of known length, and frozen time isn't
   counted as listening.
-- **New dependency:** `pactl` (README). Without it a frozen book gets the "Restart Fabulor" banner.
+- **New dependency:** `pactl` (README). Without it the "Restart Fabulor" banner shows instead.
 - **Open:** the chapter slider pinned at full (not reproduced), and a file that can't be read for a
   moment resetting its book's position to 0 (found on the way). Both in TODO.md.
 - **Tests:** `tests/test_audio_recovery.py`.

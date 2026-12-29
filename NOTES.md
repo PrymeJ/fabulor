@@ -21,7 +21,7 @@ believed value while the length is gone: Forward computed `min(duration or 0, �
 save wrote 0.05 over a position of 152.
 
 **The trap: opening an output while WirePlumber is down hangs mpv.** `ao-reload` then blocks mpv's
-core with no timeout, and every ordinary mpv call blocks behind it, `terminate()` included.
+core for 30 s, and every ordinary mpv call blocks behind it, `terminate()` included.
 `command_async` itself returns at once. What makes it safe, each measured:
 
 1. `pactl list short sinks` is checked first, on a thread. With WirePlumber dead it lists only
@@ -29,9 +29,13 @@ core with no timeout, and every ordinary mpv call blocks behind it, `terminate()
    (SIGSTOP) pactl itself hangs, so its 2 s timeout also means "no output".
 2. WirePlumber can still go away between the check and the reload. `StuckWatch` pings mpv, and after
    1.5 s without a reply shuts down Fabulor's own socket to `/pulse/native`. mpv's open then fails,
-   the core answers within 0.15 s, and the book arrives as dropped.
+   the core answers within 0.15 s, and the book arrives as dropped. It cuts only if the same `pactl`
+   check finds no output (without `pactl`, after 5 s), so a slow device isn't cut off.
 3. While that watch is on, `Player` sends its writes with `command_async` (`_set_mpv`): the volume
-   alone is written on every UI tick. Longest UI gap during a hang: 68 ms. Closing the window during
+   alone is written on every UI tick. Longest UI gap during a hang: 160 ms.
+   `Player.pause` takes the requested value at once only while a ping stays unanswered. Doing it during
+   every watched load made a reloaded MP3 stay paused in 9 of 22 runs with random delays (3 of 23 now,
+   2 of 24 before: a small race that was already there). Closing the window during
    one took 1.0 s.
 
 **Design** (`audio_recovery.py`, `audio_output.py`):
@@ -42,7 +46,8 @@ core with no timeout, and every ordinary mpv call blocks behind it, `terminate()
 - Then: check the output; none → banner "Waiting for the sound output…" and check again; found →
   `ao-reload` (frozen), or the existing `_reload_current` at the exact position (dropped), after the
   shared `open_check`, so a file that is gone takes the usual missing-file path. Three tries, then
-  "No sound. Restart Fabulor.". Without `pactl` a frozen book goes straight to that banner.
+  "No sound. Restart Fabulor.". Without `pactl` both kinds go straight to that banner: the reload opens
+  an output too.
 - A dropped book is taken only if its output had opened (`output_was_open`): a corrupt or missing file
   never enters the retries.
 - A paused book isn't touched. After a WirePlumber restart its first Play is silent for about 2 s.
@@ -51,6 +56,15 @@ core with no timeout, and every ordinary mpv call blocks behind it, `terminate()
 - The dropped-book reload is a book load like any other: it closes open panels and cancels a running
   Listening Sprint.
 - Every step logs one `[AUDIO-RECOVERY]` line with position, raw position and `current-ao`.
+
+**Picking a book while there is no output** (same day). mpv keeps its output between books of the same
+sample rate and channel count, so such a pick, and Restart at the end, never blocked. Another format
+makes mpv open a new output, and that blocked the window for 30 s, on `main` too
+(`_restore_position` sets the speed behind it). So did Next into a file of another format in a
+multi-file book. Every load and cross-file seek is now watched. The picked book is usually taken as
+dropped: it waits with the banner and then comes back at its own saved position, playing if Play was
+pressed meanwhile. A book without chapters still blocks for up to about 1.4 s, once: reading its
+chapter list (`Player.chapter_list`) asks mpv directly.
 
 **Limits.** Untested on real hardware: Bluetooth, unplugging, suspend. Reading stalls (a sleeping or
 hung disk) also stop the position; they would cause an unneeded `ao-reload`, about 0.3 s of sound.
