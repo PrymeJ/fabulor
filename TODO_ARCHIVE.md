@@ -6,7 +6,7 @@ that isn't fully duplicated in NOTES.md/SESSION.md/a commit message. Order is th
 order these entries had in TODO.md before the split (2026-07-30).
 
 - [2026-12-29, DONE] Listening Sprint backward-seek compensation didn't net forward+backward
-  excursions. The ledger now credits only audio the sprint has actually played
+  excursions. The ledger no longer credits audio that was only skipped over
   (`sprint_ledger.py`, `HeardLedger`), pinned by `tests/test_sprint_ledger.py`. The setting still
   defaults Off. The entry as it stood:
   - [2026-08-11] The pure tick-to-tick `_last_known_pos` diff in `SprintPanel.update_sprint_state`

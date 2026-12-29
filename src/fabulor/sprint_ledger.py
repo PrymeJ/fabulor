@@ -1,4 +1,4 @@
-"""Which audio a Listening Sprint has actually played, for backward-seek compensation.
+"""Which audio counts as already heard in a Listening Sprint, for backward-seek compensation.
 
 Pure logic, no Qt or mpv, so it can be tested on its own (tests/test_sprint_ledger.py).
 
@@ -9,12 +9,15 @@ seeking forward 20 minutes and back to the same spot credited 20 minutes for aud
 never heard at all: a 10-minute sprint became a 30-minute one (TODO_ARCHIVE.md, NOTES.md
 2026-08-11).
 
-This ledger keeps the ranges of audio the sprint has really played. A move is classified
-from the tick it arrived on:
+This ledger keeps the ranges of audio that count as heard: everything before the sprint's
+starting position, plus what the sprint has really played. (Counting only what the sprint had
+played, as its first version did, made a rewind soon after the start add next to nothing:
+found live by Pryme, 2026-12-29.) A move is classified from the tick it arrived on:
 - playback: forward, and no further than the wall-clock time since the last tick allows at
   the current speed (plus slack). The range it covered is added to the heard ranges.
 - a backward jump: the HEARD part of the span jumped back over is audio that will be heard
-  again. It is returned as a positive amount (debt).
+  again. It is returned as a positive amount (debt), plus what played during that tick, so
+  a 5s skip returns 5s and not 4.8.
 - a forward jump: the heard part of the span jumped over is re-listening the user skipped
   after all, so it is returned as a negative amount (the debt is paid back).
 
@@ -28,13 +31,20 @@ returns -30. Positions are global audio seconds (`player.time_pos`).
 # sample granularity. A deliberate skip (10s by default) is well past it.
 PLAYBACK_SLACK_S = 1.0
 
+# A backward move shorter than this is a jitter in mpv's samples, not a skip.
+JITTER_S = 0.5
+
+# The most wall-clock time one tick may add to a skip.
+MAX_TICK_S = 1.0
+
 
 class HeardLedger:
     def __init__(self):
         self.reset()
 
     def reset(self):
-        # Sorted, non-overlapping [start, end) ranges of audio played during this sprint.
+        # Sorted, non-overlapping [start, end) ranges of heard audio. The first tick adds
+        # everything before the position the sprint started at.
         self._ranges = []
         self._last_pos = None
         self._last_time = None
@@ -52,13 +62,17 @@ class HeardLedger:
         last_pos, last_time = self._last_pos, self._last_time
         self._last_pos, self._last_time = pos, current_time
         if last_pos is None:
+            self._ranges = [(float("-inf"), pos)]
             return 0.0
+        dt = max(0.0, current_time - last_time)
         delta = pos - last_pos
         if delta == 0:
             return 0.0
         if delta < 0:
-            return self.overlap(pos, last_pos)
-        dt = max(0.0, current_time - last_time) if last_time is not None else 0.0
+            heard = self.overlap(pos, last_pos)
+            if heard and delta < -JITTER_S and not is_paused:
+                heard += min(dt, MAX_TICK_S) * (speed or 1.0)
+            return heard
         playback_limit = dt * (speed or 1.0) + PLAYBACK_SLACK_S
         if not is_paused and delta <= playback_limit:
             self._add(last_pos, pos)

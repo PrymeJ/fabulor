@@ -32,9 +32,12 @@ class Clock:
             self._tick(paused=False)
 
     def seek(self, delta, paused=False):
+        """A skip somewhere inside a tick; unless paused, the tick's audio plays too."""
+        before = self.debt
         self.t += TICK
-        self.pos += delta
+        self.pos += delta + (0 if paused else TICK * self.speed)
         self._tick(paused)
+        return self.debt - before
 
     def wait_paused(self, seconds):
         for _ in range(round(seconds / TICK)):
@@ -51,7 +54,7 @@ def test_forward_then_back_to_the_same_spot_adds_nothing():
     c.seek(-20 * 60 - 1)
     # Only the 1s played after the forward seek will be heard again; the old diff added
     # the whole 20 minutes.
-    assert c.debt == pytest.approx(1.0)
+    assert c.debt == pytest.approx(1.0, abs=TICK + 1e-6)
 
 
 def test_forward_then_back_without_any_playback_between_adds_nothing():
@@ -69,11 +72,40 @@ def test_a_genuine_rewind_adds_the_rewound_audio():
     assert c.debt == pytest.approx(30.0)
 
 
-def test_a_rewind_past_the_sprint_start_adds_only_what_the_sprint_played():
+@pytest.mark.parametrize("speed", [1.0, 2.0])
+@pytest.mark.parametrize("listened", [0, 5, 60])
+@pytest.mark.parametrize("pause", [0, 0.4, 0.8, 3])
+def test_ten_skips_back_in_a_row_each_add_in_full(speed, listened, pause):
+    # Pryme's live report: soon after the start, each 5s skip added a random 0 to 3s (the
+    # time since the previous skip), because only audio the sprint had played counted.
+    c = Clock(speed=speed)
+    c.play(listened)
+    for _ in range(10):
+        assert c.seek(-5 * speed) == pytest.approx(5.0 * speed)
+        c.play(pause)
+
+
+def test_a_rewind_past_the_sprint_start_adds_in_full():
     c = Clock()
     c.play(20)
+    assert c.seek(-60) == pytest.approx(60.0)
+
+
+def test_seeking_forward_again_past_the_sprint_start_pays_all_of_it_back():
+    c = Clock()
+    c.play(5)
     c.seek(-60)
-    assert c.debt == pytest.approx(20.0)
+    c.seek(+60)
+    assert c.debt == pytest.approx(0.0, abs=TICK + 1e-6)
+
+
+def test_small_backward_jitter_adds_only_itself():
+    c = Clock()
+    c.play(10)
+    c.t += TICK
+    c.pos -= 0.05
+    c._tick(paused=False)
+    assert c.debt == pytest.approx(0.05)
 
 
 def test_seeking_forward_over_the_rewound_audio_pays_the_debt_back():
@@ -81,7 +113,7 @@ def test_seeking_forward_over_the_rewound_audio_pays_the_debt_back():
     c.play(60)
     c.seek(-30)
     c.seek(+30)
-    assert c.debt == pytest.approx(0.0)
+    assert c.debt == pytest.approx(0.0, abs=TICK + 1e-6)
 
 
 def test_relistening_then_rewinding_again_adds_up_to_what_is_heard_twice():
@@ -117,7 +149,7 @@ def test_a_regular_skip_forward_is_a_jump_not_heard_audio():
     c.seek(+10)  # default skip: not played, so not heard
     c.play(5)
     c.seek(-15)  # back over 5s heard + 10s skipped
-    assert c.debt == pytest.approx(5.0)
+    assert c.debt == pytest.approx(5.0, abs=TICK + 1e-6)
 
 
 def test_a_late_tick_still_counts_as_playback():
@@ -127,8 +159,8 @@ def test_a_late_tick_still_counts_as_playback():
     c.t += 0.6
     c.pos += 0.6
     c.debt += c.ledger.update(c.t, c.pos, c.speed, False)
-    c.seek(-11)
-    assert c.debt == pytest.approx(10.6)
+    assert len(c.ledger.ranges) == 1
+    assert c.seek(-11) == pytest.approx(11.0)
 
 
 def test_faster_playback_still_counts_as_playback():
@@ -142,8 +174,7 @@ def test_heard_ranges_merge_into_one_while_playing_continuously():
     c = Clock()
     c.play(30)
     assert len(c.ledger.ranges) == 1
-    start, end = c.ledger.ranges[0]
-    assert end - start == pytest.approx(30.0)
+    assert c.ledger.ranges[0] == (float("-inf"), pytest.approx(1030.0))
 
 
 def test_reset_forgets_everything():

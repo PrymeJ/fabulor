@@ -324,6 +324,43 @@ def main():
         out["restored"] = state(mw)
         out["errors"] = errors
 
+    elif scenario.startswith("sprint_skips_"):
+        # Backward-seek compensation: what each skip adds to a sprint started 5 s earlier.
+        # sprint_skips_<speed>_<seconds between skips>
+        speed, gap = (float(x) for x in scenario.split("_")[2:])
+        book = make_book("A - Single", 1, 3600)
+        ScannerWorker(str(db.db_path)).run_scan()
+        save_position(book, 1800.0)
+        config.set_skip_duration(5)
+        config.set_long_skip_duration(1)
+        mw = start()
+        wait_until(lambda: (mw.player.time_pos or 0) > 1700 and not mw.player.is_seeking, 10)
+        settle(1)
+        mw.player.speed = speed
+        mw.toggle_play_pause()
+        out["played"] = wait_playing(mw)
+        settle(2)
+        sp = mw.sprint_panel
+        sp._set_backward_compensation(True)
+        sp._do_arm_sprint(10)
+        settle(5)
+
+        def added(action):
+            before = sp._sprint_duration_s
+            action()
+            settle(gap)
+            return round(sp._sprint_duration_s - before, 2)
+
+        out["short"] = [added(mw.handle_rewind) for _ in range(10)]
+        out["short_forward"] = added(mw.handle_forward)
+        out["long"] = [added(lambda: mw.handle_rewind(long_skip=True)) for _ in range(2)]
+        before = sp._sprint_duration_s
+        mw.player.seek_async(mw.player.time_pos + 1200)
+        settle(1)
+        mw.player.seek_async(mw.player.time_pos - 1200)
+        settle(1)
+        out["forward_and_back"] = round(sp._sprint_duration_s - before, 2)
+
     elif scenario == "reload_no_fade":
         # The cover-art theme on and a cover.jpg: a reload of the same book after a retry
         # must not start a theme fade (the cover theme has random jitter), and no fade may

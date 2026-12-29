@@ -4,10 +4,14 @@ Branch `fix/sprint-backward-seek`, not merged; needs Pryme's live check.
 
 - **Bug:** with backward-seek compensation On, seeking forward 20 minutes and back to the same spot
   turned a 10-minute sprint into ~30 minutes (TODO since 2026-08-11).
-- **Fix:** new `sprint_ledger.py` (`HeardLedger`) keeps the audio the sprint has actually played; a
+- **Fix:** new `sprint_ledger.py` (`HeardLedger`) keeps the audio already heard; a
   backward jump adds only the heard part of what it jumps over, and a forward jump back over it takes
   that off again. Details: NOTES.md 2026-12-29.
-- **Test:** `tests/test_sprint_ledger.py`. The setting still defaults Off.
+- **Corrected after Pryme's live check:** only what the sprint had played counted as heard, so soon after
+  the start 5s skips added a random 0 to 3s. Audio before the sprint's start now counts as heard, and
+  each skip adds its full length.
+- **Tests:** `tests/test_sprint_ledger.py`, `tests/test_realapp_sprint_skips.py`. The setting still
+  defaults Off.
 
 ## Session Summary — 2026-12-29 Session 5 — a tag search takes `_` and `%` literally
 

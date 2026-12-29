@@ -98,7 +98,8 @@ class SprintPanel(QWidget):
         # transition, not every 200ms tick. Reset on unpause and on every
         # disarm path via disable_sprint() (see its own comment).
         self._grace_warning_active = False
-        # The audio this sprint has actually played, for backward-seek compensation
+        # The audio that counts as heard (everything before the sprint's start, plus what
+        # it has played), for backward-seek compensation
         # (see sprint_ledger.py). Reset on arm and disarm so a previous sprint's ranges
         # and last position never carry into the next one. _rewind_credit_s is the
         # compensation currently added to _sprint_duration_s, in WALL-CLOCK seconds,
@@ -122,8 +123,8 @@ class SprintPanel(QWidget):
         # 2026-08-11). The first version diffed each tick against the previous one and
         # could not tell a genuine rewind from "seeked forward then came back": a
         # 10-minute sprint, seek forward 20 minutes, seek back to the same spot, became
-        # a 30-minute sprint. Fixed 2026-12-29 by crediting only audio the sprint has
-        # actually played (HeardLedger); the default is still Off.
+        # a 30-minute sprint. Fixed 2026-12-29 by not crediting audio that was only
+        # skipped over (HeardLedger); the default is still Off.
         self._backward_compensation = self.config.get_sprint_backward_seek_compensation()
         # Shared with app.py's _INDICATOR_DISMISS_MS — how long "Sprint failed"/
         # "Sprint completed" show in the indicator zone before clearing.
@@ -803,8 +804,8 @@ class SprintPanel(QWidget):
             return
 
         # Backward-seek accounting: the sprint is extended by the audio the user will
-        # hear a second time. HeardLedger keeps the ranges this sprint has actually
-        # played and returns, per tick, how much heard audio a jump crossed: positive
+        # hear a second time. HeardLedger keeps the audio heard before and during the
+        # sprint and returns, per tick, how much of it a jump crossed: positive
         # for a backward jump, negative for a forward jump back over it. Seeking forward
         # then back crosses only unheard audio and changes nothing (the 2026-08-11 bug:
         # a tick-to-tick diff turned that into a 20-minute extension).

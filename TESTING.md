@@ -1730,8 +1730,8 @@ Test against both an embedded-M4B/CUE book AND a multi-file (VT) book.
       played before coming back, only those seconds are added
 - [ ] Toggle On, rewind 30s, then seek forward 30s again without listening — the 30s added by the
       rewind is taken off again
-- [ ] Toggle On, rewind further back than the sprint has played (e.g. 2 min into a sprint, rewind
-      5 min) — only the 2 min played during the sprint are added
+- [ ] Toggle On, right after starting a sprint: ten 5s skips back in a row, less than a second apart —
+      the sprint's total grows by 5s each time, about 50s in all; a 1 min skip back adds a full minute
 - [ ] Setting persists after relaunch
 
 ### Book switch cancels an active sprint (added 2026-08-11)
