@@ -7,8 +7,8 @@ order these entries had in TODO.md before the split (2026-07-30).
 
 - [2026-12-29, DONE] Listening Sprint backward-seek compensation didn't net forward+backward
   excursions. The ledger no longer credits audio that was only skipped over
-  (`sprint_ledger.py`, `HeardLedger`), pinned by `tests/test_sprint_ledger.py`. The setting still
-  defaults Off. The entry as it stood:
+  (`sprint_ledger.py`, `HeardLedger`), pinned by `tests/test_sprint_ledger.py`. The setting is
+  On by default since the same day. The entry as it stood:
   - [2026-08-11] The pure tick-to-tick `_last_known_pos` diff in `SprintPanel.update_sprint_state`
     can't tell a genuine rewind from "seeked forward then came back" — seeking forward 20 minutes then
     back to the same spot on a 10-minute sprint currently inflates it to ~30 minutes, since the diff

@@ -32,11 +32,14 @@ always is during playback, so nothing changes there.
 
 **Removed:** the temporary `SPRINT-REWIND-TRACE` warning (its VT-boundary question was answered on
 2026-08-11, and a false backward reading can no longer credit unheard audio). A `logger.debug` line
-replaces it. The setting still defaults Off: whether to turn it on by default is Pryme's call after a
-live check (TESTING.md, "Backward-seek compensation").
+replaces it.
+
+**Default On since the same day** (Pryme's decision after the live checks), and the buttons read
+On | Off, the default on the left as in the other toggles. A choice already saved in the config is kept.
 
 **Tests:** `tests/test_sprint_ledger.py` (pure logic) and `tests/test_realapp_sprint_skips.py` (ten 5s
-skips, 1 min skips, forward and back, in the real app at 1x and 2x). Not yet live-verified.
+skips, 1 min skips, forward and back, in the real app at 1x and 2x), `tests/test_sprint_compensation_default.py`.
+Live-verified by Pryme at 1x and 2x.
 
 ## 2026-12-29 — Themes tab blur: the chapter hint vanished while held (`render()` and graphics effects)
 

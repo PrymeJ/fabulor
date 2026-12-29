@@ -119,12 +119,12 @@ class SprintPanel(QWidget):
         self._grace_percentage = self.config.get_sprint_grace_percentage()
         self._grace_fixed_s = self.config.get_sprint_grace_fixed_s()
         self._grace_custom_s = self.config.get_sprint_grace_custom_s()
-        # Backward-seek compensation (Pass 3, behind a setting, default Off since
-        # 2026-08-11). The first version diffed each tick against the previous one and
+        # Backward-seek compensation (Pass 3, behind a setting, default On since
+        # 2026-12-29). The first version diffed each tick against the previous one and
         # could not tell a genuine rewind from "seeked forward then came back": a
         # 10-minute sprint, seek forward 20 minutes, seek back to the same spot, became
-        # a 30-minute sprint. Fixed 2026-12-29 by not crediting audio that was only
-        # skipped over (HeardLedger); the default is still Off.
+        # a 30-minute sprint, so the setting was Off by default from 2026-08-11. Fixed
+        # 2026-12-29 by not crediting audio that was only skipped over (HeardLedger).
         self._backward_compensation = self.config.get_sprint_backward_seek_compensation()
         # Shared with app.py's _INDICATOR_DISMISS_MS — how long "Sprint failed"/
         # "Sprint completed" show in the indicator zone before clearing.
@@ -236,7 +236,7 @@ class SprintPanel(QWidget):
         backward_layout = QHBoxLayout()
         backward_layout.setSpacing(5)
         self._backward_compensation_btns = {}
-        for enabled, text in [(False, "Off"), (True, "On")]:
+        for enabled, text in [(True, "On"), (False, "Off")]:
             btn = QPushButton(text)
             btn.setObjectName("pattern_button")
             btn.clicked.connect(lambda _, e=enabled: self._set_backward_compensation(e))

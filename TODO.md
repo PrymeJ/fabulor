@@ -51,6 +51,22 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
     (`paused` True); relinked and past the boundary, no failed open. Not seen again in 12 runs under
     load on the branch and 12 on `main`.
   If one fails again, note the date and what else was running.
+- [2026-12-29] Three more, once each in a full run with 5 test processes at once and `/tmp` (in RAM) close
+  to its quota; all passed when run alone right after:
+  - `test_realapp_open_recovery.py::test_a_book_relinked_in_time_opens_the_window_on_it` and
+    `::test_a_scan_slower_than_the_limit_shows_the_carousel_then_restores`: over their time limits
+    (2.3s against 1.6s, 2.9s against 2.5s).
+  - `test_watch_integration.py::test_a_flagged_book_coming_back_as_a_copy_waits_and_is_re_checked`: one
+    book still in a dict that should have been empty. 3 of 3 passes alone.
+
+### The test run can segfault with the test files in a certain order
+- [2026-12-29] Running these in this order crashes in `test_book_watch.py`'s `pump()`, on `main`
+  (`1df7e6a`) in 4 of 6 runs: `test_panel_settle_resume`, `test_open_recovery`, `test_change_check`,
+  `test_media_controls`, `test_book_detail_tag_chips_keys`, `test_panel_backdrop`,
+  `test_settings_close_hover_guard`, `test_book_watch`, then more files (the crash comes before them). The
+  backtrace is a Qt timer firing (`QTimerInfoList::activateTimers` into `notifyInternal2`), so probably
+  on an object already deleted (not confirmed). None of the first seven alone followed by
+  `test_book_watch` does it (3 runs each). Not known whether the app or only a test leaves the timer behind.
 
 ### A hovered Speed or Next button flickers when Settings tabs are switched with the keys — not to be fixed now (Pryme)
 - [2026-12-29] With the mouse parked on the Speed or Next button, switching Settings tabs with the

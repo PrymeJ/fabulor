@@ -1627,8 +1627,8 @@ Test against both an embedded-M4B/CUE book AND a multi-file (VT) book.
 ## Listening Sprint (added 2026-08-10/11, extended 2026-08-11 and 2026-08-12)
 
 ### Basic run
-- [x] Set a short sprint (e.g. 5 min) — indicator shows `-MM:SS | TT:TT`, remaining ticking down,
-      total staying fixed
+- [x] Set a short sprint (e.g. 5 min) — indicator shows `-MM:SS · TT:TT`, remaining ticking down,
+      total staying fixed as long as you don't rewind (see "Backward-seek compensation")
 - [x] Sprint indicator text updates every ~200ms while playing, does NOT freeze or go blank at any
       point during a normal run (regression check for the shared-label interference bug — sleep's
       own per-tick emit must not blank sprint's text)
@@ -1667,7 +1667,8 @@ Test against both an embedded-M4B/CUE book AND a multi-file (VT) book.
 - [ ] Let grace exhaust while paused — "Sprint failed" shows for the full dismiss window (~2s,
       not the near-instant dismissal this session found and fixed — see NOTES.md), then clears
 - [ ] Set grace to "None" — pausing at all cancels the sprint immediately (no grace window)
-- [ ] Forward seeking mid-sprint does NOT consume grace or pause the sprint (seeks are free)
+- [ ] Forward seeking mid-sprint does NOT consume grace or pause the sprint, and does NOT change the
+      total, unless it skips over audio you rewound (see "Backward-seek compensation")
 
 ### Grace-exhaustion warning pulsation (added 2026-08-12)
 - [ ] 6s grace pool, pause — no pulsation for the first 1s, starts at 5s remaining
@@ -1677,7 +1678,7 @@ Test against both an embedded-M4B/CUE book AND a multi-file (VT) book.
       returns to full opacity (not left mid-fade)
 - [ ] Pause until grace exhausts — pulsation stops exactly as "Sprint failed" appears (not still
       pulsating behind the message)
-- [ ] EOC sprint — same pulsation behavior as duration mode (grace pool applies identically)
+- [ ] EOC sprint with Fixed or Custom grace — same pulsation behavior as duration mode
 
 ### Books / Sprints stats (Overall tab, added 2026-08-12)
 - [ ] Overall tab shows exactly 10 rows, NO vertical scrollbar — even with mouse wheel scrolled over
@@ -1718,19 +1719,21 @@ Test against both an embedded-M4B/CUE book AND a multi-file (VT) book.
       the button synchronously — the panel-open-only sync path alone is not enough, since it never
       re-runs on a disarm that happens while the panel is already open)
 
-### Backward-seek compensation (added 2026-08-11, config-gated, default Off; reworked 2026-12-29)
-- [ ] Toggle Off (default) — seeking backward during an active sprint does NOT change the displayed
-      remaining time at all
-- [ ] Toggle On — seeking backward visibly extends the remaining time by the rewound distance,
-      converted to WALL-CLOCK seconds (at e.g. 2x speed, a 5-second backward seek should add ~5
-      seconds to the timer, NOT 10 — regression check for the speed/wall-clock unit-mismatch bug;
-      test explicitly at a non-1x speed, the bug was invisible at 1x)
-- [ ] Toggle On, seek forward 20 minutes then straight back to the same spot — the remaining time
-      does NOT change (fixed 2026-12-29; before, a 10-min sprint became ~30 min). If a few seconds
+### Backward-seek compensation (added 2026-08-11, config-gated; reworked and default On 2026-12-29)
+- [ ] Fresh config — the toggle reads On | Off with On selected; a config where Off was chosen before
+      still shows Off
+- [ ] Toggle On (default) — seeking backward adds the rewound distance to the sprint's total and
+      remaining time, converted to WALL-CLOCK seconds: at 2x, going back 10 seconds of audio (what a
+      5s skip does at 2x) adds 5 seconds, NOT 10 (regression check for the speed/wall-clock
+      unit-mismatch bug; test at a non-1x speed, the bug was invisible at 1x)
+- [ ] Toggle Off — seeking backward during an active sprint does NOT change the total; the remaining
+      time just keeps ticking down
+- [ ] Toggle On, seek forward 20 minutes then straight back to the same spot — the total does
+      NOT change (fixed 2026-12-29; before, a 10-min sprint became ~30 min). If a few seconds
       played before coming back, only those seconds are added
-- [ ] Toggle On, rewind 30s, then seek forward 30s again without listening — the 30s added by the
-      rewind is taken off again
-- [ ] Toggle On, right after starting a sprint: ten 5s skips back in a row, less than a second apart —
+- [x] Toggle On, skip back and then forward again by the same amount — the forward skip takes off no
+      more than its own length (a 5s skip takes off 5s, or a little less for what played in between)
+- [x] Toggle On, right after starting a sprint: ten 5s skips back in a row, less than a second apart —
       the sprint's total grows by 5s each time, about 50s in all; a 1 min skip back adds a full minute
 - [ ] Setting persists after relaunch
 
@@ -1741,7 +1744,7 @@ Test against both an embedded-M4B/CUE book AND a multi-file (VT) book.
       sleep/sprint conflict-gate confirms must all still disarm SILENTLY, no message
 
 ### End-of-chapter mode (added 2026-08-11)
-- [ ] Click "End of chapter" in the duration grid — sprint arms, indicator shows `00:00 | chapter`
+- [ ] Click "End of chapter" in the duration grid — sprint arms, indicator shows `00:00 · chapter`
       and ticks UP (elapsed, not counting down like duration mode)
 - [ ] Let playback reach the anchor chapter's end naturally (no seeking) — "Sprint completed" shows,
       playback continues uninterrupted (matches duration mode's own non-pausing completion)
@@ -1750,8 +1753,9 @@ Test against both an embedded-M4B/CUE book AND a multi-file (VT) book.
       failure)
 - [ ] Arm, then seek backward — sprint stays armed, elapsed continues ticking from where it was (no
       cancellation for backward navigation)
-- [ ] Arm, then pause until the grace pool exhausts — "Sprint failed" shows (grace still applies in
-      EOC mode)
+- [ ] Arm with Fixed or Custom grace, then pause until the grace pool exhausts — "Sprint failed" shows
+- [ ] Arm with Percentage grace (the default), then pause — "Sprint failed" shows immediately: an EOC
+      sprint has no duration to take a percentage of, so its grace is 0, the same as "None"
 - [ ] Arm, navigate backward to an earlier chapter, then play forward through to the ORIGINAL anchor
       chapter's end — sprint completes normally (the anchor is fixed at arm time; backward navigation
       alone never cancels, only a seek that lands PAST the anchor does)

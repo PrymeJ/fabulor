@@ -324,7 +324,7 @@ class Config:
         self.settings.setValue("sprint_grace_custom_s", seconds)
 
     def get_sprint_backward_seek_compensation(self):
-        return self.settings.value("sprint_backward_seek_compensation", "false") == "true"
+        return self.settings.value("sprint_backward_seek_compensation", "true") == "true"
 
     def set_sprint_backward_seek_compensation(self, enabled):
         self.settings.setValue("sprint_backward_seek_compensation", str(enabled).lower())

@@ -1,6 +1,6 @@
 ## Session Summary — 2026-12-29 Session 6 — sprint backward-seek compensation stops double-counting
 
-Branch `fix/sprint-backward-seek`, not merged; needs Pryme's live check.
+Branch `fix/sprint-backward-seek`; live checks passed (Pryme), merged to `main`.
 
 - **Bug:** with backward-seek compensation On, seeking forward 20 minutes and back to the same spot
   turned a 10-minute sprint into ~30 minutes (TODO since 2026-08-11).
@@ -10,8 +10,11 @@ Branch `fix/sprint-backward-seek`, not merged; needs Pryme's live check.
 - **Corrected after Pryme's live check:** only what the sprint had played counted as heard, so soon after
   the start 5s skips added a random 0 to 3s. Audio before the sprint's start now counts as heard, and
   each skip adds its full length.
-- **Tests:** `tests/test_sprint_ledger.py`, `tests/test_realapp_sprint_skips.py`. The setting still
-  defaults Off.
+- **Tests:** `tests/test_sprint_ledger.py`, `tests/test_realapp_sprint_skips.py`,
+  `tests/test_sprint_compensation_default.py`.
+- **Default On:** the setting is now On unless Off was chosen before, and its buttons read On | Off.
+- **TESTING.md:** Listening Sprint items that no longer matched the code are corrected (indicator
+  separator, what seeking does to the total, grace in end-of-chapter mode).
 
 ## Session Summary — 2026-12-29 Session 5 — a tag search takes `_` and `%` literally
 
