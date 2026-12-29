@@ -38,6 +38,23 @@ def check_output():
     return READY if proc.returncode == 0 and has_real_sink(proc.stdout) else NO_OUTPUT
 
 
+class OutputCheck:
+    """One check_output() on a thread of its own. ``result`` is None until it has answered."""
+
+    def __init__(self):
+        self.result = None
+        self._answered = threading.Event()
+        threading.Thread(target=self._run, name="audio-output-check", daemon=True).start()
+
+    def _run(self):
+        self.result = check_output()
+        self._answered.set()
+
+    def wait(self, seconds):
+        self._answered.wait(seconds)
+        return self.result
+
+
 def has_real_sink(listing):
     """``listing``: `pactl list short sinks`, one tab-separated sink per line, name second."""
     names = [line.split("\t")[1] for line in listing.splitlines() if line.count("\t") >= 1]

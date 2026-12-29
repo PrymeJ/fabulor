@@ -1022,8 +1022,9 @@ isolation.
   - A Windows version (SystemMediaTransportControls).
 
 - **[2026-11-16] Play silently does nothing after the audio server restarts.** Fixed on
-  `fix/audio-output-recovery` (2026-12-29), **waiting for Pryme's live test** (TESTING.md, top
-  section); archive this part once it passes. Root cause and design: NOTES.md, 2026-12-29.
+  `fix/audio-output-recovery` (2026-12-29, reworked 2026-12-30 after a failed live test), **waiting
+  for Pryme's live test** (TESTING.md, top section); archive this part once it passes. Root cause:
+  NOTES.md, 2026-12-29; design: 2026-12-30.
   Still open:
   - **The chapter slider pinned at full** after Next/Prev was not reproduced: frozen, both put it at
     the chapter's start, in this code and in the code of 2026-11-16 (about 500 random operations,
@@ -1074,6 +1075,10 @@ isolation.
   paying its full ~640ms pipeline (see 2026-08-02 narrowing report) synchronously during/near the
   flow animation window, but the directional asymmetry is unexplained and must be captured before
   any fix is attempted.
+
+  **Measured 2026-12-30** (sandbox, offscreen, so probably high; cover-art theme on, sound working or not):
+  a pick stalls the window for 0.4-0.8 s just before or at the start of the flow, and for about
+  0.2-0.4 s at the end of the fade.
 
   **Proposed design (not yet built, needs instrumentation first):** reframe from "skip invisible
   work" (dirty-flag idea, rejected — on a book-switch everything genuinely needs repainting

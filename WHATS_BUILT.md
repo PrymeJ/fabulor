@@ -18,9 +18,10 @@ All mode detection happens in `_resolve_playlist()` (run async on a `QThreadPool
 
 ### Player — playback behaviors
 
-- **Sound recovery** (`audio_recovery.py`, 2026-12-29): after the audio server restarts, a book that
-  is frozen or was dropped gets its sound back by itself, at the same position; paused stays paused. A
-  banner shows while there is no output and after three failed tries. NOTES.md, 2026-12-29.
+- **Sound recovery** (`audio_recovery.py`): with no sound output (the audio server restarted, or was
+  down at a launch or a pick) the book stays open on mpv's silent output, paused and seekable. When there
+  is an output again it goes back to it at the same position, and plays if Play had been pressed. A
+  banner shows only if someone is trying to play, and after three failed tries. NOTES.md, 2026-12-30.
 - **Gate/ungate** — `load_book` sets `_play_gated = True` before resolving. If resolve finishes while gated, the result is held in `_held_play`; `ungate_play()` (called from `_on_library_hidden` after the library slide finishes) clears the gate and fires `instance.play()`. Lets panel animations finish before audio starts.
 - **Property caching** — `time_pos`, `duration`, `pause`, `speed` cached via `observe_property` (`_cached_*`). `time_pos` getter adds `_file_offset` under VT; `duration` getter returns `_book_duration` under VT, else `_cached_duration`.
 - **Async seeking** — `seek_async(pos)` issues `command_async('seek', pos, 'absolute+exact')` for in-file seeks, triggers a VT file switch for cross-file seeks, or routes to `_mp3_stop_and_load` for long MP3 seeks. Used by all UI-driven seeks (slider, chapter, right-click, undo, VT cross-file, chapter nav) **and** smart rewind. Skip buttons and position restore stay on the sync `time_pos =` path.

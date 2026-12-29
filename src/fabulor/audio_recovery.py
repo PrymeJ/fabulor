@@ -1,16 +1,24 @@
-"""Brings the sound back after the audio server restarts (NOTES.md, 2026-12-29).
+"""Keeps a book usable while there is no sound output, and brings the sound back
+(NOTES.md, 2026-12-29 and 2026-12-30).
 
-Two failures, both silent before this:
+How the output goes away, all of it silent before this:
 
-- FROZEN (WirePlumber restarted): mpv keeps the file and says it is playing, but its stream is
-  gone, so its raw position stands still. mpv reports nothing (current-ao stays "pulse"), so
-  the standing position is the only sign. Fix: mpv's ao-reload.
+- FROZEN (WirePlumber restarted while playing): mpv keeps the file and says it is playing, but
+  its stream is gone, so its raw position stands still. mpv reports nothing (current-ao stays
+  "pulse"), so the standing position is the only sign.
 - DROPPED (PipeWire restarted): mpv couldn't reopen its output and unloaded the file. It says
-  so (Player.AUDIO_OUTPUT_FAILED). Fix: reload the book where it was.
+  so (Player.AUDIO_OUTPUT_FAILED), and MainWindow has the player open it again silently.
+- SILENT from the start: a book loaded while there was no output (Player._start_book).
 
-Neither fix may run before a real output exists: opening one while WirePlumber is down hangs
-mpv. So audio_output.check_output runs first, on a thread, and Player.watch_output_open
-covers the output going away right after that check.
+Opening an output that isn't there hangs mpv, so while there is none the player sits on mpv's
+own silent output: paused, the book open, every seek real. This class then asks for an output
+until there is one (audio_output.check_output, on a thread), goes back to it, and starts
+playback if Play was pressed. A frozen stream with an output already back only needs mpv's
+ao-reload.
+
+The banner is about the wait, not about a book. It shows only if something was playing when the
+sound went or Play was pressed, only once a check has found no output, and never over a flow
+animation or a theme fade.
 
 Driven by MainWindow's 200 ms tick. Every step logs one [AUDIO-RECOVERY] line.
 """
@@ -25,12 +33,13 @@ from . import audio_output
 
 logger = logging.getLogger(__name__)
 
-IDLE, CHECKING, WAITING, REOPENING, RELOADING, GAVE_UP = (
-    "idle", "checking", "waiting", "reopening", "reloading", "gave up")
-FROZEN, DROPPED = "frozen", "dropped"
+IDLE, CHECKING, WAITING, REOPENING, SWITCHING, GAVE_UP = (
+    "idle", "checking", "waiting", "reopening", "switching", "gave up")
+FROZEN, SILENT = "frozen", "silent"
 
 TEXT_WAITING = "Waiting for the sound output…"
 TEXT_NO_SOUND = "No sound. Restart Fabulor."
+TEXTS = (TEXT_WAITING, TEXT_NO_SOUND)
 
 
 class FreezeDetector:
@@ -74,8 +83,11 @@ class AudioRecovery(QObject):
     RECHECK_S = 1.0
     SLOW_RECHECK_S = 5.0         # after SLOW_AFTER checks without an output
     SLOW_AFTER = 10
-    VERIFY_S = 5.0               # an ao-reload that hasn't moved the position by then failed
-    RELOAD_S = 15.0
+    VERIFY_S = 5.0               # playback that hasn't moved by then didn't come back
+    SWITCH_S = 15.0              # for the real output to open
+    UNSETTLED_S = 10.0           # a seek that takes longer than this no longer holds it up
+    RESEEK_TICKS = 15            # 3 s: longer than an exact seek in a long VBR file takes
+    QUIET_TICKS = 2              # the theme fade starts just after the flow ends
 
     _checked = Signal(int, str)
 
@@ -88,37 +100,107 @@ class AudioRecovery(QObject):
         self._detector = FreezeDetector()
         self._token = 0
         self.state, self.kind = IDLE, None
-        self.book_id = None
-        # A dropped book comes back playing or paused; Play/Pause flips it while it waits.
-        self.wait_state = {"book_id": None, "playing": False, "seek_target": None}
-        self.pos = None
         self._tries = self._checks = 0
         self._due = 0.0
-        self._banner = None
+        self._unsettled = 0          # ticks the seek under way has taken
+        self._ready_at = None        # an output was found, but a seek or load is under way
+        self._asked = False          # Play after giving up: try even if it can't be checked
+        self._on_play = False        # the running check is Play's own, not a wait's
+        self._session_paused = False
+        self._played_at = None       # when audio_play last started it
+        self._text = None            # what the banner says, once a check found no output
+        self._banner_due = False     # and whether anyone is waiting to hear something
+        self._quiet = 0
         self._checked.connect(self._on_checked)
 
-    # --- What the window asks -------------------------------------------------------------
+    # --- What the window tells it -----------------------------------------------------------
 
-    @property
-    def holds_dropped_book(self):
-        """The loaded book was dropped and is on its way back."""
-        return self.kind == DROPPED and self.state in (CHECKING, WAITING, RELOADING)
-
-    def cancel(self):
-        """The user moved on: another book, or this one removed."""
+    def book_picked(self, was_playing):
+        """Another book. The wait and its banner stay; the count starts again."""
         if self.state != IDLE:
-            self._log("cancelled")
+            self._log("another book was picked")
+        self._stop()
+        self._banner_due = self._banner_due or was_playing
+        self._player.load_undecided = True   # load_book is queued: a tick may come first
+
+    def book_removed(self):
         self._finish()
+
+    def book_dropped(self, playing):
+        """mpv unloaded the book because its output failed; it is being reopened silently."""
+        self._log(f"DETECTED dropped book (playing={playing})")
+        self._banner_due = self._banner_due or playing
+        self._pause_session()
+        self.kind = SILENT
+        if self.state in (SWITCHING, REOPENING):
+            self._failed_try()               # the output went away again: that try is spent
+        elif self.state == IDLE:
+            self._begin_silent()             # else a check is running or due, or it gave up
+
+    def play_pressed(self):
+        """Play is wanted. Healthy playback clears this again at the next tick."""
+        self._banner_due = True
+        if self.state == GAVE_UP:
+            self._log("Play pressed after giving up: trying again")
+            self._tries = self._checks = 0
+            self._asked = True
+            self._start_check()
+        elif self.state == IDLE and not self._player.silent:
+            # The output may have gone while the book was paused, which nothing reports. The
+            # position alone would take over 4 s to show it (mpv's jitters first).
+            self._on_play = True
+            self._start_check()
+
+    def pause_pressed(self):
+        self._banner_due = False
+        self._host.audio_hide_banner()
 
     # --- The tick ---------------------------------------------------------------------------
 
     def tick(self):
+        if self._player.load_undecided:
+            return                           # the load is about to choose its output
+        if self._player.silent:
+            self._tick_silent()
+        else:
+            self._tick_sound()
+        self._tick_banner()
+
+    def _tick_silent(self):
+        if self.state == IDLE:
+            self._log("no sound output: the book waits, paused")
+            self._begin_silent()
+            return
+        p = self._player
+        self._unsettled = 0 if p.settled else self._unsettled + 1
+        if self._unsettled >= self.RESEEK_TICKS:
+            self._unsettled = 0
+            p.retry_seek()
         if self.state == WAITING and self._clock() >= self._due:
             self._start_check()
-        elif self.state == RELOADING:
-            self._tick_reloading()
+        elif self.state == SWITCHING:
+            if p.sound_open and p.settled:
+                self._sound_is_open()
+            elif self._clock() >= self._due:
+                self._failed_try()
+
+    def _sound_is_open(self):
+        self._player.end_silence()
+        if not self._host.audio_wants_playing():
+            self._log("sound output is back; the book stays paused")
+            self._finish()
             return
-        if self.kind == DROPPED:
+        self._log("sound output is back: playing")
+        self.kind, self.state, self._due = FROZEN, REOPENING, self._clock() + self.VERIFY_S
+        self._session_paused, self._played_at = False, datetime.now()     # audio_play starts it
+        self._detector.reset()
+        self._host.audio_play()
+
+    def _tick_sound(self):
+        if self.kind == SILENT or (self.state == IDLE and self._player.position_known
+                                   and (self._text or self._banner_due)):
+            # A load found an output, or nothing was wrong in the first place.
+            self._finish()
             return
         if not self._host.audio_should_be_moving():
             # Paused, loading, seeking, at the end... An output being reopened is let finish.
@@ -133,64 +215,42 @@ class AudioRecovery(QObject):
             if self.kind == FROZEN:
                 self._log("sound is back")
                 self._finish()
-                self._host.audio_resume_session()
         elif self.state == IDLE and self._detector.frozen:
             self._on_frozen()
+        elif self.state == WAITING and self._clock() >= self._due:
+            self._start_check()
         elif self.state == REOPENING and self._clock() >= self._due:
             self._failed_try()
 
     def _on_frozen(self):
-        self.kind, self.book_id = FROZEN, self._host.audio_book_id()
+        self.kind = FROZEN
         self._tries = self._checks = 0
-        # The time since the position stood still isn't listening.
-        self._host.audio_pause_session(self._detector.moved_at)
+        self._banner_due = True
+        self._pause_session()
         self._log("DETECTED frozen playback: checking for an output")
         self._start_check()
 
-    # --- A dropped book ---------------------------------------------------------------------
-
-    def take_dropped_book(self, book_id, pos, playing):
-        """mpv unloaded ``book_id`` because its output failed, or never opened."""
-        if self.kind == DROPPED and self.book_id == book_id:
-            # Ours already. Counting from 0 again here would retry for ever.
-            if self.state == RELOADING:
-                self.wait_state["playing"] = playing
-                self._log("the reload lost its output")
-                self._failed_try()
-            return                           # else a reload given up on failed late
-        # An ao-reload whose output went away under it arrives here too: keep its count.
-        if self.kind != FROZEN or self.state == GAVE_UP:
-            self._tries = 0
-        self.kind, self.book_id, self.pos = DROPPED, book_id, pos
-        self.wait_state = {"book_id": book_id, "playing": playing, "seek_target": None}
-        self._checks = 0
-        # mpv can block the main thread until the server is back: that time isn't listening.
-        self._host.audio_pause_session(self._detector.moved_at)
-        self._log(f"DETECTED dropped book (playing={playing}): checking for an output")
-        self._start_check()
-
-    def forget_reload(self):
-        """The reload failed for another reason (a missing or broken file): not ours."""
-        self._log("the reload failed for another reason: handing over")
-        self._finish()
-
-    def retry_dropped(self):
-        """Play pressed on a dropped book after giving up. True if it was one."""
-        if self.kind != DROPPED or self.state != GAVE_UP:
-            return False
+    def _begin_silent(self):
+        self.kind = SILENT
         self._tries = self._checks = 0
-        self.wait_state["playing"] = True
-        self._log("Play pressed after giving up: trying again")
-        self._host.audio_hold_position(self.book_id, self.pos)
         self._start_check()
-        return True
 
-    def _tick_reloading(self):
-        if self._player.output_was_open and self._host.audio_reload_done():
-            self._log("book reloaded")
-            self._finish()
-        elif self._clock() >= self._due:
-            self._failed_try()
+    def _pause_session(self):
+        # The time since the position stood still isn't listening.
+        self._host.audio_pause_session(self._detector.moved_at or self._played_at)
+        self._session_paused = True
+
+    # --- The banner -------------------------------------------------------------------------
+
+    def _tick_banner(self):
+        wanted = self._text if self._banner_due else None
+        if wanted is None or self._host.audio_banner_text() == wanted:
+            self._quiet = 0
+            return
+        self._quiet = self._quiet + 1 if self._host.audio_can_show_banner() else 0
+        if self._quiet >= self.QUIET_TICKS:
+            self._quiet = 0
+            self._host.audio_show_banner(wanted)
 
     # --- Check, act, count ------------------------------------------------------------------
 
@@ -210,62 +270,93 @@ class AudioRecovery(QObject):
         threading.Thread(target=run, name="audio-output-check", daemon=True).start()
 
     def _on_checked(self, token, result):
-        if token != self._token or self.state != CHECKING:
+        if token != self._token or self.state != CHECKING or self._player.load_undecided:
+            if token == self._token and self.state == CHECKING:
+                self._wait(0)                # a load came in between: it chooses first
             return
         self._checks += 1
+        if self._on_play:
+            self._on_play = False
+            if result != audio_output.NO_OUTPUT or self._detector.moving:
+                self._stop()                 # fine, or it plays and the answer was only late
+                return
+            self._log("Play pressed, but there is no output")
+            self._pause_session()
         if result == audio_output.NO_OUTPUT:
             if self._checks == 1:
                 self._log("no output yet: waiting")
-            self._show(TEXT_WAITING)
+            self._ready_at = None
+            self._text = TEXT_WAITING
+            self._go_silent()
             self._wait(self.SLOW_RECHECK_S if self._checks > self.SLOW_AFTER else self.RECHECK_S)
-        elif result == audio_output.UNKNOWN:
+        elif result == audio_output.UNKNOWN and not self._asked:
             self._log("pactl isn't installed, so opening an output isn't safe")
             self._give_up()
-        elif self.kind == FROZEN:
+        elif not self._player.silent:
             self._tries += 1
             self._log(f"output {result}: ao-reload, try {self._tries}")
             self.state, self._due = REOPENING, self._clock() + self.VERIFY_S
             self._detector.reset()
             self._player.reload_output()
+        elif not self._may_switch():
+            self._wait(0)                    # looked at again on the next tick
         else:
             self._tries += 1
-            self._log(f"output {result}: reloading the book, try {self._tries}")
-            self.state, self._due = RELOADING, self._clock() + self.RELOAD_S
-            self._host.audio_reload_book(self.pos)
+            self._asked, self._ready_at = False, None
+            self._log(f"output {result}: back to it, try {self._tries}")
+            self.state, self._due = SWITCHING, self._clock() + self.SWITCH_S
+            self._player.open_sound()
+
+    def _may_switch(self):
+        if self._ready_at is None:
+            self._ready_at = self._clock()
+        return (self._host.audio_may_switch()
+                or self._clock() - self._ready_at >= self.UNSETTLED_S)
+
+    def _go_silent(self):
+        """Frozen, or a try that failed: the book waits on the silent output."""
+        if not self._player.silent or self.state == SWITCHING:
+            self._player.go_silent()
+        self.kind = SILENT
 
     def _failed_try(self):
+        self._log(f"try {self._tries} didn't work")
+        self._pause_session()
         if self._tries >= self.MAX_TRIES:
             self._give_up()
-        else:
-            self._log(f"try {self._tries} didn't work")
-            self._wait(self.RECHECK_S)
+            return
+        if self.state == SWITCHING:
+            self._go_silent()
+        self._wait(self.RECHECK_S)
 
     def _wait(self, seconds):
         self.state, self._due = WAITING, self._clock() + seconds
 
     def _give_up(self):
         self._log("GAVE UP")
-        self.state = GAVE_UP
-        self._show(TEXT_NO_SOUND)
-        if self.kind == DROPPED:
-            self._host.audio_gave_up_on_book()
+        self._go_silent()
+        self.state, self._text, self._asked = GAVE_UP, TEXT_NO_SOUND, False
+        self._host.audio_gave_up()
+
+    def _stop(self):
+        self._token += 1                     # a check still running is ignored
+        self.state, self.kind = IDLE, None
+        self._tries = self._checks = 0
+        self._ready_at = None
+        self._asked = self._on_play = self._session_paused = False
+        self._detector.reset()
 
     def _finish(self):
-        self._token += 1                     # a check still running is ignored
-        self.state, self.kind, self.book_id, self.pos = IDLE, None, None, None
-        self._detector.reset()
-        if self._banner is not None:
-            self._host.audio_hide_banner(self._banner)
-            self._banner = None
-
-    def _show(self, text):
-        if self._banner != text:
-            self._banner = text
-            self._host.audio_show_banner(text)
+        """Over: the sound is back, or there is no book."""
+        resume = self._session_paused and self._detector.moving
+        self._stop()
+        self._text, self._banner_due = None, False
+        self._host.audio_hide_banner()
+        if resume:
+            self._host.audio_resume_session()
 
     def _log(self, action):
         p = self._player
-        logger.warning(f"[AUDIO-RECOVERY] book_id={self.book_id} kind={self.kind} "
-                       f"pos={p.time_pos if self.pos is None else self.pos} "
-                       f"raw={p.raw_position} current-ao={p.current_output!r} "
+        logger.warning(f"[AUDIO-RECOVERY] book_id={self._host.audio_book_id()} kind={self.kind} "
+                       f"pos={p.time_pos} raw={p.raw_position} current-ao={p.current_output!r} "
                        f"paused={p.pause} | {action}")

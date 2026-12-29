@@ -1,24 +1,49 @@
-## Sound after an audio server restart — 2026-12-29 Session 7
+## Sound after an audio server restart — 2026-12-30 Session 1
+
+Replaces the list of 2026-12-29: that version failed Pryme's live test on two points (the order of
+things at a load with no output, and a lost seek). Turn the **cover-art theme on** for all of it.
 
 Log: `grep AUDIO-RECOVERY ~/.local/state/fabulor/log/fabulor.log`. Every detection has a line with
-the position, `current-ao` and the action. **In normal use there should be none.**
+the position, `current-ao` and the action, and so has every seek made during a wait. **In normal use
+there should be none.**
 
+"No output" below: `systemctl --user stop wireplumber`. "Back": `systemctl --user start wireplumber`.
+
+**Picking and launching with no output**
+- [ ] No output, start Fabulor: no stall, the flow animation and the theme change run uninterrupted, no
+      banner. Then Back: still paused, no sound starts by itself.
+- [ ] No output, start Fabulor, press Play: the banner shows, the button offers Pause. Back: it plays
+      from the saved position.
+- [ ] No output, paused, pick another book (one in mono or another sample rate too): no stall, flow and
+      theme uninterrupted, no banner. The book can be used as usual, only silent.
+- [ ] Playing, then No output, banner up, pick another book: the banner stays where it is, without
+      sliding out and in.
+- [ ] Playing, then No output, and pick another book at once, before the banner is up: it shows after the
+      flow animation and the theme fade have finished.
+- [ ] Banner up, press Pause: it slides away. Play: it comes back. Back: it plays.
+- [ ] Banner up, Pause, then Back: the book stays paused.
+
+**A seek during the wait wins** (each: playing and paused; single-file and multi-file book)
+- [ ] Playing, No output, wait for the banner, then seek with the progress bar, the chapter bar,
+      Next/Prev, a chapter from the list, the skip buttons and long skip. Back: it is at the last seek.
+- [ ] The same with a dropped book: `systemctl --user restart pipewire; systemctl --user stop wireplumber`
+      instead of No output (the log says `DETECTED dropped book`).
+- [ ] The same, with Undo after a long skip: it is back where the skip started.
+- [ ] No output, start Fabulor, seek, Play, Back: it plays from the seek, with no smart rewind on top.
+- [ ] Multi-file book: a seek into another file during the wait, then Back, then Next/Prev and Undo.
+
+**Restarts**
 - [ ] Playing, `systemctl --user restart wireplumber`: sound back by itself after about 2-3 s.
-- [ ] Paused, the same: stays paused and silent; the next Play is silent for about 2 s, then plays.
-- [ ] Playing, `systemctl --user restart pipewire`: the book reloads and plays on at the same position;
-      a running Sprint is cancelled and an open panel closes.
-- [ ] Paused, the same: it comes back paused at the same position.
-- [ ] `systemctl --user stop wireplumber` for 10 s while playing, then `start`: the banner "Waiting for
-      the sound output…", the window stays responsive, then the sound returns.
-- [ ] The same, but pick another book while the banner shows (one in mono or another sample rate too):
-      the window pauses for 1.4 s at most, and the new book is ready at its own position once the
-      output is back.
-- [ ] Then pick a second book while the first one still waits: only the second comes back, paused, at its
-      own position.
-- [ ] Fabulor started while WirePlumber is stopped: the banner shows; after `start` the last book is there,
-      paused, at its position, and **no sound starts by itself**. Play works.
-- [ ] The same, with Play pressed during the banner: it starts playing once the output is back.
-- [ ] Multi-file book: after a recovery, Next/Prev across files and Undo land where they should.
+- [ ] Paused, the same: stays paused; the next Play is silent for a few seconds, then plays.
+- [ ] Playing, `systemctl --user restart pipewire`: it plays on at the same position. A running Sprint
+      and an open panel stay.
+- [ ] Paused, the same: it is still paused at the same position.
+- [ ] Volume and speed are the same after each of these.
+
+**Around it**
+- [ ] No output, Play from the earbuds or a media key: same as the button (banner, plays when Back).
+- [ ] No output, start the Sleep timer or a Sprint: no listening time is added until the sound is back.
+      The timer itself runs on (left like that on purpose).
 - [ ] Suspend and resume, playing and paused.
 - [ ] Bluetooth headphones connected and disconnected while playing.
 - [ ] Wired headphones unplugged and plugged in while playing.

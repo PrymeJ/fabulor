@@ -1,4 +1,65 @@
+## 2026-12-30 — No sound output: the book stays open on mpv's silent output
+
+Second version of the sound recovery (first: the 2026-12-29 entry below, whose root causes still
+hold). Pryme's live test of `63bc88e` failed on two points.
+
+**1. A pick or a launch with no output stalled the window, and the banner got in the way.** Every load
+opened the output, and the 1.5 s cut of `StuckWatch` was the way out, so the window hung for that long each
+time. Measured in the sandbox with the cover-art theme on: the flow animation started 2.2 s after a pick
+(4.5 s after a launch) instead of about 0.9 s. The failure then dropped the book, and its reload showed
+the banner over the flow and the theme fade, whether or not anyone wanted to play.
+
+**2. A seek made during the wait was lost.** A dropped book had no file, so `seek_async` refused, and the
+reload used the position held at the drop.
+
+**Design: don't open an output that isn't there.**
+- `Player.load_book` starts an `OutputCheck` (pactl, on a thread) while the panel slides out;
+  `_start_book` reads its answer. No output, or no answer yet: mpv's `ao` is set to `null`, paused. Its
+  silent output never blocks. The constructor's `ao='pulse'` is untouched.
+- A frozen book goes silent in place. A dropped one is opened again at once by `reopen_silently`: not a
+  load, so no flow, no closed panels, no cancelled Sprint. Seeks are real there. Those made in the
+  moment before the file is open are held, and the last one is where it opens.
+- `AudioRecovery` keeps asking for an output. Once there is one: `ao=pulse`, back to the exact spot,
+  and Play if Play had been pressed. Changing `ao` moves mpv on by about 0.2 s, hence
+  `_seek_in_place`.
+- **Never unpaused while silent.** The pause setter refuses it, and the class's own unpauses ask `_silent`. A Play
+  is only `MainWindow._wants_playing`. `_start_listening` opens no session there, so no time counts.
+- After three failed tries: "No sound. Restart Fabulor."; Play then tries again.
+- "Can't check" (`UNKNOWN`, no pactl) is not "no output": a load goes to pulse as before. A late
+  answer on a working system: the book starts silent and goes to the real output by itself, no banner.
+- The banner belongs to the wait, not to a book. It shows only if something was playing when the sound
+  went or Play is pressed, and only after the flow, the theme fade and any panel slide. Pause hides it.
+- Smart rewind runs when the sound is back, but not after a seek made during the wait.
+
+**Measured after** (sandbox, cover-art theme on): the flow starts 0.83-0.99 s after a pick, with or
+without an output, and no mpv call took more than 15 ms. One pick had a 1.03 s stall that six more didn't
+repeat; its cause is unknown. Seeks on a multi-file book, an M4B and an MP3, dropped and frozen, playing
+and paused, with Undo, all landed where they were asked to.
+
+**Found on the way**
+- An output that went away while the book was paused took 4.4 s to notice after Play, because mpv's
+  position jitters before it stands still. Every Play now runs one check of its own. If the
+  output is back by then (a quick restart), the check can't tell, and the standing position still has to
+  show it.
+- mpv can load a reopened file twice, when its first load was already queued as the output failed. The
+  second one starts at 0 and the seek is lost: `retry_seek` asks again after 3 s.
+- Right after WirePlumber starts, the first return to pulse can fail. The second try works.
+
+**Limits**
+- An output that goes away between the check and the opening still stalls the window for up to 1.5 s;
+  so does one that goes away unnoticed just before a file of another format.
+- `pactl` taking over 2 s counts as "no output".
+- With PipeWire itself down the window can still freeze (TODO.md).
+- Untested on real hardware: Bluetooth, unplugging, suspend.
+
+**Tests:** `tests/test_audio_recovery.py`. The other tests get a working output from
+`tests/conftest.py`, and the real-app drivers set the same.
+
 ## 2026-12-29 — No sound after the audio server restarts: detection and recovery
+
+**Partly superseded by the 2026-12-30 entry above:** a dropped book is no longer reloaded, a load with
+no output no longer tries to open one, and Play on a paused book checks for an output at once. The root
+causes, the trap and `StuckWatch` below still hold.
 
 Closes the TODO of 2026-11-16, except the pinned chapter slider (below). Everything here was
 measured in an isolated PipeWire 1.6.12 / WirePlumber 0.5.21 session with a fake output, using the

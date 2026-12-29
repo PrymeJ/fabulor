@@ -1,3 +1,19 @@
+## Session Summary — 2026-12-30 Session 1 — no sound output: no stall, and seeks count
+
+Branch `fix/audio-output-recovery`; **not live-tested yet, not merged**. Pryme's live test of the first
+version (2026-12-29 Session 7) failed on two points; both are reworked.
+
+- **No stall:** a load checks for a sound output first. Without one the book opens on mpv's silent output,
+  paused, and goes to the real one when it is back. mpv's `ao` changes at runtime (Pryme approved);
+  the initialization code is untouched.
+- **Seeks win:** the book stays open while it waits, so a seek made then is where it plays from.
+- **Banner:** only if something was playing or Play is pressed, and only after the flow animation and the
+  theme fade. A pick leaves it in place, Pause hides it.
+- A PipeWire restart no longer closes panels or cancels a Sprint.
+- **Limits:** an output that disappears between the check and the opening can still stall the window
+  for up to 1.5 s. Details: NOTES.md 2026-12-30.
+- **Not part of it:** the cover-art theme's own stalls at a book switch, measured into TODO.md.
+
 ## Session Summary — 2026-12-29 Session 7 — the sound comes back after the audio server restarts
 
 Branch `fix/audio-output-recovery`; **not live-tested yet, not merged**.

@@ -87,6 +87,8 @@ def main():
         return real_mpv(*args, **kwargs)
 
     player_mod.MPV = mpv_without_audio
+    from fabulor import audio_output
+    audio_output.check_output = lambda: audio_output.READY    # whatever this machine has
 
     from fabulor.logger_setup import setup_logging
     setup_logging()                    # into $XDG_STATE_HOME, i.e. the scratch folder

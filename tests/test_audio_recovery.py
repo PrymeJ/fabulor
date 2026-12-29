@@ -1,5 +1,5 @@
 """The sound output going away and coming back (audio_output.py, audio_recovery.py; NOTES.md,
-2026-12-29). Pure logic with stand-ins: the real servers were restarted in an isolated session."""
+2026-12-29 and 2026-12-30). Pure logic with stand-ins: the real servers were restarted in an isolated session."""
 import socket
 import subprocess
 import time
@@ -10,7 +10,8 @@ from unittest.mock import MagicMock
 import pytest
 
 from fabulor import audio_output, audio_recovery as ar
-from fabulor.audio_output import NO_OUTPUT, READY, UNKNOWN, StuckWatch
+from fabulor.audio_output import NO_OUTPUT, READY, UNKNOWN, OutputCheck, StuckWatch
+from fabulor.audio_output import check_output as real_check_output     # conftest replaces it
 from fabulor.audio_recovery import AudioRecovery, FreezeDetector
 from fabulor.player import Player
 from fabulor.session_recorder import SessionRecorder
@@ -47,12 +48,12 @@ def _pactl(monkeypatch, result, path="/usr/bin/pactl"):
     (OSError(), NO_OUTPUT)])
 def test_check_output(monkeypatch, result, expected):
     _pactl(monkeypatch, result)
-    assert audio_output.check_output() == expected
+    assert real_check_output() == expected
 
 
 def test_check_output_without_pactl(monkeypatch):
     _pactl(monkeypatch, None, path=None)
-    assert audio_output.check_output() == UNKNOWN
+    assert real_check_output() == UNKNOWN
 
 
 def test_cut_closes_only_the_pulse_connection(tmp_path):
@@ -165,15 +166,17 @@ def test_a_seek_in_a_frozen_book_is_not_movement():
 
 class Rig:
     """A window and a player in one; ``answers`` are the output checks' results in order,
-    the last one repeating."""
+    the last one repeating. mpv is modelled by ``ao``, ``paused`` and ``raw``."""
 
-    def __init__(self, *answers):
+    def __init__(self, *answers, playing=True):
         self.t = 0.0
-        self.raw, self.paused, self.moving, self.step = 50.0, False, True, 0.2
-        self.output_was_open, self.current_output, self.time_pos = True, "pulse", 50.0
+        self.raw, self.moving, self.step = 50.0, True, 0.2
+        self.ao, self.silent, self.paused, self.wants = "pulse", False, not playing, playing
+        self.load_undecided, self.settled, self.position_known = False, True, True
         self.answers = list(answers) or [READY]
-        self.reopened, self.reloads, self.banner, self.did = 0, [], None, []
-        self.reload_works = True
+        self.opens = True                    # does going back to the real output work?
+        self.reopened, self.switched, self.reseeks, self.did = 0, 0, 0, []
+        self.banner, self.shown, self.free, self.session = None, [], True, playing
         self.rec = AudioRecovery(self, self, check=self._answer, clock=lambda: self.t)
 
     def _answer(self, token, done):
@@ -181,7 +184,10 @@ class Rig:
 
     # player
     raw_position = property(lambda s: s.raw)
+    time_pos = property(lambda s: s.raw)
+    current_output = property(lambda s: s.ao)
     pause = property(lambda s: s.paused)
+    sound_open = property(lambda s: s.ao == "pulse" and s.opens)
 
     def reload_output(self):
         self.reopened += 1
@@ -190,20 +196,30 @@ class Rig:
     def on_reopen(self):
         self.moving = True
 
-    # window
-    def audio_should_be_moving(self):
-        return not self.paused and self.rec.kind != ar.DROPPED
+    def go_silent(self): self.ao, self.silent, self.paused = "null", True, True
+    def open_sound(self): self.ao, self.switched = "pulse", self.switched + 1
+    def end_silence(self): self.silent = False
+    def retry_seek(self): self.reseeks += 1
 
+    # window
+    def audio_should_be_moving(self): return not self.paused and not self.silent
     def audio_paused(self): return self.paused
+    def audio_wants_playing(self): return self.wants
+    def audio_may_switch(self): return self.settled
     def audio_book_id(self): return 7
-    def audio_pause_session(self, at): self.did.append(("pause", at))
-    def audio_resume_session(self): self.did.append("resume")
-    def audio_reload_book(self, pos): self.reloads.append((pos, self.rec.wait_state["playing"]))
-    def audio_reload_done(self): return self.reload_works
-    def audio_gave_up_on_book(self): self.did.append("gave up")
-    def audio_hold_position(self, book_id, pos): self.did.append(("hold", pos))
-    def audio_show_banner(self, text): self.banner = text
-    def audio_hide_banner(self, text): self.banner = None
+
+    def audio_play(self):
+        assert not self.silent and self.ao == "pulse"
+        self.paused, self.session, self.moving = False, True, self.opens
+        self.rec.play_pressed()              # MainWindow._set_wants_playing does this
+
+    def audio_pause_session(self, at): self.did.append(("pause", at)); self.session = False
+    def audio_resume_session(self): self.session = True
+    def audio_gave_up(self): self.wants = False
+    def audio_banner_text(self): return self.banner
+    def audio_can_show_banner(self): return self.free
+    def audio_show_banner(self, text): self.banner = text; self.shown.append(text)
+    def audio_hide_banner(self): self.banner = None
 
     def run(self, seconds):
         for _ in range(round(seconds * 5)):
@@ -211,168 +227,251 @@ class Rig:
             if self.moving and not self.paused:
                 self.raw += self.step
             self.rec.tick()
+            assert self.paused or self.ao != "null", "unpaused on the silent output"
+            assert not (self.session and self.silent), "listening to silence"
 
     def freeze(self):
         self.run(1)
         self.moving = False
 
+    def pick(self, silent):
+        """Another book: MainWindow closes the session; Player._start_book then decides."""
+        self.rec.book_picked(self.wants)
+        self.wants, self.session, self.paused = False, False, True
+        self.run(0.4)                        # the panel slides out
+        if silent and not self.silent:
+            self.go_silent()
+        self.load_undecided = False
+
+    def drop(self):
+        """What MainWindow does with a dropped book."""
+        self.go_silent()
+        self.rec.book_dropped(self.wants)
+
+    def play(self):
+        self.wants = True
+        if not self.silent:
+            self.paused = False
+        self.rec.play_pressed()
+
+    def press_pause(self):
+        self.wants, self.paused = False, True
+        self.rec.pause_pressed()
+
 
 def test_healthy_playback_is_left_alone():
     r = Rig()
     r.run(60)
-    assert r.reopened == 0 and r.did == [] and r.rec.state == ar.IDLE
+    r.play()
+    r.run(5)
+    assert (r.reopened, r.switched, r.did, r.shown) == (0, 0, [], [])
+    assert r.rec.state == ar.IDLE and not r.rec._banner_due and r.session
 
 
-def test_frozen_book_gets_its_output_reopened():
+def test_frozen_book_whose_output_is_already_back_is_reopened():
     r = Rig()
     r.freeze()
     r.run(1.8)
     assert r.reopened == 0
     before = datetime.now()
     r.run(3)
-    assert r.reopened == 1 and r.rec.state == ar.IDLE and r.banner is None
-    (what, at), resumed = r.did
-    assert (what, resumed) == ("pause", "resume") and at <= before
+    assert r.reopened == 1 and r.rec.state == ar.IDLE and r.shown == [] and not r.silent
+    (what, at), = r.did
+    assert what == "pause" and at <= before and r.session
 
 
-def test_output_is_never_reopened_while_there_is_none():
+def test_frozen_without_an_output_waits_in_silence_then_plays():
     r = Rig(NO_OUTPUT)
     r.freeze()
     r.run(60)
-    assert r.reopened == 0 and r.banner == ar.TEXT_WAITING
+    assert r.silent and r.paused and r.reopened == r.switched == 0
+    assert r.banner == ar.TEXT_WAITING and r.shown == [ar.TEXT_WAITING]
     r.answers = [READY]
     r.run(7)
-    assert r.reopened == 1 and r.banner is None and r.rec.state == ar.IDLE
+    assert (r.switched, r.ao, r.paused, r.silent, r.banner) == (1, "pulse", False, False, None)
+    assert r.session and r.rec.state == ar.IDLE
 
 
-def test_three_tries_then_the_banner():
+def test_a_paused_book_stays_paused_and_quiet_all_the_way():
+    r = Rig(NO_OUTPUT, playing=False)
+    r.drop()
+    r.run(30)
+    assert r.silent and r.shown == []
+    r.answers = [READY]
+    r.run(7)
+    assert (r.ao, r.paused, r.silent, r.shown) == ("pulse", True, False, [])
+
+
+def test_play_and_pause_while_waiting():
+    r = Rig(NO_OUTPUT, playing=False)
+    r.go_silent()                            # loaded while there was no output
+    r.run(3)
+    assert r.shown == []
+    r.play()
+    r.run(1)
+    assert r.banner == ar.TEXT_WAITING and r.paused
+    r.press_pause()
+    assert r.banner is None
+    r.run(3)
+    assert r.banner is None
+    r.answers = [READY]
+    r.run(7)
+    assert r.paused and r.ao == "pulse"
+
+
+def test_play_finds_an_output_that_went_away_during_the_pause():
+    r = Rig(NO_OUTPUT, playing=False)
+    r.moving = False
+    r.run(10)
+    assert not r.silent                      # nothing tells us, and nothing needs it yet
+    r.play()
+    assert r.silent and r.paused
+    r.run(1)
+    assert r.banner == ar.TEXT_WAITING
+
+
+def test_a_late_wrong_answer_to_plays_own_check_doesnt_stop_playback():
+    r = Rig(playing=False)
+    late = []
+    r.rec._check = lambda token, done: late.append((token, done))
+    r.play()
+    r.run(2)
+    late[0][1](late[0][0], NO_OUTPUT)        # pactl timed out, but the book plays
+    assert not r.silent and not r.paused
+    r.run(5)
+    assert r.shown == [] and r.rec.state == ar.IDLE
+
+
+def test_the_banner_waits_for_animations():
+    r = Rig(NO_OUTPUT)
+    r.free = False
+    r.freeze()
+    r.run(10)
+    assert r.shown == []
+    r.free = True
+    r.run(0.2)
+    assert r.shown == []                     # the theme fade starts a moment after the flow
+    r.run(0.2)
+    assert r.banner == ar.TEXT_WAITING
+
+
+def test_a_pick_leaves_the_banner_up_and_the_wait_running():
+    r = Rig(NO_OUTPUT)
+    r.freeze()
+    r.run(5)
+    r.pick(silent=True)
+    r.run(5)
+    assert r.shown == [ar.TEXT_WAITING] and r.banner == ar.TEXT_WAITING
+    r.answers = [READY]
+    r.run(7)
+    assert r.banner is None and r.paused and r.ao == "pulse"
+
+
+@pytest.mark.parametrize("was_playing", [True, False])
+def test_a_pick_before_the_freeze_was_noticed(was_playing):
+    """The banner was due but not up: only then does an ordinary pick show it."""
+    r = Rig(NO_OUTPUT, playing=was_playing)
+    r.pick(silent=True)
+    r.run(5)
+    assert r.shown == ([ar.TEXT_WAITING] if was_playing else [])
+
+
+def test_a_late_answer_on_a_working_system_shows_nothing():
+    r = Rig(READY)
+    r.pick(silent=True)
+    r.play()
+    r.run(10)
+    assert (r.ao, r.paused, r.shown) == ("pulse", False, [])
+
+
+def test_three_tries_then_the_banner_and_play_tries_again():
+    r = Rig()
+    r.opens = False
+    r.drop()
+    r.run(120)
+    assert r.switched == 3 and r.rec.state == ar.GAVE_UP and r.banner == ar.TEXT_NO_SOUND
+    assert r.silent and not r.wants
+    r.opens = True
+    r.play()
+    r.run(3)
+    assert (r.ao, r.paused, r.silent, r.banner) == ("pulse", False, False, None)
+
+
+def test_a_pick_after_giving_up_starts_afresh():
+    r = Rig()
+    r.opens = False
+    r.drop()
+    r.run(120)
+    r.pick(silent=True)
+    r.opens = True
+    r.run(5)
+    assert r.ao == "pulse" and not r.silent and r.banner is None
+
+
+def test_an_output_that_goes_away_again_counts_as_a_try():
+    r = Rig()
+    r.opens = False
+    r.drop()
+    for _ in range(3):
+        r.run(1.4)
+        r.drop()                             # mpv dropped it while opening the output
+    assert r.switched <= 3 and r.rec.state == ar.GAVE_UP
+
+
+def test_frozen_three_times_gives_up_in_silence():
     r = Rig()
     r.on_reopen = lambda: None
     r.freeze()
     r.run(120)
-    assert r.reopened == 3 and r.banner == ar.TEXT_NO_SOUND and r.rec.state == ar.GAVE_UP
-    r.moving = True                      # it came back some other way
-    r.run(1)
-    assert r.banner is None and r.rec.state == ar.IDLE and r.did[-1] == "resume"
+    assert r.reopened == 3 and r.rec.state == ar.GAVE_UP
+    assert r.silent and r.banner == ar.TEXT_NO_SOUND
 
 
-def test_frozen_without_pactl_goes_straight_to_the_banner():
+def test_without_pactl_only_play_opens_an_output():
     r = Rig(UNKNOWN)
     r.freeze()
+    r.run(30)
+    assert (r.reopened, r.switched) == (0, 0) and r.silent
+    assert r.rec.state == ar.GAVE_UP and r.banner == ar.TEXT_NO_SOUND
+    r.play()
+    r.run(3)
+    assert r.switched == 1 and not r.paused and r.ao == "pulse"
+
+
+def test_the_output_isnt_changed_under_a_seek_or_a_load():
+    r = Rig(READY, playing=False)
+    r.settled = False
+    r.drop()
     r.run(5)
-    assert r.reopened == 0 and r.banner == ar.TEXT_NO_SOUND
-
-
-def test_a_dropped_book_isnt_reloaded_without_pactl():
-    """The reload opens an output too, so it needs the check as much as ao-reload does."""
-    r = Rig(UNKNOWN)
-    r.rec.take_dropped_book(7, 152.0, True)
-    r.run(30)
-    assert r.reloads == [] and r.rec.state == ar.GAVE_UP
-    assert r.banner == ar.TEXT_NO_SOUND and r.did[-1] == "gave up" and r.rec.pos == 152.0
-
-
-def test_a_paused_book_is_not_frozen_and_pausing_stops_the_wait():
-    r = Rig(NO_OUTPUT)
-    r.paused = True
-    r.run(30)
-    assert r.did == []
-    r.paused = False
-    r.freeze()
-    r.run(4)
-    assert r.banner == ar.TEXT_WAITING
-    r.paused = True
+    assert r.switched == 0 and r.reseeks == 1    # a seek that doesn't land is asked again
+    r.settled = True
     r.run(1)
-    assert r.banner is None and r.rec.state == ar.IDLE
+    assert r.switched == 1
+    r = Rig(READY, playing=False)
+    r.settled = False
+    r.drop()
+    r.run(AudioRecovery.UNSETTLED_S + 2)
+    assert r.switched == 1                       # but it can't hold the sound up for ever
 
 
-def test_a_late_check_result_is_ignored_after_cancel():
+def test_a_late_check_result_is_ignored_once_the_book_is_gone():
     r = Rig()
     late = []
     r.rec._check = lambda token, done: late.append((token, done))
     r.freeze()
     r.run(3)
-    r.rec.cancel()
-    late[0][1](late[0][0], READY)
-    assert r.reopened == 0 and r.rec.state == ar.IDLE
-
-
-@pytest.mark.parametrize("playing", [True, False])
-def test_dropped_book_reloads_where_it_was_and_as_it_was(playing):
-    r = Rig(NO_OUTPUT, NO_OUTPUT, READY)
-    r.moving = False
-    r.rec.take_dropped_book(7, 152.0, playing)
-    assert r.rec.holds_dropped_book and r.reloads == [] and r.banner == ar.TEXT_WAITING
-    r.run(4)
-    assert r.reloads == [(152.0, playing)] and r.rec.state == ar.IDLE and r.banner is None
-
-
-def test_a_book_whose_output_never_opened_waits_too():
-    """Launched, or picked, while there was no output (Pryme, 2026-12-29)."""
-    r = Rig(NO_OUTPUT)
-    r.output_was_open = False
-    r.rec.take_dropped_book(7, 152.0, False)
-    r.run(30)
-    assert r.reloads == [] and r.banner == ar.TEXT_WAITING
-    r.answers = [READY]
-    r.run(7)
-    assert r.reloads == [(152.0, False)] and r.rec.state == ar.RELOADING
-    r.output_was_open = True
-    r.run(1)
-    assert r.rec.state == ar.IDLE and r.banner is None
-
-
-@pytest.mark.parametrize("opened", [True, False])
-def test_a_late_failure_of_a_given_up_reload_doesnt_start_the_count_again(opened):
-    """A reload timed out, and its failure came in afterwards: still three tries in all."""
-    r = Rig()
-    r.reload_works, r.output_was_open = False, opened
-    r.rec.take_dropped_book(7, 152.0, True)
-    for _ in range(20):
-        r.run(16)                            # past RELOAD_S
-        r.rec.take_dropped_book(7, 0.0, True)
-    assert [p for p, _ in r.reloads] == [152.0] * 3
-    assert r.rec.state == ar.GAVE_UP and r.banner == ar.TEXT_NO_SOUND
-
-
-def test_dropped_book_gives_up_after_three_reloads_and_play_tries_again():
-    r = Rig()
-    r.reload_works = False
-    r.rec.take_dropped_book(7, 152.0, True)
-    r.run(120)
-    assert len(r.reloads) == 3 and r.banner == ar.TEXT_NO_SOUND and r.did[-1] == "gave up"
-    assert not r.rec.holds_dropped_book
-    assert r.rec.retry_dropped() and ("hold", 152.0) in r.did
-    assert len(r.reloads) == 4
-
-
-def test_a_reload_that_loses_its_output_again_counts_as_a_try():
-    r = Rig()
-    r.reload_works = False
-    r.rec.take_dropped_book(7, 152.0, True)
-    r.output_was_open = False
-    for _ in range(3):
-        r.rec.take_dropped_book(7, 0.0, True)
-        r.run(1.4)
-    assert [p for p, _ in r.reloads] == [152.0] * 3 and r.rec.state == ar.GAVE_UP
-
-
-def test_a_reload_failing_for_another_reason_is_handed_over():
-    r = Rig()
-    r.reload_works = False
-    r.rec.take_dropped_book(7, 152.0, True)
-    r.rec.forget_reload()
-    r.run(60)
-    assert len(r.reloads) == 1 and r.rec.state == ar.IDLE
+    r.rec.book_removed()
+    late[0][1](late[0][0], NO_OUTPUT)
+    assert not r.silent and r.reopened == 0 and r.rec.state == ar.IDLE
 
 
 def test_every_step_is_logged_with_position_and_output(caplog):
     r = Rig(NO_OUTPUT, READY)
     r.freeze()
-    r.run(6)
+    r.run(8)
     lines = [m for m in caplog.messages if "[AUDIO-RECOVERY]" in m]
-    assert all("pos=50.0" in m and "current-ao='pulse'" in m for m in lines)
-    for step in ("DETECTED", "waiting", "ao-reload", "sound is back"):
+    assert all("pos=5" in m and "current-ao='" in m for m in lines)
+    for step in ("DETECTED", "waiting", "back to it", "sound is back"):
         assert any(step in m for m in lines), step
 
 
@@ -381,7 +480,16 @@ def test_every_step_is_logged_with_position_and_output(caplog):
 class FakeMpv:
     def __init__(self):
         self.sent = []
+        self.path, self.pause, self.ao = "book.m4b", False, "pulse"
+        self.chapter_list = []
+        self.mpv_version_tuple = (0, 40, 0)
         self._event_thread = SimpleNamespace(is_alive=lambda: False)
+
+    def play(self, path):
+        self.sent.append(("play", path))
+
+    def command(self, *a):
+        self.sent.append(a)
 
     def command_async(self, *a):
         self.sent.append(a)
@@ -395,6 +503,8 @@ def player():
     p._play_target = "book.m4b"
     p._cached_duration, p._cached_time_pos, p._file_open = 600.0, 152.0, True
     p._is_seeking, p._seek_target = False, None
+    p._logical_pos, p._kept_duration, p._was_loaded = 152.0, 600.0, True
+    p.watch_output_open = lambda seconds=4.0: None
     return p
 
 
@@ -404,12 +514,170 @@ class End:
     def as_dict(self): return {"file_error": self.text.encode(), "reason": b"error"}
 
 
-def test_output_failure_means_no_position_and_no_seeks(player):
+def test_output_failure_means_no_position_but_seeks_are_kept(player):
     assert player.position_known
     player._on_end_file(End(Player.AUDIO_OUTPUT_FAILED))
-    assert not player.position_known
+    player._cached_duration = None                       # mpv has no file
+    assert not player.position_known and player.can_seek and player.duration == 600.0
     player.seek_async(300.0)
-    assert player.instance.sent == [] and player._seek_target is None and not player._is_seeking
+    player.seek_async(player.time_pos + 10)              # the next skip counts from there
+    assert player.instance.sent == [] and not player._is_seeking
+    assert player.time_pos == player._failed_seek_target == 310.0
+
+
+def _dropped(player):
+    player._on_end_file(End(Player.AUDIO_OUTPUT_FAILED))
+    player._cached_duration = None
+    player.instance.sent.clear()
+
+
+def test_a_dropped_file_reopens_silent_and_paused_where_it_was(player):
+    ready = []
+    player.book_ready.connect(lambda: ready.append(1))
+    _dropped(player)
+    player.reopen_silently(152.0)
+    assert player.instance.ao == "null" and player.instance.pause is True and player.silent
+    assert player.instance.sent == [("loadfile", "book.m4b")] and player.time_pos == 152.0
+    player._cached_duration = 600.0
+    player._on_file_loaded(None)
+    assert ("seek", 152.0, "absolute+exact") in player.instance.sent
+    assert player._seek_target == 152.0 and player.position_known
+    assert ready == []                                   # not a load: no flow, no restore
+
+
+def test_a_seek_before_the_file_is_open_again_wins(player):
+    _dropped(player)
+    player.reopen_silently(152.0)
+    player.seek_async(400.0)
+    assert player.time_pos == 400.0
+    player._cached_duration = 600.0
+    player._on_file_loaded(None)
+    assert [c for c in player.instance.sent if c[0] == "seek"] == [
+        ("seek", 400.0, "absolute+exact")]
+
+
+def _multi(player):
+    player._virtual_timeline = [
+        {"file_path": f"{i}.mp3", "cumulative_start": i * 100.0, "duration": 100.0}
+        for i in range(3)]
+    player._book_duration = 300.0
+    player._chapter_list = [{"time": i * 100.0, "title": str(i)} for i in range(3)]
+    player._logical_pos = 50.0
+
+
+def test_a_multi_file_book_reopens_in_the_file_sought_to(player, monkeypatch):
+    monkeypatch.setattr("os.path.exists", lambda path: True)
+    monkeypatch.setattr("os.path.getsize", lambda path: 1000)
+    _multi(player)
+    _dropped(player)
+    player.seek_async(230.0)                             # before MainWindow handled the drop
+    player.reopen_silently(player._failed_seek_target)
+    assert player.instance.sent == [("loadfile", "2.mp3")] and player._current_vt_index == 2
+    switched = []
+    player.file_switched.connect(lambda: switched.append(1))
+    player.instance.path, player._cached_time_pos = "2.mp3", 0.0
+    player._on_file_loaded(None)
+    assert ("seek", 30.0, "absolute+exact") in player.instance.sent and switched == [1]
+    assert not player._is_vt_file_switch
+
+
+def test_reopening_near_the_books_end_doesnt_lose_the_position(player):
+    """seek_async refuses the last 2 s; the reopened file would then sit at 0."""
+    _dropped(player)
+    player.reopen_silently(599.0)
+    assert player.time_pos == 597.5
+
+
+def test_nothing_unpauses_the_player_on_the_silent_output(player):
+    player.go_silent()
+    player.pause = False
+    assert player.instance.pause is True and player.pause is True
+    player._mp3_seek_reload_pending, player._mp3_seek_was_playing = True, True
+    player._on_file_loaded(None)                         # a long MP3 seek's reload
+    assert player.instance.pause is True
+    _multi(player)
+    player._advance_or_finish()                          # the next file of the book
+    assert player.instance.pause is True and ("play", "1.mp3") in player.instance.sent
+    player.end_silence()
+    player.pause = False
+    assert player.instance.pause is False
+
+
+def test_the_pause_of_going_silent_isnt_a_files_end(player):
+    _multi(player)
+    player.go_silent()
+    player.instance.time_pos, player.instance.duration = 99.5, 100.0
+    player._on_pause_test("pause", True)
+    assert player._current_vt_index == 0
+
+
+def test_changing_the_output_goes_back_to_the_exact_spot(player):
+    player.go_silent()
+    assert player.instance.sent == [("seek", 152.0, "absolute+exact")]
+    player._on_time_pos_change("time-pos", 152.0)        # it lands
+    player._on_time_pos_change("time-pos", 152.0)
+    player.instance.sent.clear()
+    player.open_sound()
+    assert player.instance.ao == "pulse" and player.silent and not player.sound_open
+    assert player.instance.sent == [("seek", 152.0, "absolute+exact")]
+    assert player.time_pos == 152.0 and not player.settled
+    player._on_output_change("current-ao", "null")
+    assert not player.sound_open
+    player._on_output_change("current-ao", "pulse")
+    assert player.sound_open
+
+
+def test_a_seek_that_never_landed_is_asked_again(player):
+    player.go_silent()
+    player.instance.sent.clear()
+    player.retry_seek()
+    assert player.instance.sent == [("seek", 152.0, "absolute+exact")]
+    player._on_time_pos_change("time-pos", 152.0)
+    player.retry_seek()
+    assert len(player.instance.sent) == 1
+
+
+@pytest.mark.parametrize("answer, silent, start_paused, ao, paused", [
+    (NO_OUTPUT, False, True, "null", True),
+    (None, False, True, "null", True),                   # no answer in time
+    (NO_OUTPUT, False, False, "null", True),             # a Restart: still paused
+    (READY, False, True, "pulse", True),
+    (UNKNOWN, False, True, "pulse", True),               # can't check: as it always was
+    (READY, True, True, "pulse", True),                  # after a wait
+    (UNKNOWN, True, True, "pulse", True),
+    (READY, True, False, "pulse", False)])
+def test_which_output_a_load_gets(player, answer, silent, start_paused, ao, paused):
+    if silent:
+        player.go_silent()
+    player._file_open = False
+    player._output_check = SimpleNamespace(wait=lambda s: answer)
+    player._start_paused, player.load_undecided = start_paused, True
+    player._start_book("new.m4b")
+    assert (player.instance.ao, player.instance.pause) == (ao, paused)
+    assert player.silent is (ao == "null") and not player.load_undecided
+    assert ("play", "new.m4b") in player.instance.sent
+
+
+def test_a_healthy_load_doesnt_touch_the_output(player):
+    player.instance.ao = "as constructed"
+    player._output_check = SimpleNamespace(wait=lambda s: READY)
+    player._start_paused = True
+    player._start_book("new.m4b")
+    assert player.instance.ao == "as constructed"
+
+
+def test_an_output_check_never_holds_a_load_up(monkeypatch):
+    monkeypatch.setattr(audio_output, "check_output", lambda: time.sleep(0.5) or READY)
+    check, start = OutputCheck(), time.monotonic()
+    assert check.wait(0.03) is None and time.monotonic() - start < 0.3
+    assert _until(lambda: check.result == READY)
+
+
+def test_a_new_mpv_isnt_silent(player):
+    player.go_silent()
+    player.instance.terminate = player.instance.wait_for_shutdown = lambda: None
+    player.terminate()
+    assert not player.silent
 
 
 def test_position_is_unknown_without_a_length(player):
@@ -433,6 +701,7 @@ def test_writes_are_queued_only_while_an_output_is_being_opened(player):
 
 
 def test_every_book_load_is_watched_and_one_watch_serves_them_all(player, monkeypatch):
+    del player.watch_output_open                         # the real one
     made = []
 
     class Watch:
@@ -476,7 +745,6 @@ def test_frozen_time_is_not_listening():
 import types                                                     # noqa: E402
 from fabulor import app as app_mod                               # noqa: E402
 from fabulor.app import MainWindow                               # noqa: E402
-from fabulor.library import open_check                           # noqa: E402
 
 
 def window(*names, **player):
@@ -484,7 +752,8 @@ def window(*names, **player):
     for name in names:
         setattr(mw, name, types.MethodType(getattr(MainWindow, name), mw))
     mw.player = SimpleNamespace(**{
-        "position_known": True, "is_initialized": True, "time_pos": 0.05, "duration": 600.0, "is_seeking": False,
+        "position_known": True, "can_seek": True, "silent": False, "settled": True,
+        "_was_loaded": True, "reopen_silently": MagicMock(), "is_initialized": True, "time_pos": 0.05, "duration": 600.0, "is_seeking": False,
         "eof_reached": False, "mp3_seek_reload_pending": False, "speed": 1.0, "pause": False,
         "instance": object(), "raw_position": 10.0, "_seek_target": None,
         "_is_vt_file_switch": False, "_play_gated": False, "_failed_seek_target": None,
@@ -528,7 +797,7 @@ def test_forward_still_skips():
 @pytest.mark.parametrize("change", [
     {}, {"pause": True}, {"eof_reached": True}, {"is_seeking": True}, {"_seek_target": 5.0},
     {"position_known": False}, {"raw_position": None}, {"mp3_seek_reload_pending": True},
-    {"_is_vt_file_switch": True}, {"_play_gated": True}, {"instance": None},
+    {"_is_vt_file_switch": True}, {"_play_gated": True}, {"instance": None}, {"silent": True},
     "in_deadzone", "guard", "waiting"])
 def test_when_the_position_must_be_moving(change):
     mw = window("audio_should_be_moving", **(change if isinstance(change, dict) else {}))
@@ -545,60 +814,112 @@ def test_when_the_position_must_be_moving(change):
                                     "no audio files in folder"])
 def test_a_missing_or_broken_file_never_enters_the_recovery(reason):
     mw = window("_take_dropped_book")
-    mw.audio_recovery.holds_dropped_book = False
     assert mw._take_dropped_book(reason, 7) is False
-    mw.audio_recovery.take_dropped_book.assert_not_called()
-    mw.audio_recovery.holds_dropped_book = True         # it broke while being brought back
-    assert mw._take_dropped_book(reason, 7) is False
-    mw.audio_recovery.forget_reload.assert_called_once()
+    mw.player.reopen_silently.assert_not_called()
+    mw.audio_recovery.book_dropped.assert_not_called()
 
 
-@pytest.mark.parametrize("seek, time_pos, expected", [
-    (300.0, 153.0, 300.0), (None, 153.0, 153.0), (None, None, 152.0)])
-def test_dropped_book_position(seek, time_pos, expected):
-    mw = window("_take_dropped_book", time_pos=time_pos, _failed_seek_target=seek)
-    mw.audio_recovery.holds_dropped_book = False
-    mw._playing_at_failure = lambda: False
+@pytest.mark.parametrize("seek, time_pos, loaded, expected", [
+    (300.0, 153.0, True, 300.0), (None, 153.0, True, 153.0), (None, None, True, 152.0),
+    (None, 0.025, False, None)])             # never got ready: its own restore still follows
+def test_dropped_book_position(seek, time_pos, loaded, expected):
+    mw = window("_take_dropped_book", time_pos=time_pos, _failed_seek_target=seek,
+                _was_loaded=loaded)
+    mw._was_playing = lambda: True
     assert mw._take_dropped_book(Player.AUDIO_OUTPUT_FAILED, 7) is True
-    mw.audio_recovery.take_dropped_book.assert_called_once_with(7, expected, False)
-
-
-@pytest.mark.parametrize("time_pos", [None, 0.0, 0.025])
-def test_a_book_that_never_got_ready_keeps_its_stored_position(time_pos):
-    """A launch with no output: the player is at the file's start (an MP3's isn't exactly 0)."""
-    mw = window("_take_dropped_book", time_pos=time_pos)
-    mw.audio_recovery.holds_dropped_book = False
-    mw._load_pos_known, mw._stored_position = False, lambda book_id: 150.0
-    mw._playing_at_failure = lambda: False
-    assert mw._take_dropped_book(Player.AUDIO_OUTPUT_FAILED, 7) is True
-    mw.audio_recovery.take_dropped_book.assert_called_once_with(7, 150.0, False)
+    mw.player.reopen_silently.assert_called_once_with(expected)
+    mw.audio_recovery.book_dropped.assert_called_once_with(True)
 
 
 def test_a_reload_after_a_relink_is_taken_but_a_running_check_is_left_alone():
     mw = window("_take_dropped_book", _failed_seek_target=60.0)
-    mw.audio_recovery.holds_dropped_book = False
     mw._waiting_state_for = lambda book_id: {"playing": True}
     assert mw._take_dropped_book(Player.AUDIO_OUTPUT_FAILED, 7) is False
-    mw.audio_recovery.take_dropped_book.assert_not_called()
-    mw._reload_pending = {"book_id": 7, "playing": True}
+    mw._reload_pending = pending = {"book_id": 7, "playing": True}
     assert mw._take_dropped_book(Player.AUDIO_OUTPUT_FAILED, 7) is True
-    mw.audio_recovery.take_dropped_book.assert_called_once_with(7, 60.0, True)
-    assert mw._reload_pending is None
+    assert mw._reload_pending is pending             # it ends when the file has opened
 
 
-@pytest.mark.parametrize("result", [open_check.OK, open_check.MISSING])
-def test_dropped_book_is_checked_before_its_reload(monkeypatch, result):
-    mw = window("audio_reload_book", "_on_audio_reload_checked")
-    monkeypatch.setattr(app_mod, "run_check_async", lambda db, path, tok, cb: cb(tok, result))
-    monkeypatch.setattr(app_mod, "QTimer", SimpleNamespace(singleShot=lambda ms, fn: None))
-    mw._audio_reload_token = mw._failed_check_token = 0
-    rec = mw.audio_recovery
-    rec.state, rec.book_id, rec.wait_state = ar.RELOADING, 7, {"playing": False}
-    mw.audio_reload_book(152.0)
-    if result == open_check.OK:
-        mw._reload_current.assert_called_once_with("/b", False, 152.0)
-        rec.forget_reload.assert_not_called()
-    else:
-        mw._reload_current.assert_not_called()
-        rec.forget_reload.assert_called_once()
-        assert mw._on_failed_open_checked.call_args[0][1] == result
+def silent_window(*names, wants=False):
+    mw = window("_set_wants_playing", "_was_playing", "_start_listening", "_play_is_wanted",
+                *names, silent=True, pause=True)
+    mw._wants_playing, mw._last_pause_timestamp = wants, None
+    return mw
+
+
+@pytest.mark.parametrize("command", ["button", "play", "play_pause"])
+def test_play_on_the_silent_output_only_records_the_wish(command):
+    mw = silent_window("toggle_play_pause", "_toggle_while_silent", "_on_media_command",
+                       "_is_playing_for_media_controls")
+    mw.toggle_play_pause() if command == "button" else mw._on_media_command(command)
+    assert mw._wants_playing and mw.player.pause is True and mw._play_is_wanted()
+    mw.session_recorder.open.assert_not_called()
+    mw.session_recorder.resume.assert_not_called()
+    mw.player.seek_async.assert_not_called()             # no smart rewind either
+    mw.audio_recovery.play_pressed.assert_called_once()
+    mw._on_media_command = types.MethodType(MainWindow._on_media_command, mw)
+    mw._is_playing_for_media_controls = types.MethodType(
+        MainWindow._is_playing_for_media_controls, mw)
+    mw._on_media_command("play")                         # already wanted: nothing to do
+    assert mw._wants_playing
+    mw._on_media_command("pause")
+    assert not mw._wants_playing
+    mw.audio_recovery.pause_pressed.assert_called_once()
+
+
+@pytest.mark.parametrize("started", ["_on_sleep_timer_started", "_on_sprint_started"])
+def test_a_timer_started_on_the_silent_output_opens_no_session(started):
+    mw = silent_window(started)
+    getattr(mw, started)()
+    assert mw._wants_playing
+    mw.session_recorder.open.assert_not_called()
+    mw.session_recorder.resume.assert_not_called()
+
+
+def test_a_load_says_nothing_to_the_banner():
+    mw = silent_window()
+    mw._set_wants_playing(True, pressed=False)
+    mw._set_wants_playing(False, pressed=False)
+    mw.audio_recovery.play_pressed.assert_not_called()
+    mw.audio_recovery.pause_pressed.assert_not_called()
+
+
+@pytest.mark.parametrize("silent", [True, False])
+def test_a_seek_made_while_waiting_isnt_moved_by_smart_rewind(silent):
+    mw = window("_drop_failed_seek", "_forget_smart_rewind_if_silent", silent=silent)
+    mw._last_pause_timestamp = 123.0
+    mw._drop_failed_seek()
+    assert mw._last_pause_timestamp == (None if silent else 123.0)
+
+
+def test_the_real_play_starts_when_the_sound_is_back():
+    mw = window("audio_play", "_resume_playback", "_set_wants_playing", "_start_listening",
+                pause=True, apply_smart_rewind=MagicMock(return_value=False))
+    mw.session_recorder.is_active = False
+    mw._last_pause_timestamp, mw._resume_check_token = None, 0
+    app_mod_run, app_mod.run_check_async = app_mod.run_check_async, lambda *a: None
+    try:
+        mw.audio_play()
+    finally:
+        app_mod.run_check_async = app_mod_run
+    assert mw.player.pause is False and mw._wants_playing
+    mw.session_recorder.open.assert_called_once()
+
+
+@pytest.mark.parametrize("busy", [None, "flow", "chapter", "fade", "pending", "switch", "panel",
+                                  "another message"])
+def test_the_banner_never_covers_an_animation_or_another_message(busy):
+    from PySide6.QtCore import QAbstractAnimation
+    anim = lambda on: SimpleNamespace(state=lambda: (
+        QAbstractAnimation.State.Running if on else QAbstractAnimation.State.Stopped))
+    mw = window("audio_can_show_banner", "audio_banner_text")
+    mw.status_banner.isVisible.return_value = busy == "another message"
+    mw.status_label.text.return_value, mw._banner_sliding_out = "Marked as finished.", False
+    mw._reveal_pending = mw._switch.file_ready_deferred = False
+    mw._switch.is_active = busy == "switch"
+    mw._pending_cover_pixmap = object() if busy == "pending" else None
+    mw.progress_slider._flow_anim = anim(busy == "flow")
+    mw.chapter_progress_slider._flow_anim = anim(busy == "chapter")
+    mw.theme_manager._fade_anim = anim(busy == "fade")
+    mw.panel_manager._any_panel_animating.return_value = busy == "panel"
+    assert mw.audio_can_show_banner() is (busy is None)
