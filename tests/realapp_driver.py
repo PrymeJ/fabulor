@@ -212,6 +212,63 @@ def main():
         out["time_pos"] = mw.player.time_pos
         out["stored"] = stored(book_id)
 
+    elif scenario.startswith("non_utf8_"):
+        # A single-file book whose audio name is Latin-1. "mp3": play, short and long seek
+        # (the long one reloads the file), close, reopen, resume. "cue": chapters from a .cue
+        # that names the file in Latin-1.
+        kind = scenario[len("non_utf8_"):]
+        book = os.path.join(lib, "A - Odd Name")
+        os.makedirs(book)
+        raw = os.fsencode(book) + b"/caf\xe9 \xff."
+        write_mp3(raw + (b"m4b" if kind == "cue" else b"mp3"), 400)
+        if kind == "cue":
+            with open(raw + b"cue", "wb") as fh:
+                fh.write(b'FILE "caf\xe9 \xff.m4b" MP3\n')
+                for i, at in enumerate(("00:00:00", "02:00:00", "04:00:00")):
+                    fh.write(f"  TRACK {i + 1:02} AUDIO\n    TITLE \"Part {i + 1}\"\n"
+                             f"    INDEX 01 {at}\n".encode())
+            config.set_chapter_list_source("cue")
+        ScannerWorker(str(db.db_path)).run_scan()
+        book_id = db.get_book_id(book)
+        config.set_last_book_id(book_id)
+        # A slot that raises only prints: collect those too.
+        errors = []
+        sys.excepthook = lambda t, v, tb: errors.append(f"{t.__name__}: {ascii(str(v))}")
+
+        def seek(mw, pos):
+            mw.player.seek_async(pos)
+            return wait_until(lambda: not mw.player.is_seeking and not mw.player.pause
+                              and not mw.player.mp3_seek_reload_pending
+                              and pos - 1 <= (mw.player.time_pos or 0) <= pos + 5, 15)
+
+        mw = start()
+        out["loaded"] = wait_until(lambda: mw.player.duration, 10)
+        settle(1)
+        mw.toggle_play_pause()
+        out["played"] = wait_playing(mw)
+        settle(1)
+        out["chapters"] = [c["title"] for c in mw.player.chapter_list or []]
+        out["short_seek"] = seek(mw, mw.player.time_pos + 20)
+        out["long_seek"] = seek(mw, 250.0)
+        settle(1)
+        mw.toggle_play_pause()
+        settle(0.5)
+        out["closed_at"] = mw.player.time_pos
+        mw.close()
+        settle(1)
+        out["stored"] = stored(book_id)
+        mw = start()
+        out["reloaded"] = wait_until(lambda: mw.player.duration
+                                     and (mw.player.time_pos or 0) > 1, 10)
+        settle(1)
+        out["restored_at"] = mw.player.time_pos
+        mw.toggle_play_pause()
+        settle(2)
+        out["resumed_at"] = mw.player.time_pos
+        out["paused"] = bool(mw.player.pause)
+        out["missing"] = db.is_book_missing(book)
+        out["errors"] = errors
+
     elif scenario == "reload_no_fade":
         # The cover-art theme on and a cover.jpg: a reload of the same book after a retry
         # must not start a theme fade (the cover theme has random jitter), and no fade may

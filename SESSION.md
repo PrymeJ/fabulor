@@ -1,3 +1,17 @@
+## Session Summary — 2026-12-29 Session 3 — a single-file book with a non-UTF-8 audio name plays
+
+Branch `fix/non-utf8-audio-playback`.
+
+- **Bug:** such a book (a Latin-1 name such as `caf\xe9.mp3`) was in the Library but nothing played.
+- **Causes, all in `player.py`:** `_playlist_resolved` was a `Signal(str, str)`, and Qt's string
+  conversion replaced the bad bytes; python-mpv's `play()` and the long MP3 seek's `loadfile` raise on
+  such a path; a `.cue` naming the file in Latin-1 never matched it, so its chapters were dropped.
+- **Fix:** the signal carries the path as `object`, and mpv gets the raw bytes for such a name only
+  (`_mpv_path`). Every other book is opened exactly as before.
+- **Test:** `tests/test_non_utf8_audio_name.py`, in the real app: play, short and long seek, close,
+  reopen, resume, and once with `.cue` chapters.
+- **Accepted (Pryme):** folders and multi-file books with such names stay skipped (TODO_ARCHIVE.md).
+
 ## Session Summary — 2026-12-29 Session 1 — the player controls blurred on the Themes tab
 
 Branch `experiment/themes-tab-blur`; live checks passed (Pryme), merged to `main` (`bc0306b`).

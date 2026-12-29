@@ -181,7 +181,7 @@ def test_latin1_image_name_two_file_book(tmp_path):
     _write_mp3(book / "02.mp3", 40)
     # A real JPEG: the scanner then stores its own thumbnail's (ASCII) path. A cover it
     # can't decode falls back to storing the image's own path, which SQLite can't hold for
-    # a non-UTF-8 name: an older, separate gap (TODO.md 2026-12-22).
+    # a non-UTF-8 name: an older, separate gap, accepted (TODO_ARCHIVE.md).
     import io
     from PIL import Image
     buf = io.BytesIO()

@@ -5,6 +5,24 @@ list scannable. Kept, not deleted, per the project's normal practice of not thro
 that isn't fully duplicated in NOTES.md/SESSION.md/a commit message. Order is the same relative
 order these entries had in TODO.md before the split (2026-07-30).
 
+- [2026-12-29, DONE] Non-UTF-8 file and folder names: closed, the remaining skips are accepted.
+  - A single-file book with such an audio name was in the Library but couldn't be played. It now plays,
+    seeks and resumes, and finds its `.cue` chapters (`player.py`; `tests/test_non_utf8_audio_name.py`).
+  - **Accepted as final (Pryme):** a book folder with such a name, and a multi-file book with such
+    audio names, are skipped with a `[SCAN-SKIP]` log warning. Storing those paths would mean changing
+    every path column: too much risk for something this rare.
+  The entry as it stood:
+  - [2026-12-22] Low priority: full support for non-UTF-8 (e.g. Latin-1) file and folder names on
+    Linux. Python reads them as text with surrogate characters and SQLite rejects those. Since
+    2026-12-22 such books are skipped with a `[SCAN-SKIP]` warning instead of failing: a book folder
+    with such a name (skipped in Phase 1, counted in `skipped_dirs`) and a multi-file book with such
+    audio names. A Latin-1 cover image and a single-file book with a Latin-1 audio name are indexed
+    normally (`0e18964`). Before that, one such folder made the scan's final write raise: nothing was
+    saved and `finished` was never emitted, so no later scan could start (confirmed by Pryme; every
+    scan now finishes, reporting "Scan failed." on an unexpected exception). Full support would store
+    such paths as `os.fsencode` bytes, touching every path column. Rare on a drive written from
+    Linux; more likely with files copied from old Windows/FAT media.
+
 - [2026-12-29, DONE] Carousel blur after the playing book is removed. The entry as it stood:
   - [2026-09-17] BUG, visual, minor: the no-book carousel's blur shows half-static/half-scrolling
     when the currently-active book is deleted. **Reproduced and fixed 2026-12-28 (`cc228c9`),
