@@ -617,6 +617,8 @@ stays open on mpv's own silent one (`ao=null`), paused, with real seeks (NOTES.m
   A launch must never start sound by itself.
 - **A seek made during the wait wins** over any position held from before. A position may be saved
   only while `Player.position_known`.
+- **Once the banner has been shown, only the sound being back takes it down** (`_finish`), not Pause
+  and not another message's end.
 - `AudioRecovery` takes every book mpv dropped with `Player.AUDIO_OUTPUT_FAILED`; any other failure
   goes the usual way.
 

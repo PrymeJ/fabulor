@@ -1053,6 +1053,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         self.speed_panel_animation.setEasingCurve(QEasingCurve.OutCubic)
         
         builders.build_status_banner(self)
+        self._audio_banner_ending = False        # audio_hide_banner is taking its message down
         self._banner_anim = QPropertyAnimation(self.status_banner, b"pos")
         self._banner_anim.setDuration(220)
         self._banner_anim.setEasingCurve(QEasingCurve.OutCubic)
@@ -1839,6 +1840,12 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
 
     def _update_status_banner_ui(self, text=None, show_banner=None, show_cancel=None, auto_hide=False,
                                  auto_hide_ms=3000, retire_eof_prompt=True):
+        if (show_banner is not True and text not in audio_recovery.TEXTS
+                and not self._audio_banner_ending and self.audio_banner_text() is not None):
+            # An update or a dismissal meant for a message that isn't up any more: the sound
+            # recovery's stays until the sound is back. A new message (True) takes over, and
+            # the recovery shows its own again afterwards.
+            text, show_banner, auto_hide = None, None, False
         # Any other message replaces the Rescan result, link included.
         if text is not None or show_banner is not None:
             self._clear_banner_link()
@@ -3052,7 +3059,11 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
 
     def audio_hide_banner(self):
         if self.audio_banner_text() is not None:         # not another message
-            self._dismiss_status_banner()
+            self._audio_banner_ending = True
+            try:
+                self._dismiss_status_banner()
+            finally:
+                self._audio_banner_ending = False
 
     def _reload_failed(self, reason="File missing."):
         """The one reload after a relink failed too: show the error and stop (not flagged:

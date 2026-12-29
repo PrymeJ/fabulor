@@ -28,7 +28,11 @@ reload used the position held at the drop.
 - "Can't check" (`UNKNOWN`, no pactl) is not "no output": a load goes to pulse as before. A late
   answer on a working system: the book starts silent and goes to the real output by itself, no banner.
 - The banner belongs to the wait, not to a book. It shows only if something was playing when the sound
-  went or Play is pressed, and only after the flow, the theme fade and any panel slide. Pause hides it.
+  went or Play is pressed, and only after the flow, the theme fade and any panel slide. Once shown
+  it stays until the sound output is back, through Pause and picks: at first Pause hid it, which read as if
+  pausing had fixed the output (Pryme). Only `_finish` takes it down (`_shown`). `_update_status_banner_ui`
+  ignores updates and dismissals meant for an older message while it is up (a quiet scan, a stale
+  "Marked as finished." prompt). A new message takes over, and this one returns afterwards.
 - Smart rewind runs when the sound is back, but not after a seek made during the wait.
 
 **Measured after** (sandbox, cover-art theme on): the flow starts 0.83-0.99 s after a pick, with or

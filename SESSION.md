@@ -8,7 +8,8 @@ version (2026-12-29 Session 7) failed on two points; both are reworked.
   the initialization code is untouched.
 - **Seeks win:** the book stays open while it waits, so a seek made then is where it plays from.
 - **Banner:** only if something was playing or Play is pressed, and only after the flow animation and the
-  theme fade. A pick leaves it in place, Pause hides it.
+  theme fade. Once up it stays, through Pause and picks, until the sound output is back; after another
+  message it returns. (Pause hid it at first; changed the same day at Pryme's request.)
 - A PipeWire restart no longer closes panels or cancels a Sprint.
 - **Limits:** an output that disappears between the check and the opening can still stall the window
   for up to 1.5 s. Details: NOTES.md 2026-12-30.

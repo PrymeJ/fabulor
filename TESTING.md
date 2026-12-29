@@ -20,8 +20,12 @@ there should be none.**
       sliding out and in.
 - [ ] Playing, then No output, and pick another book at once, before the banner is up: it shows after the
       flow animation and the theme fade have finished.
-- [ ] Banner up, press Pause: it slides away. Play: it comes back. Back: it plays.
-- [ ] Banner up, Pause, then Back: the book stays paused.
+- [ ] Banner up, press Pause, Play and Pause again: the banner stays put. Back: it goes away, and the book
+      stays paused.
+- [ ] Banner up, Pause, pick another book: the banner stays put until Back.
+- [ ] No output, press Play and at once Pause, before the banner is up: it doesn't show.
+- [ ] Banner up, then another message in its place (cancel a Rescan): the sound banner comes back once
+      that message is gone. The same with the book paused.
 
 **A seek during the wait wins** (each: playing and paused; single-file and multi-file book)
 - [ ] Playing, No output, wait for the banner, then seek with the progress bar, the chapter bar,

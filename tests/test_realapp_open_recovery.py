@@ -757,3 +757,13 @@ def test_the_launch_pass_at_5000_books(tmp_path_factory):
             json.dump(r, fh, indent=1)
     assert r["played"] and r["still_playing"] and r["slide_during_pass"]
     assert r["changed_reread"] == 600 and r["pass"]["counts"]["changed"] == 600
+
+
+def test_the_sound_banner_stays_until_the_sound_is_back(tmp_path_factory):
+    """Pryme, 2026-12-30: it went away on Pause, as if pausing had fixed the output."""
+    r = _run("sound_banner", tmp_path_factory)
+    waiting = "Waiting for the sound output…"
+    assert r["quiet"] is None and r["shown"] and r["picked"]
+    assert r["stayed"] == waiting and r["slides"] == ["in"], "Pause, Play, a pick, a quiet scan"
+    assert r["other_message"] == "Scan cancelled." and r["returned"] and r["still"] == waiting
+    assert r["gone"] and r["paused"] and not r["silent"]

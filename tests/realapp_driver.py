@@ -182,6 +182,53 @@ def main():
         out["stored"] = stored(book_id)
         out["missing"] = db.is_book_missing(book)
 
+    elif scenario == "sound_banner":
+        # No sound output, and its return simulated: this never opens a real one.
+        from fabulor import audio_recovery as ar
+        from fabulor.player import Player
+        audio_output.check_output = lambda: audio_output.NO_OUTPUT
+        back = []
+        Player.open_sound = lambda self: back.append(1)
+        Player.sound_open = property(lambda self: bool(back))
+        book = make_book("A - Book", 2, 100)
+        ScannerWorker(str(db.db_path)).run_scan()
+        save_position(book, 30.0)
+        mw = start()
+        wait_until(lambda: mw._load_pos_known and mw.player.settled, 10)
+        settle(2)
+        slides = []
+        for way in ("in", "out"):
+            real = getattr(mw, f"_slide_banner_{way}")
+            setattr(mw, f"_slide_banner_{way}",
+                    lambda way=way, real=real: (slides.append(way), real()))
+        text = lambda: mw.status_label.text() if mw.status_banner.isVisible() else None
+        out["quiet"] = text()
+        mw.toggle_play_pause()
+        out["shown"] = wait_until(lambda: text() == ar.TEXT_WAITING, 10)
+        for _ in range(3):                                 # Pause, Play, Pause
+            settle(0.6)
+            mw.toggle_play_pause()
+        settle(1)
+        mw._on_book_play_requested(other)
+        out["picked"] = wait_until(lambda: mw.current_file == other and mw._load_pos_known, 10)
+        settle(2)
+        if mw._wants_playing:
+            mw.toggle_play_pause()
+        settle(0.6)
+        mw._update_status_banner_ui(text="Library updated: 2 books.", auto_hide=True,
+                                    auto_hide_ms=100)
+        settle(0.6)
+        out["stayed"], out["slides"] = text(), list(slides)
+        mw._update_status_banner_ui(text="Scan cancelled.", show_banner=True, auto_hide=True,
+                                    auto_hide_ms=500)
+        out["other_message"] = text()
+        out["returned"] = wait_until(lambda: text() == ar.TEXT_WAITING, 5)
+        settle(1)
+        out["still"] = text()
+        audio_output.check_output = lambda: audio_output.READY
+        out["gone"] = wait_until(lambda: text() is None, 15)
+        out["paused"], out["silent"] = bool(mw.player.pause), mw.player.silent
+
     elif scenario == "mp3_long_seek":
         book = make_book("A - Single", 1, 240)
         ScannerWorker(str(db.db_path)).run_scan()

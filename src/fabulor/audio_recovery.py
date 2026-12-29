@@ -18,7 +18,8 @@ ao-reload.
 
 The banner is about the wait, not about a book. It shows only if something was playing when the
 sound went or Play was pressed, only once a check has found no output, and never over a flow
-animation or a theme fade.
+animation or a theme fade. Once it has been shown it stays until the sound output is back, also
+through Pause: its going away has to mean that and nothing else (Pryme, 2026-12-30).
 
 Driven by MainWindow's 200 ms tick. Every step logs one [AUDIO-RECOVERY] line.
 """
@@ -110,6 +111,7 @@ class AudioRecovery(QObject):
         self._played_at = None       # when audio_play last started it
         self._text = None            # what the banner says, once a check found no output
         self._banner_due = False     # and whether anyone is waiting to hear something
+        self._shown = False          # it has been up in this wait: only _finish takes it down
         self._quiet = 0
         self._checked.connect(self._on_checked)
 
@@ -152,8 +154,8 @@ class AudioRecovery(QObject):
             self._start_check()
 
     def pause_pressed(self):
-        self._banner_due = False
-        self._host.audio_hide_banner()
+        """Paused before the banner came up: it doesn't need to. One already shown stays."""
+        self._banner_due = self._shown
 
     # --- The tick ---------------------------------------------------------------------------
 
@@ -197,16 +199,21 @@ class AudioRecovery(QObject):
         self._host.audio_play()
 
     def _tick_sound(self):
-        if self.kind == SILENT or (self.state == IDLE and self._player.position_known
-                                   and (self._text or self._banner_due)):
-            # A load found an output, or nothing was wrong in the first place.
+        if ((self.kind == SILENT or (self.state == IDLE and self._player.position_known
+                                     and (self._text or self._banner_due)))
+                and (self._player.sound_open or not self._shown)):
+            # A load found an output, or nothing was wrong in the first place. A banner that is
+            # up waits until that output is really open.
             self._finish()
             return
         if not self._host.audio_should_be_moving():
             # Paused, loading, seeking, at the end... An output being reopened is let finish.
             self._detector.reset()
             if self.kind == FROZEN and self._host.audio_paused() and self.state != REOPENING:
-                self._finish()               # the next Play detects it again
+                if not self._shown:
+                    self._finish()           # the next Play detects it again
+                elif self.state == WAITING and self._clock() >= self._due:
+                    self._start_check()      # the banner is up: find out if the sound is back
             elif self.state == REOPENING and self._clock() >= self._due:
                 self._finish()
             return
@@ -250,6 +257,7 @@ class AudioRecovery(QObject):
         self._quiet = self._quiet + 1 if self._host.audio_can_show_banner() else 0
         if self._quiet >= self.QUIET_TICKS:
             self._quiet = 0
+            self._shown = True
             self._host.audio_show_banner(wanted)
 
     # --- Check, act, count ------------------------------------------------------------------
@@ -350,7 +358,7 @@ class AudioRecovery(QObject):
         """Over: the sound is back, or there is no book."""
         resume = self._session_paused and self._detector.moving
         self._stop()
-        self._text, self._banner_due = None, False
+        self._text, self._banner_due, self._shown = None, False, False
         self._host.audio_hide_banner()
         if resume:
             self._host.audio_resume_session()

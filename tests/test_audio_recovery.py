@@ -311,12 +311,90 @@ def test_play_and_pause_while_waiting():
     r.run(1)
     assert r.banner == ar.TEXT_WAITING and r.paused
     r.press_pause()
-    assert r.banner is None
     r.run(3)
-    assert r.banner is None
+    r.play()
+    r.run(3)
+    r.press_pause()
+    r.pick(silent=True)
+    r.press_pause()
+    r.run(3)
+    assert r.banner == ar.TEXT_WAITING and r.shown == [ar.TEXT_WAITING]    # it never moved
     r.answers = [READY]
     r.run(7)
-    assert r.paused and r.ao == "pulse"
+    assert r.paused and r.ao == "pulse" and r.banner is None
+
+
+def test_pause_before_the_banner_came_up_keeps_it_away():
+    r = Rig(NO_OUTPUT)
+    r.free = False
+    r.freeze()
+    r.run(5)
+    r.press_pause()
+    r.free = True
+    r.run(5)
+    assert r.silent and r.shown == []
+
+
+def test_after_another_message_the_banner_comes_back_also_when_paused():
+    r = Rig(NO_OUTPUT)
+    r.freeze()
+    r.run(5)
+    r.banner, r.free = None, False           # "Scan cancelled." took its place
+    r.press_pause()
+    r.run(3)
+    assert r.banner is None
+    r.free = True
+    r.run(1)
+    assert r.banner == ar.TEXT_WAITING
+    r.banner, r.free, r.answers = None, False, [READY]
+    r.run(7)
+    r.free = True
+    r.run(3)
+    assert r.banner is None                  # the sound came back meanwhile
+
+
+def test_a_pause_while_the_tries_run_leaves_the_banner_until_an_output_is_there():
+    """The output opens but nothing plays; paused between two tries, then it is gone again."""
+    r = Rig(NO_OUTPUT)
+    r.freeze()
+    r.run(5)
+    r.audio_play = lambda: (setattr(r, "paused", False), setattr(r, "moving", False))
+    r.answers = [READY]
+    while r.rec.kind != ar.FROZEN or r.rec.state != ar.WAITING:
+        r.run(0.2)
+    r.answers = [NO_OUTPUT]
+    r.press_pause()
+    r.run(10)
+    assert r.silent and r.banner == ar.TEXT_WAITING and r.shown == [ar.TEXT_WAITING]
+    r.answers = [READY]
+    r.run(7)
+    assert r.banner is None and r.paused
+
+
+def test_giving_up_replaces_the_text_and_pause_leaves_it():
+    r = Rig(NO_OUTPUT)
+    r.freeze()
+    r.run(5)
+    r.opens, r.answers = False, [READY]
+    r.run(120)
+    r.press_pause()
+    r.run(5)
+    assert r.shown == [ar.TEXT_WAITING, ar.TEXT_NO_SOUND] and r.banner == ar.TEXT_NO_SOUND
+
+
+def test_a_pick_that_finds_an_output_hides_the_banner_once_it_is_open():
+    r = Rig(NO_OUTPUT)
+    r.freeze()
+    r.run(5)
+    r.pick(silent=True)
+    r.silent, r.ao, r.opens = False, "pulse", False      # Player._start_book, not open yet
+    r.rec.book_picked(False)
+    r.load_undecided = False
+    r.run(3)
+    assert r.banner == ar.TEXT_WAITING
+    r.opens = True
+    r.run(0.2)
+    assert r.banner is None
 
 
 def test_play_finds_an_output_that_went_away_during_the_pause():
@@ -923,3 +1001,29 @@ def test_the_banner_never_covers_an_animation_or_another_message(busy):
     mw.theme_manager._fade_anim = anim(busy == "fade")
     mw.panel_manager._any_panel_animating.return_value = busy == "panel"
     assert mw.audio_can_show_banner() is (busy is None)
+
+
+@pytest.mark.parametrize("change, left, sliding", [
+    (dict(show_banner=False), ar.TEXT_WAITING, None),                       # an old prompt's end
+    (dict(text="Loading library... (1/9)"), ar.TEXT_WAITING, None),         # a quiet scan
+    (dict(text="Done.", auto_hide=True), ar.TEXT_WAITING, None),
+    (dict(text=ar.TEXT_NO_SOUND), ar.TEXT_NO_SOUND, None),
+    (dict(text="Scan cancelled.", show_banner=True, auto_hide=True), "Scan cancelled.", "in"),
+    ("the sound is back", ar.TEXT_WAITING, "out"),
+])
+def test_only_a_new_message_or_the_sound_takes_the_banner_down(change, left, sliding):
+    mw = window("_update_status_banner_ui", "_dismiss_status_banner", "audio_hide_banner",
+                "audio_banner_text")
+    label = [ar.TEXT_WAITING]
+    mw.status_label.text.side_effect = lambda: label[0]
+    mw.status_label.setText.side_effect = lambda t: label.__setitem__(0, t)
+    mw.status_banner.isVisible.return_value = True
+    mw._banner_sliding_out = mw._audio_banner_ending = False
+    if change == "the sound is back":
+        mw.audio_hide_banner()
+    else:
+        mw._update_status_banner_ui(**change)
+    assert label[0] == left
+    assert mw._slide_banner_in.called is (sliding == "in")
+    assert mw._slide_banner_out.called is (sliding == "out")
+    assert mw.status_hide_timer.start.called is (sliding == "in")
