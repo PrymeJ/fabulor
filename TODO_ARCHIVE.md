@@ -5,6 +5,14 @@ list scannable. Kept, not deleted, per the project's normal practice of not thro
 that isn't fully duplicated in NOTES.md/SESSION.md/a commit message. Order is the same relative
 order these entries had in TODO.md before the split (2026-07-30).
 
+- [2026-12-29, DONE] Tag lookups by prefix took `_` and `%` as wildcards. Both are now escaped
+  (`_starts_with` in `db.py`), pinned by `tests/test_tag_prefix.py`. The entry as it stood:
+  - [2026-12-29] SMALL, not urgent: the two tag prefix lookups in `db.py` (`get_paths_for_tag_prefix`,
+    `get_tag_suggestions`) use `LIKE`, so a `_` or `%` typed in a tag matches any character: searching
+    `#sci_f` also finds a tag `sci-fi`. It only shows extra matches. Fix: escape both characters
+    (`LIKE ? ESCAPE`); keep the case-insensitive match. Left out of the location fix of the same day
+    (Pryme).
+
 - [2026-12-29, DONE] Non-UTF-8 file and folder names: closed, the remaining skips are accepted.
   - A single-file book with such an audio name was in the Library but couldn't be played. It now plays,
     seeks and resumes, and finds its `.cue` chapters (`player.py`; `tests/test_non_utf8_audio_name.py`).

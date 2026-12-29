@@ -1,4 +1,5 @@
 import os
+import re
 import sqlite3
 from pathlib import Path
 from datetime import datetime, timedelta
@@ -85,6 +86,11 @@ _UNDER_SQL = "substr(path, 1, length(?)) = ?"
 def _under_args(path) -> tuple:
     prefix = str(path).rstrip("/") + "/"
     return (prefix, prefix)
+
+
+def _starts_with(text) -> str:
+    """A LIKE pattern for "starts with ``text``", taken literally: use with ESCAPE '\\'."""
+    return re.sub(r"([\\%_])", r"\\\1", text) + "%"
 
 
 class LibraryDB:
@@ -2042,8 +2048,8 @@ class LibraryDB:
         with self._get_conn() as conn:
             rows = conn.execute(
                 "SELECT DISTINCT b.path FROM book_tags bt JOIN books b ON b.id = bt.book_id "
-                "WHERE bt.tag LIKE ?",
-                (f"{prefix}%",)
+                "WHERE bt.tag LIKE ? ESCAPE '\\'",
+                (_starts_with(prefix),)
             ).fetchall()
         return {r[0] for r in rows}
 
@@ -2080,12 +2086,12 @@ class LibraryDB:
         with self._get_conn() as conn:
             rows = conn.execute(
                 """SELECT DISTINCT tag FROM book_tags
-                WHERE tag LIKE ?
+                WHERE tag LIKE ? ESCAPE '\\'
                 AND tag NOT IN (
                     SELECT tag FROM book_tags WHERE book_id=?
                 )
                 ORDER BY tag LIMIT 50""",
-                (f"{prefix.lower()}%", book_id)
+                (_starts_with(prefix.lower()), book_id)
             ).fetchall()
         return [r[0] for r in rows]
 

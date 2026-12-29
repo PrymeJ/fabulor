@@ -1,3 +1,12 @@
+## Session Summary — 2026-12-29 Session 5 — a tag search takes `_` and `%` literally
+
+Branch `fix/tag-search-wildcards`, merged to `main`.
+
+- **Bug:** the Library's `#tag` search and Book Detail's tag suggestions used `LIKE` unescaped, so
+  `#sci_f` also found a tag `sci-fi`.
+- **Fix:** both characters are escaped (`_starts_with` in `db.py`). Upper and lower case still match.
+- **Test:** `tests/test_tag_prefix.py`.
+
 ## Session Summary — 2026-12-29 Session 4 — long MP3 seeks on mpv 0.37
 
 Branch `fix/mp3-seek-old-mpv`; live checks passed (Pryme), merged to `main`.

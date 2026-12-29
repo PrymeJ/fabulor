@@ -672,11 +672,6 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
 - [2026-09-17] TEST, minor: add a deliberately corrupted image file as a book's cover and confirm
   the app handles it gracefully (no crash, some sane fallback) rather than assuming it does. Not a
   known bug — a gap in test coverage to close.
-- [2026-12-29] SMALL, not urgent: the two tag prefix lookups in `db.py` (`get_paths_for_tag_prefix`,
-  `get_tag_suggestions`) use `LIKE`, so a `_` or `%` typed in a tag matches any character: searching
-  `#sci_f` also finds a tag `sci-fi`. It only shows extra matches. Fix: escape both characters
-  (`LIKE ? ESCAPE`); keep the case-insensitive match. Left out of the location fix of the same day
-  (Pryme).
 
 ### Not-yet-decided small features (batch logged 2026-09-17)
 - [2026-12-25] A screen for `book_copy_candidates` (identity spec section 7: deferred Book
