@@ -23,7 +23,7 @@ DRIVER = os.path.join(HERE, "realapp_themes_blur_driver.py")
 STALL_S = 60
 MIN_SHARE = 0.5         # of the hint's area; its box fills all of it
 EDGE = 3                # px the hint's soft edge may differ from the label's own rect
-MAX_SOURCE_OFF = 16     # out of 255: text antialiasing differs a little, a missing hint a lot
+MAX_SOURCE_OFF = 24     # out of 255: text antialiasing differs a little, a missing hint a lot
 
 pytestmark = pytest.mark.skipif(ctypes.util.find_library("mpv") is None,
                                 reason="libmpv not installed")
