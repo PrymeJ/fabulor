@@ -111,3 +111,35 @@ receives Enter/Hover events for `QWindow` objects, which are not `QWidget`s: gua
 `isinstance(obj, QWidget)` before calling widget methods such as `isAncestorOf()` on the event's
 object (a `TypeError` from the filter, 2026-11-17, `9b5cb86`). Pinned by
 `tests/test_app_tooltip.py`.
+
+### DO NOT draw a widget that has a graphics effect with `QWidget.render()` — it can land at twice its position or be left out; use `grab()`
+Measured 2026-12-29 (PySide6, Qt 6.11.0; same on offscreen and X11, and at 2x scale), for
+`render()` into a painter and straight into a pixmap. It doesn't matter how deep the widget sits,
+and it affects any `render()` whose tree contains such a widget, not only one on the widget itself.
+What decides it is how the effect draws at that moment:
+
+- **The effect draws its source directly** (`drawSource()`): opacity exactly 1.0, blur radius
+  below 1, and `ClippedBlurEffect` with no clip or radius 0. The widget lands at **twice its
+  position in the target**, the target offset passed to `render()` included. Only a widget whose
+  position in the target is (0,0) comes out right.
+- **The effect draws from a pixmap**: opacity below 1 (0.9999 too), blur radius 1 or more,
+  `ClippedBlurEffect` with a clip. As a **child** of the rendered widget, at any depth, it is
+  correct. As the **rendered widget itself** it is **not drawn at all**, even at (0,0).
+- No effect, or a disabled one: correct.
+
+So the same widget can be right in mid-fade and wrong once the fade ends, and neither way of calling
+`render()` works for both: rendering the widget by itself loses it below opacity 1, rendering its
+parent misplaces it at exactly 1.
+
+**`grab()` was correct in every one of these cases**, on the widget itself or on a parent. The
+pattern to copy is `TransportBarBlurOverlay._draw_controls` (`ui/transport_bar_blur.py`):
+- `grab()` fills the gaps between the children with the palette's opaque window color.
+  `WA_NoSystemBackground` on the grabbed widget for the length of the call leaves them transparent.
+- A child that must stay out of the picture (there, the overlay itself) is kept out by its own
+  effect drawing nothing (`_OverlayOpacityEffect.skip`), not by hiding it.
+- On a transparent pixmap text gets grayscale antialiasing instead of subpixel, so it never matches
+  an opaque grab exactly.
+
+`render()` is fine for a widget's own background (`DrawWindowBackground` alone), which is what
+`_draw_controls` still uses it for. Pinned for the chapter hint by
+`tests/test_realapp_themes_blur.py`. Writeup: NOTES.md, 2026-12-29.

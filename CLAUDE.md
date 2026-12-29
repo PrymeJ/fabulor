@@ -767,6 +767,7 @@ edit to break it, not with its topic.**
 - DO NOT use a bare `QLineEdit` for a new text input — subclass `DragSafeLineEdit`
 - DO NOT rely on a `QApplication`-level `QEvent.MouseMove` filter branch to detect "any mouse movement anywhere in the window"
 - DO NOT show a tooltip in the main window with `QToolTip` — route it through `ui/app_tooltip.py`
+- DO NOT draw a widget that has a graphics effect with `QWidget.render()` — it can land at twice its position or be left out; use `grab()`
 
 ---
 

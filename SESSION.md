@@ -1,3 +1,19 @@
+## Session Summary — 2026-12-29 Session 1 — the player controls blurred on the Themes tab
+
+Branch `experiment/themes-tab-blur`; live checks passed (Pryme), merged to `main` (`bc0306b`).
+
+- **Themes tab blur (`2ab3a23`):** the Themes tab now blurs the controls behind it like the other
+  tabs. It draws them instead of grabbing them, because the grab hides the panel and disturbs the
+  theme hover. Every other panel and tab still uses the grab.
+- **Chapter hint fix (`e72c53c`):** the held next-chapter hint was missing from that blur and flashed
+  on hover-out. `QWidget.render()` misplaces or drops widgets with a graphics effect, and a memo went
+  stale when the overlay's picture was replaced. Cause and measurements: NOTES.md, 2026-12-29. New
+  rule in `.claude/rules/qt-widgets.md`.
+- **Test:** `tests/test_realapp_themes_blur.py`; its antialiasing limit was raised from 16 to 24 after
+  another machine measured 18.
+- **Left open (TODO.md):** a hovered Speed or Next button flickers when Settings tabs are switched with
+  the keys.
+
 ## Session Summary — 2026-12-28 Session 9 — a missing book copied back returns by itself
 
 Branch `fix/watch-returning-missing-book`; live checks passed (Pryme), merged to `main` 2026-12-29.

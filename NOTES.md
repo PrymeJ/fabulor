@@ -1,3 +1,65 @@
+## 2026-12-29 — Themes tab blur: the chapter hint vanished while held (`render()` and graphics effects)
+
+**Background.** Settings' Themes tab had no blur over the player controls, because the normal grab
+hides the panel, which sends the hovered swatch a leave and an enter, and it has to wait out a theme
+preview. Since `2ab3a23` that tab alone draws the controls instead ("drawn mode" in
+`ui/transport_bar_blur.py`): nothing is hidden, and it is redrawn after every theme apply.
+
+**Symptoms (Pryme).** With the mouse held on Next, the part of the next-chapter hint under the panel
+was missing, and flashed when the mouse left. The bottom strip of `visual_area` also looked missing
+from the picture that gets blurred.
+
+**Cause 1: `render()` misplaced or dropped the widgets that have a graphics effect.** The first
+version rendered `content_container`'s children one by one. Each child was then the rendered widget
+itself, so:
+- the hint fell out of the picture while fading (opacity below 1) and landed at twice its position
+  once fully shown (opacity exactly 1);
+- `visual_area`, which has a clipped blur while a panel is open, wasn't drawn at all.
+
+Toy widget 40x30 at (50,40) in its parent, `render()` compared with `grab()`:
+
+| Effect | Parent rendered | Widget itself, target (80,60) | Widget itself, target (0,0) | `grab()` |
+|---|---|---|---|---|
+| none, or disabled | (50,40) | (80,60) | (0,0) | right |
+| opacity 1.0; blur radius 0 or 0.5; `ClippedBlurEffect` without a clip or at radius 0 | **(100,80)** | **(160,120)** | (0,0) | right |
+| opacity 0.9999 or 0.5; blur radius 8; `ClippedBlurEffect` with a clip | (50,40) | **missing** | **missing** | right |
+
+With the parent rendered at target (100,60), the second row gives (300,200) instead of (150,100), so
+the whole position in the target is doubled, not just the widget's own. A test effect whose `draw()`
+only calls `drawSource()` behaves like the second row. Why Qt does this wasn't traced in its source.
+
+**Cause 2: the overlay's memo went stale.** The hint is also painted sharper on top of the blurred
+picture, and `_preview_paint_memo` skips that when nothing about it changed. In drawn mode
+`refresh_dirty` replaces the overlay's whole picture, and `force_refresh_now` does so in every mode,
+but the memo still said the hint was on it. Only the hover-out fade, which changes the opacity,
+painted it again: that was the flash.
+
+**Fix (`e72c53c`).**
+- `_draw_controls` takes the children from `content_container.grab()`, over the main window's own
+  background.
+- `_repaint_hint_on_new_picture` paints the hint again after each replacement.
+
+**Tried and not kept.**
+- The hint rendered into its own pixmap at (0,0): right at opacity 1, missing below it.
+- One `render()` of `content_container`: pixel-identical to the grab in every state tried, except the
+  hint at opacity 1.0 (off by up to 201 of 255, at the doubled place). It would have needed a special
+  case for every effect that can reach the first kind of drawing.
+
+**Measurements** (largest channel difference, out of 255):
+- Drawn picture against a real grab, for the hint (mid-fade and held), `visual_area`, volume slider,
+  sleep label and carousel: every widget in its place. Up to 67 before the blur, at text edges only
+  (grayscale against subpixel antialiasing), at most 11 after it. The carousel, which has no text: 0.
+- On screen, hint held against not held, under the panel (The Overlook, panel 93% opaque): 1 before
+  the fix, 5 after, 5 on the Look tab, which uses the normal grab.
+- Cost on an idle machine: 4-5 ms to draw, about 6 ms with the blur. About 20 draws a second with a
+  long title scrolling, the same with the hint held or not.
+- The test's `source_off`: 8 here and 18 on another machine (antialiasing), 74 with the hint missing.
+  The limit is 24.
+
+**Test:** `tests/test_realapp_themes_blur.py` holds the hint on the Themes tab while playing. Three of
+its four checks fail on `2ab3a23`. **Open:** a hovered Speed or Next button flickers when tabs are
+switched with the keys (TODO.md).
+
 ## 2026-11-16 — Tooltips: why `QToolTip` was replaced, and the tag list hover filter
 
 **Wayland ignores a tooltip moved after creation.** A filter on the tooltip label's Show/Move
