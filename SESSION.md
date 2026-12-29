@@ -1,3 +1,18 @@
+## Session Summary — 2026-12-29 Session 7 — the sound comes back after the audio server restarts
+
+Branch `fix/audio-output-recovery`; **not live-tested yet, not merged**.
+
+- **Bug:** after a WirePlumber restart Play did nothing, with no warning; after a PipeWire restart the
+  book failed to load, and Forward then a save wrote 0:00 over the position.
+- **Fix:** Fabulor notices, waits for a real output, and brings the sound back at the same position.
+  A banner shows only while it waits or after three failed tries. Details: NOTES.md 2026-12-29.
+- **Also:** a position is never saved without an open file of known length, and frozen time isn't
+  counted as listening.
+- **New dependency:** `pactl` (README). Without it a frozen book gets the "Restart Fabulor" banner.
+- **Open:** the chapter slider pinned at full (not reproduced), and a file that can't be read for a
+  moment resetting its book's position to 0 (found on the way). Both in TODO.md.
+- **Tests:** `tests/test_audio_recovery.py`.
+
 ## Session Summary — 2026-12-29 Session 6 — sprint backward-seek compensation stops double-counting
 
 Branch `fix/sprint-backward-seek`; live checks passed (Pryme), merged to `main`.

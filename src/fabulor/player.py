@@ -5,7 +5,8 @@ import os
 import time
 import warnings
 from pathlib import Path
-from PySide6.QtCore import QObject, Signal, QRunnable, QThreadPool
+from PySide6.QtCore import QObject, Signal, QRunnable, QThreadPool, QTimer
+from .audio_output import StuckWatch
 from .library.scanner import is_hidden_name   # the one hidden-name rule (Pryme, 2026-12-23)
 from PySide6.QtGui import QPixmap
 
@@ -120,6 +121,8 @@ class Player(QObject):
     file_switched = Signal()
     book_ready = Signal()
     load_failed = Signal(str)  # reason string from mpv end-file event
+    # mpv's own reason text for a file it dropped because no output could be opened.
+    AUDIO_OUTPUT_FAILED = "audio output initialization failed"
     # play_target, chapters_file ('' if none). play_target is `object`, never `str`: Qt's string
     # conversion replaces the bytes of a name that isn't valid UTF-8 (measured 2026-12-29).
     _playlist_resolved = Signal(object, str)
@@ -210,6 +213,17 @@ class Player(QObject):
         self._mp3_seek_was_playing: bool = False
         self._mp3_seek_visual_lock: bool = False
         self._is_embedded_m4b: bool = False
+        # Sound output (audio_recovery.py). _file_open: mpv has this book's file open (False
+        # from load_book until file-loaded, and after any error end-file). _output_dropped:
+        # mpv unloaded it because its output failed; until the next load_book nothing can
+        # seek. output_was_open: this load reached a working output.
+        self._file_open: bool = False
+        self._output_dropped: bool = False
+        self.output_was_open: bool = False
+        self.current_output: str | None = None     # mpv's current-ao, from its observer
+        self._output_observed = None               # the mpv instance that observer is on
+        self._output_watch: StuckWatch | None = None
+        self._output_ping: QTimer | None = None    # its own: the UI timer stops during a load
 
     @staticmethod
     def format_time(seconds):
@@ -437,6 +451,69 @@ class Player(QObject):
     def _on_duration_change(self, name, value):
         self._cached_duration = value
 
+    # --- Sound output (audio_recovery.py; NOTES.md, 2026-12-29) ------------------------------
+
+    def _observe_output(self):
+        if self._output_observed is not self.instance:
+            self._output_observed = self.instance
+            self.instance.observe_property('current-ao', self._on_output_change)
+
+    def _on_output_change(self, name, value):
+        self.current_output = value
+        if value and self._file_open:
+            self.output_was_open = True
+
+    @property
+    def raw_position(self):
+        """mpv's own position in the current file, not the believed one (time_pos)."""
+        return self._cached_time_pos
+
+    @property
+    def position_known(self):
+        """False when time_pos must not be saved: mpv has no file open, or its length isn't
+        known. After an output failure time_pos kept its last value and a skip moved it to
+        0.05, which was then saved over the real position (2026-12-29)."""
+        return self._file_open and bool(self.duration)
+
+    def reload_output(self):
+        """Have mpv open its sound output again. Only once a real output exists."""
+        if self.instance:
+            self.watch_output_open()
+            self.instance.command_async('ao-reload')
+
+    def watch_output_open(self, seconds=4.0):
+        """For ``seconds``, and longer while mpv doesn't answer: free mpv if it gets stuck
+        opening its output, and send this class's writes without waiting for it."""
+        instance = self.instance
+        if instance is None:
+            return
+        self._output_watch = StuckWatch(seconds, instance._event_thread.is_alive)
+        if self._output_ping is None:
+            self._output_ping = QTimer(self)
+            self._output_ping.setInterval(200)
+            self._output_ping.timeout.connect(self._ping_output_watch)
+        self._output_ping.start()
+        self._ping_output_watch()
+
+    def _ping_output_watch(self):
+        watch = self._output_watch
+        if watch is None:
+            return
+        if not watch.active or self.instance is None:
+            self._output_watch = None
+            self._output_ping.stop()
+            return
+        self.instance.command_async('ignore').add_done_callback(watch.replied)
+
+    def _set_mpv(self, name, value):
+        """Set an mpv property. While an output is being opened mpv may not answer, so the
+        write is queued instead of waited for (the volume is written on every UI tick)."""
+        if self._output_watch is not None:
+            text = ('yes' if value else 'no') if isinstance(value, bool) else str(value)
+            self.instance.command_async('set', name, text)
+        else:
+            setattr(self.instance, name, value)
+
     def _on_speed_change(self, name, value):
         if value is not None:
             self._cached_speed = value
@@ -611,6 +688,10 @@ class Player(QObject):
                      f"pre_reset _vt_restore_pending={self._vt_restore_pending} "
                      f"_play_gated(before)={getattr(self, '_play_gated', None)}")
         self._ensure_mpv()
+        self._observe_output()
+        self._file_open = False
+        self._output_dropped = False
+        self.output_was_open = False
         self._is_seeking = True
         self._eof = False
         self._start_paused = start_paused
@@ -895,6 +976,9 @@ class Player(QObject):
                 # _is_seeking already False here, that's the gap.
                 self._seek_state_trace("_on_file_loaded_ISSUING_crossfile_seek(_is_seeking_NOT_reset_here)")
                 self.instance.command_async('seek', pending, 'absolute+exact')
+        self._file_open = True
+        if self.current_output:
+            self.output_was_open = True      # kept from the last file: no change to observe
         if self._virtual_timeline is not None:
             self._is_vt_file_switch = False
             # VT restore-on-load race fix: mpv has now actually loaded this file (this method
@@ -937,6 +1021,9 @@ class Player(QObject):
         if reason_int == 4:  # ERROR
             error_str = event.as_dict().get('file_error', b'').decode('utf-8', errors='replace')
             detail = error_str if error_str else 'unknown error'
+            self._file_open = False
+            if detail == self.AUDIO_OUTPUT_FAILED:
+                self._output_dropped = True
             self.load_failed.emit(detail)
             # A seek issued against this file (VT cross-file `instance.play(...)`, or
             # `_advance_or_finish`'s next-file play) never gets a file-loaded event on
@@ -1002,7 +1089,10 @@ class Player(QObject):
     def pause(self): return self._cached_pause
     @pause.setter
     def pause(self, value): 
-        if self.instance: self.instance.pause = value
+        if self.instance:
+            self._set_mpv('pause', value)
+            if self._output_watch is not None:
+                self._cached_pause = value       # mpv's own report may come late
 
     @property
     def time_pos(self):
@@ -1146,8 +1236,8 @@ class Player(QObject):
 
     def seek_async(self, pos: float) -> None:
         """Non-blocking seek. For virtual timeline books, resolves file and local offset."""
-        if not self.instance:
-            return
+        if not self.instance or self._output_dropped:
+            return                               # no file: a seek could never settle
         self.user_seek_pending = True
         # Any real seek supersedes a still-pending VT restore-on-load target — last write
         # wins, with no extra coordination flag. Covers a manual seek (chapter click, undo,
@@ -1392,7 +1482,7 @@ class Player(QObject):
     @speed.setter
     def speed(self, value):
         if self.instance:
-            self.instance.speed = value
+            self._set_mpv('speed', value)
             self._cached_speed = value
 
     @property
@@ -1419,7 +1509,7 @@ class Player(QObject):
     def _update_mpv_volume(self):
         """Internal sync of actual engine volume."""
         if self.instance:
-            self.instance.volume = self._base_volume * self._fade_ratio
+            self._set_mpv('volume', self._base_volume * self._fade_ratio)
 
     def apply_audio_processing(self, mono=False, swap=False, balance=0.0, voice_boost=False,
                                 eq_100=0.0, eq_300=0.0, eq_1000=0.0, eq_3000=0.0, eq_8000=0.0):
@@ -1455,9 +1545,11 @@ class Player(QObject):
                 filters.append(f"lavfi=[pan=stereo|c0={l_mul:.2f}*c0|c1={r_mul:.2f}*c1]")
 
         try:
-            self.instance.command('af', 'clr', '')
+            send = (self.instance.command_async if self._output_watch is not None
+                    else self.instance.command)
+            send('af', 'clr', '')
             for f in filters:
-                self.instance.command('af', 'add', f)
+                send('af', 'add', f)
         except Exception as e:
             print(f"af command error: {e}")
 

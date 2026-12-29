@@ -958,7 +958,8 @@ isolation.
 - [2026-07-10] PageUp/PageDown jump distance in the library list — undecided
 
 ### Volume / transport UI
-- [2026-11-16] Play silently does nothing after the audio server restarts (lost audio stream, no warning)
+- [2026-11-16] Play silently does nothing after the audio server restarts — fixed, live test pending; chapter slider pinned at full still unexplained
+- [2026-12-29] A book whose file can't be read for a moment loses its position
 - [2026-12-28] Earbud gestures: done on Linux; a Windows version and two small extras left
 - [2026-12-25] Mini player: fold the window to a small strip — feature, low priority, not started
 
@@ -1019,22 +1020,26 @@ isolation.
   - Title, cover and position in KDE's media widget.
   - A Windows version (SystemMediaTransportControls).
 
-- **[2026-11-16] Play silently does nothing after the audio server restarts.** Seen live: the book
-  wouldn't play, and Next/Prev left the chapter slider pinned at full. The log showed mpv
-  accepting every seek and reporting `paused=False`, but `time_pos` never advanced past each seek
-  target. Cause, from the system journal and `pw-dump`: WirePlumber was SIGKILLed and restarted at
-  02:42:03 while Fabulor sat paused. Afterwards Fabulor's PipeWire client (pid 5179, `fabulor`)
-  still existed but had no audio stream node, so mpv's audio output had nothing to write to and
-  its clock stopped. A restart of Fabulor is the workaround. No exception, warning or `load_failed`
-  was logged. Not reproduced on purpose yet; the chapter-slider-at-full display and the
-  `_sync_chapter_ui ... prev_ui_row=1` line repeating every tick were not traced and are assumed
-  to follow from the stalled position.
-  **Idea, not designed:** detect it and tell the listener instead of failing silently. Candidate
-  signals: mpv's `current-ao` property going empty, or the position not moving for a few seconds
-  while unpaused. Possible recovery: re-create the audio output (an mpv `ao-reload` command), or
-  at least show a banner saying to restart. Note that anything touching mpv's setup falls under
-  CLAUDE.md's MPV-initialization rule: say what would change and wait for confirmation.
-  Not blocking: needs the audio server to restart mid-session.
+- **[2026-11-16] Play silently does nothing after the audio server restarts.** Fixed on
+  `fix/audio-output-recovery` (2026-12-29), **waiting for Pryme's live test** (TESTING.md, top
+  section); archive this part once it passes. Root cause and design: NOTES.md, 2026-12-29.
+  Still open:
+  - **The chapter slider pinned at full** after Next/Prev was not reproduced: frozen, both put it at
+    the chapter's start, in this code and in the code of 2026-11-16 (about 500 random operations,
+    M4B and multi-file, no hit). Its cause is unknown.
+  - **A Listening Sprint runs on while the sound is gone.** It counts wall-clock time, so one that
+    ends then is saved as completed (`sprint_sessions`) though nothing played. Same for the Sleep
+    timer, which saves nothing. Left as they are on purpose (Pryme).
+  - **The window can freeze while PipeWire itself is down**, before and after the fix: mpv tries to
+    reopen its output on its own and waits for the server; the UI blocks on its next mpv call.
+    Measured as long as the downtime, and 30 s in one run where the server didn't return until the
+    window was free again. The fix covers only the output openings Fabulor starts.
+
+- **[2026-12-29] A book whose file can't be read for a moment loses its position.** Found while
+  testing the above, and not part of it: the playing book's only file was overwritten with zeros, the
+  folder check re-read it with length 0, and `[FILES-CHANGED]` moved the saved position from 152.0 to
+  0.0. A file that is half copied when it is read might do the same (not tested). Idea: don't convert the
+  position when the new total length is 0 or unknown.
 
 - **[2026-11-02] README screenshots from a legal demo library.** The README (`72106c5`) has no
   screenshots. Pryme won't publish them with his real library, even self-made audiobooks: real
@@ -1388,6 +1393,8 @@ isolation.
     `_close_session`/`_on_file_ready`/`_on_book_selected_from_library` specifically, but session-close
     logic has since moved into `SessionRecorder.close()`, so those exact function names are gone;
     the underlying ask (strip leftover debug prints before release) still applies to what's there now.
+  - **[2026-12-29] List `pactl` as a runtime dependency of the Linux package** (`pulseaudio-utils`):
+    `audio_output.py` runs it, and without it a frozen book can't get its sound back.
   - **[2026-10-30] Check the shipped build's SQLite is not 3.51.0 or 3.51.1.** Those versions
     deadlock when one thread opens a connection to a WAL database while another closes one
     (lock-order bug in the unix VFS, fixed in 3.51.2). `db.py` opens and closes a connection per

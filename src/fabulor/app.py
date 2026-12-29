@@ -38,6 +38,8 @@ from .ui import app_tooltip
 from .ui.carousel import CoverCarousel, CAROUSEL_STRIPE_W
 from .ui.sidebar_hotspot import SidebarHotspot
 from .ui import main_window_builders as builders
+from . import audio_recovery
+from .audio_recovery import AudioRecovery
 from .db import LibraryDB
 from .library.scanner import LibraryScanner
 from .library import open_check
@@ -518,6 +520,8 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             logger.warning(f"[CONFIG-ID-KEYS] per-book settings re-keyed by book id: "
                            f"{_converted} converted, {_dropped} dropped (no matching book)")
         self.player = Player(self.db, self.config)
+        self.audio_recovery = AudioRecovery(self, self.player)
+        self._audio_reload_token = 0
         self._prev_chap_title = ""
         self._next_chap_title = ""
         self.theme_manager = ThemeManager(self)
@@ -2439,6 +2443,11 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
                 return          # a failed open is being resolved: the guard holds the position
             if not self._position_trusted():
                 return          # a multi-file book's next file hasn't loaded: time_pos is wrong
+            if not self.player.position_known:
+                logger.warning(f"[POSITION] not saved: no file open or its length is unknown "
+                               f"(time_pos={self.player.time_pos}, "
+                               f"kept={self._last_saved_pos})")
+                return
             pos = self.player.time_pos
             logger.debug(f"[PERSIST-TRACE] _save_current_progress: current_file={self.current_file!r} "
                          f"pos={pos!r} is_seeking={self.player.is_seeking} "
@@ -2453,7 +2462,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         # not the dead player's (time_pos is None there, which used to record 0.0).
         if self._guard_on_for(self._current_book_id()):
             return self._open_guard["pos"]
-        if not self._position_trusted():
+        if not self._position_trusted() or not self.player.position_known:
             return float(self._last_saved_pos or 0.0)
         try:
             return self.player.time_pos or 0.0
@@ -2919,6 +2928,8 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
                            f"player_book={self._player_book!r} current={self.current_file!r}")
             return
         book_id = self._current_book_id()
+        if self._take_dropped_book(reason, book_id):
+            return
         if self._reload_pending is not None and self._reload_pending["book_id"] == book_id:
             self.player._failed_seek_target = None
             self._reload_failed(reason)
@@ -2945,6 +2956,115 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
                                       "seek_target": seek_target}
         run_check_async(self.db, self.current_file, token,
                         lambda t, r: self._on_failed_open_checked(t, r, reason, book_id))
+
+    # --- Sound output recovery (audio_recovery.py) --------------------------------------------
+
+    def _take_dropped_book(self, reason, book_id):
+        """A loaded book mpv unloaded because its sound output failed: hold its position and
+        reload it once there is an output. False for every other failure (a missing or broken
+        file, a book whose output never opened), which goes through the usual check."""
+        rec = self.audio_recovery
+        if reason != self.player.AUDIO_OUTPUT_FAILED:
+            if rec.holds_dropped_book:
+                rec.forget_reload()
+            return False
+        if not rec.holds_dropped_book and self._waiting_state_for(book_id) is not None:
+            return False                         # a failed open is already being resolved
+        # Where the book was: a seek that was on its way, else the exact position (the saved
+        # one can be 0.1% of the book behind), else the saved one.
+        pos = self.player._failed_seek_target
+        if pos is None and self._position_trusted():
+            pos = self.player.time_pos
+        if not pos:
+            pos = self._last_saved_pos if self._load_pos_known else self._stored_position(book_id)
+        pos = self._in_stored_layout(pos)
+        playing = (self._reload_pending["playing"] if self._reload_pending is not None
+                   else self._playing_at_failure())
+        if not rec.take_dropped_book(book_id, pos, playing):
+            return False
+        self.player._failed_seek_target = None
+        self._reload_pending = None
+        if rec.holds_dropped_book:               # else it gave up, and let go of the position
+            self.audio_hold_position(book_id, rec.pos)
+        return True
+
+    def audio_hold_position(self, book_id, pos):
+        self._set_open_guard(book_id)
+        if self._guard_on_for(book_id):
+            self._open_guard["pos"] = pos
+
+    def audio_book_id(self):
+        return self._current_book_id()
+
+    def audio_paused(self):
+        return self.player.pause
+
+    def audio_should_be_moving(self):
+        """True only while mpv's raw position must be advancing: not paused, at the end,
+        loading, switching, seeking, or with a failed open being handled."""
+        p = self.player
+        return bool(self.current_file and p.instance and p.position_known
+                    and p.raw_position is not None
+                    and not p.pause and not p.eof_reached
+                    and not p.is_seeking and p._seek_target is None
+                    and not p.mp3_seek_reload_pending and not p._is_vt_file_switch
+                    and not p._play_gated and not self._switch.in_deadzone
+                    and self._position_trusted()
+                    and self._open_guard is None
+                    and self._waiting_state_for(self._current_book_id()) is None)
+
+    def audio_pause_session(self, at):
+        if self.session_recorder.is_active:
+            self.session_recorder.pause(at)
+
+    def audio_resume_session(self):
+        if self.session_recorder.is_active:
+            self.session_recorder.resume()
+        else:
+            self.session_recorder.open()
+
+    def audio_reload_book(self, pos):
+        """Reload the dropped book, after the shared check: its files may have gone while
+        there was no output, and a missing one is not for the sound recovery to retry."""
+        self._audio_reload_token += 1
+        run_check_async(self.db, self.current_file, self._audio_reload_token,
+                        lambda t, r: self._on_audio_reload_checked(t, r, pos))
+
+    def _on_audio_reload_checked(self, token, result, pos):
+        rec = self.audio_recovery
+        if (token != self._audio_reload_token or rec.state != audio_recovery.RELOADING
+                or rec.book_id != self._current_book_id()):
+            return                                   # moved on since, or a newer try
+        playing = rec.wait_state["playing"]          # Play/Pause may have flipped it
+        if result == open_check.OK:
+            self._reload_current(self.current_file, playing, pos)
+            # Queued behind that reload's own singleShot(0), which calls player.load_book.
+            QTimer.singleShot(0, lambda: self.player.watch_output_open(8.0))
+            return
+        book_id = rec.book_id
+        rec.forget_reload()
+        self._failed_check_token += 1
+        self._pending_failed_check = {"token": self._failed_check_token, "book_id": book_id,
+                                      "playing": playing, "seek_target": None}
+        self._on_failed_open_checked(self._failed_check_token, result,
+                                     self.player.AUDIO_OUTPUT_FAILED, book_id)
+
+    def audio_reload_done(self):
+        return self._reload_pending is None and self.player.position_known
+
+    def audio_gave_up_on_book(self):
+        self._reload_pending = None
+        rec = self.audio_recovery
+        self.audio_hold_position(rec.book_id, rec.pos)
+        self._end_failed_open()                  # closes the session, writes the position
+        self.library_panel.set_is_playing(False)
+
+    def audio_show_banner(self, text):
+        self._update_status_banner_ui(text=text, show_banner=True, show_cancel=False)
+
+    def audio_hide_banner(self, text):
+        if self.status_label.text() == text:     # not a newer message
+            self._dismiss_status_banner()
 
     def _reload_failed(self, reason="File missing."):
         """The one reload after a relink failed too: show the error and stop (not flagged:
@@ -3091,7 +3211,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         book_id = self._current_book_id()
         if self._guard_on_for(book_id):
             pos = self._open_guard["pos"]
-        elif self._position_trusted():
+        elif self._position_trusted() and self.player.position_known:
             pos = self.player.time_pos
         else:
             return None
@@ -3190,7 +3310,8 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             return
         if self._guard_on_for(book_id):
             pos = self._open_guard["pos"]
-        elif self._position_trusted() and self.player.time_pos is not None:
+        elif (self._position_trusted() and self.player.position_known
+              and self.player.time_pos is not None):
             pos = self.player.time_pos
         else:
             pos = float(self._last_saved_pos or 0.0)
@@ -3403,6 +3524,10 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         reload = self._reload_pending
         if reload is not None and reload["book_id"] == book_id:
             return reload
+        rec = self.audio_recovery
+        if (rec.holds_dropped_book and rec.book_id == book_id
+                and not self.player.position_known):     # known: reloaded, not waiting now
+            return rec.wait_state
         return None
 
     def _cancel_open_wait(self):
@@ -3415,6 +3540,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         self._reload_pending = None
         self._pending_failed_check = None
         self._finish_seek = None
+        self.audio_recovery.cancel()
         self._failed_check_token += 1
         self._restart_check_token += 1
         self._resume_check_token += 1
@@ -4346,6 +4472,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
 
     def _update_ui_sync(self):
         self._sync_media_controls()
+        self.audio_recovery.tick()
         # [SETTINGS-DUMP] probe (2026-08-15, bisect harness) — env-gated,
         # independent of playback state and of the transport-bar blur overlay
         # entirely, so this same probe works unmodified on `main` (needed to
@@ -4752,6 +4879,8 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             return              # a failed open is being resolved: the guard holds the position
         if not self._position_trusted():
             return              # a multi-file book's next file hasn't loaded: time_pos is wrong
+        if not self.player.position_known:
+            return              # nothing is loaded: time_pos is only the last believed value
         if dur is not None and dur > 0:
             if not self.is_slider_dragging and not self._switch.in_deadzone:
                 # Monotonic guard: while a seek is in flight, mpv can report a
@@ -4792,7 +4921,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
 
     def _on_slider_released(self):
 
-        if self.player and self.player.duration:
+        if self.player and self.player.position_known:
             try:
                 old_pos = self.player.time_pos or 0.0
                 new_pos = (self.progress_slider.value() / 1000) * self.player.duration
@@ -4843,7 +4972,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
 
     def _on_chap_slider_released(self):
 
-        if self.player and self.player.duration:
+        if self.player and self.player.position_known:
             try:
                 old_pos = self.player.time_pos or 0.0
                 new_pos = self.player.seek_within_chapter(self.chapter_progress_slider.value() / 1000)
@@ -5739,6 +5868,9 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             if self._open_intent is not None:
                 self._show_looking_banner()
             return
+        if self.audio_recovery.retry_dropped():
+            self._set_wants_playing(True)
+            return
 
         if self.player.eof_reached or self.play_pause_button.text() == "Restart":
             # The shared check, off the main thread, before anything is written: a failed
@@ -5861,14 +5993,15 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             self.panel_manager.hide_all_panels()
         if self.player and not self.player.eof_reached and not self.player.mp3_seek_reload_pending:
             old_pos = self.player.time_pos
-            if old_pos is None:
-                return
+            dur = self.player.duration
+            if old_pos is None or not dur:
+                return          # an unknown length taken as 0 sent the skip to the start
             speed = self.player.speed or 1.0
             if long_skip:
                 skip = self.config.get_long_skip_duration() * 60 * speed
             else:
                 skip = self.config.get_skip_duration() * speed
-            new_pos = min(self.player.duration or 0, old_pos + skip)
+            new_pos = min(dur, old_pos + skip)
             self.player.seek_async(new_pos)
             # See handle_rewind's matching comment: called unconditionally now (a
             # spree of regular-skip taps/holds earns Undo the same way a wheel scrub

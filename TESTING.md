@@ -1,3 +1,21 @@
+## Sound after an audio server restart — 2026-12-29 Session 7
+
+Log: `grep AUDIO-RECOVERY ~/.local/state/fabulor/log/fabulor.log`. Every detection has a line with
+the position, `current-ao` and the action. **In normal use there should be none.**
+
+- [ ] Playing, `systemctl --user restart wireplumber`: sound back by itself after about 2-3 s.
+- [ ] Paused, the same: stays paused and silent; the next Play is silent for about 2 s, then plays.
+- [ ] Playing, `systemctl --user restart pipewire`: the book reloads and plays on at the same position;
+      a running Sprint is cancelled and an open panel closes.
+- [ ] Paused, the same: it comes back paused at the same position.
+- [ ] `systemctl --user stop wireplumber` for 10 s while playing, then `start`: the banner "Waiting for
+      the sound output…", the window stays responsive, then the sound returns.
+- [ ] Multi-file book: after a recovery, Next/Prev across files and Undo land where they should.
+- [ ] Suspend and resume, playing and paused.
+- [ ] Bluetooth headphones connected and disconnected while playing.
+- [ ] Wired headphones unplugged and plugged in while playing.
+- [ ] An ordinary evening of listening, with seeks and book switches: no `[AUDIO-RECOVERY]` line.
+
 ## Carousel blur when the playing book is removed — 2026-12-28 Session 8 — passed, Pryme, 2026-12-29
 
 Frosty backdrop, a multi-file book playing. Pryme reported the live checks passed as a whole, not

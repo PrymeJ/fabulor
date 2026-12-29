@@ -1,3 +1,64 @@
+## 2026-12-29 — No sound after the audio server restarts: detection and recovery
+
+Closes the TODO of 2026-11-16, except the pinned chapter slider (below). Everything here was
+measured in an isolated PipeWire 1.6.12 / WirePlumber 0.5.21 session with a fake output, using the
+same mpv 0.42 and `ao=pulse` as the real setup. No real sound hardware was involved.
+
+**Root cause: two different failures, by which service restarts.**
+
+| Restarted | What mpv does | What Fabulor showed before |
+|---|---|---|
+| WirePlumber | keeps the file; its stream node is gone, so the raw position stands still. No event; `current-ao` stays `pulse` | nothing: "playing", silent (**frozen**) |
+| PipeWire | tries to reopen its output, fails, unloads the file: `audio output initialization failed` | "Failed to load…" (**dropped**) |
+| pipewire-pulse only | recovers by itself | nothing to fix |
+
+It makes no difference to the frozen case whether the book was playing or paused at the restart, and
+pausing or seeking doesn't cure it. So `current-ao` can't detect it: only the standing position can.
+
+**Damage beyond the silence.** The recorder counts wall-clock time, so a frozen book collected
+listening time (77 s recorded for about 5 s heard). After a drop `Player.time_pos` keeps the last
+believed value while the length is gone: Forward computed `min(duration or 0, …)` = 0, and the next
+save wrote 0.05 over a position of 152.
+
+**The trap: opening an output while WirePlumber is down hangs mpv.** `ao-reload` then blocks mpv's
+core with no timeout, and every ordinary mpv call blocks behind it, `terminate()` included.
+`command_async` itself returns at once. What makes it safe, each measured:
+
+1. `pactl list short sinks` is checked first, on a thread. With WirePlumber dead it lists only
+   `auto_null` within about 2 ms, which is the state that hangs mpv; with WirePlumber stopped
+   (SIGSTOP) pactl itself hangs, so its 2 s timeout also means "no output".
+2. WirePlumber can still go away between the check and the reload. `StuckWatch` pings mpv, and after
+   1.5 s without a reply shuts down Fabulor's own socket to `/pulse/native`. mpv's open then fails,
+   the core answers within 0.15 s, and the book arrives as dropped.
+3. While that watch is on, `Player` sends its writes with `command_async` (`_set_mpv`): the volume
+   alone is written on every UI tick. Longest UI gap during a hang: 68 ms. Closing the window during
+   one took 1.0 s.
+
+**Design** (`audio_recovery.py`, `audio_output.py`):
+- Frozen = the raw position unchanged for 10 UI ticks (2 s) while it must be moving
+  (`MainWindow.audio_should_be_moving`: not paused, ended, loading, switching, seeking, or with a
+  failed open being handled). Ticks and not seconds, so a suspend isn't a freeze. Healthy playback had
+  0 repeated ticks at 0.5–3x, over seeks and file boundaries.
+- Then: check the output; none → banner "Waiting for the sound output…" and check again; found →
+  `ao-reload` (frozen), or the existing `_reload_current` at the exact position (dropped), after the
+  shared `open_check`, so a file that is gone takes the usual missing-file path. Three tries, then
+  "No sound. Restart Fabulor.". Without `pactl` a frozen book goes straight to that banner.
+- A dropped book is taken only if its output had opened (`output_was_open`): a corrupt or missing file
+  never enters the retries.
+- A paused book isn't touched. After a WirePlumber restart its first Play is silent for about 2 s.
+- The frozen span is taken off the listening time (`SessionRecorder.pause(at)`).
+- `Player.position_known` (a file open and a known length) now gates every save of the position.
+- The dropped-book reload is a book load like any other: it closes open panels and cancels a running
+  Listening Sprint.
+- Every step logs one `[AUDIO-RECOVERY]` line with position, raw position and `current-ao`.
+
+**Limits.** Untested on real hardware: Bluetooth, unplugging, suspend. Reading stalls (a sleeping or
+hung disk) also stop the position; they would cause an unneeded `ao-reload`, about 0.3 s of sound.
+
+**Not reproduced:** the chapter slider pinned at full. See TODO.md.
+
+**Tests:** `tests/test_audio_recovery.py`.
+
 ## 2026-12-29 — Listening Sprint: backward-seek compensation doesn't credit audio that was only skipped over
 
 Closes the gap recorded in the 2026-08-11 entry ("Backward compensation's remaining structural gap").

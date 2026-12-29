@@ -599,6 +599,14 @@ Always navigate to a chapter by seeking to its boundary with a position-based wa
 ### DO NOT restore any emit in `_on_chapter_change` — it is fully suppressed as of 2026-06-01
 `_on_chapter_change` now contains only `return`. `_on_time_pos_change` drives `chapter_changed` universally for all book types (VT, CUE, embedded M4B) via position walk. The old `_is_seeking` guard on `_on_chapter_change` was insufficient: `_on_time_pos_change` clears `_is_seeking` first, so by the time `_on_chapter_change` fires the guard is already False — it emitted stale mpv native chapter values, causing snap-back on Prev/Next while paused. Do not add back any emit here.
 
+### DO NOT open mpv's sound output (`ao-reload`, or reloading a book the output failure dropped) without the output check and the watch
+While WirePlumber is down, opening an output hangs mpv's core with no timeout, and every ordinary mpv
+call then blocks behind it: the window freezes and can't even close. `AudioRecovery` checks for a real
+output first (`audio_output.check_output`, on a thread), and `Player.watch_output_open` frees mpv if
+the output goes away right after. New property writes in `Player` that can run during a watch go
+through `_set_mpv`, not `self.instance.x = …`. And a position may be saved only while
+`Player.position_known`. NOTES.md, 2026-12-29; pinned by `tests/test_audio_recovery.py`.
+
 ### DO NOT set `_virtual_timeline` for CUE books
 CUE mode is indicated solely by `_chapter_list` being non-`None` with `_virtual_timeline` remaining `None`. Setting `_virtual_timeline` would activate VT file-switching machinery on a single-file book.
 
@@ -849,6 +857,8 @@ src/fabulor/
 ├── library_controller.py     # Library logic, scan wiring, apply_library_state, _set_bg_suppressed
 ├── settings_controller.py    # Settings logic (dynamic binding)
 ├── session_recorder.py       # SessionRecorder — session open/pause/resume/close, checkpoint, furthest-pos tracking
+├── audio_output.py           # Is there a real sound output (pactl)? StuckWatch: frees mpv when opening an output hangs it. Never calls mpv
+├── audio_recovery.py         # AudioRecovery: brings the sound back after an audio server restart (frozen or dropped book)
 ├── sprint_ledger.py          # HeardLedger — audio heard before and during a Listening Sprint, for backward-seek compensation (pure, no Qt)
 ├── book_switch.py            # BookSwitchState — single authority for the book-switch transition lifecycle (phase, deadzone, pre-switch captures, deferred flags)
 ├── media_controls.py         # MediaControls: earbud gestures and media keys over MPRIS (QtDBus); started from main.py only
