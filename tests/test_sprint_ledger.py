@@ -99,6 +99,29 @@ def test_seeking_forward_again_past_the_sprint_start_pays_all_of_it_back():
     assert c.debt == pytest.approx(0.0, abs=TICK + 1e-6)
 
 
+@pytest.mark.parametrize("speed", [1.0, 2.0])
+@pytest.mark.parametrize("paused", [False, True])
+def test_a_skip_forward_over_rewound_audio_takes_off_its_own_length(speed, paused):
+    # Pryme: a 5s skip took off 5.2, the tick's playback included.
+    c = Clock(speed=speed)
+    c.play(60)
+    c.seek(-60 * speed)
+    for _ in range(5):
+        assert c.seek(+5 * speed, paused) == pytest.approx(-5.0 * speed)
+
+
+@pytest.mark.parametrize("skips", [1, 4])
+def test_rewinding_and_skipping_forward_again_leaves_only_what_played(skips):
+    c = Clock()
+    c.play(60)
+    for _ in range(skips):
+        c.seek(-5)
+    for _ in range(skips):
+        c.seek(+5)
+    # Every skip's tick plays 0.2s; all but the first and last of that is heard twice.
+    assert 0 <= c.debt <= 2 * skips * TICK - TICK + 1e-6
+
+
 def test_small_backward_jitter_adds_only_itself():
     c = Clock()
     c.play(10)

@@ -9,7 +9,8 @@ played as heard. Soon after the start that is a few seconds: the first skip used
 5s skip added only what had played since the previous one (measured at 1x: 2.8s, 1.8s and 0.5s with 3s,
 2s and 0.7s between skips; a 1 min skip added the same). The clock ran on, so rewinding alone could
 finish a sprint. Now everything before the sprint's starting position counts as heard too, and a skip
-also adds what played during its tick, so it adds 5s and not 4.8. Accepted: starting a sprint and then
+also adds what played during its tick, so it adds 5s and not 4.8; a skip forward takes off no more
+than its own length (it took off 5.2). Accepted: starting a sprint and then
 going back an hour makes it an hour longer.
 
 **Model.** `sprint_ledger.HeardLedger` keeps the ranges of heard audio (global seconds, merged):

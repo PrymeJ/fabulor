@@ -19,7 +19,8 @@ found live by Pryme, 2026-12-29.) A move is classified from the tick it arrived 
   again. It is returned as a positive amount (debt), plus what played during that tick, so
   a 5s skip returns 5s and not 4.8.
 - a forward jump: the heard part of the span jumped over is re-listening the user skipped
-  after all, so it is returned as a negative amount (the debt is paid back).
+  after all, so it is returned as a negative amount (the debt is paid back), never more
+  than the length of the skip.
 
 Seeking forward 20 minutes and back jumps over 20 minutes of unheard audio both ways, so
 both moves return 0. Rewinding 30s returns 30; seeking forward past those 30s again
@@ -65,19 +66,24 @@ class HeardLedger:
             self._ranges = [(float("-inf"), pos)]
             return 0.0
         dt = max(0.0, current_time - last_time)
+        # Audio that played during this tick, before or after a skip that landed in it.
+        played = 0.0 if is_paused else min(dt, MAX_TICK_S) * (speed or 1.0)
         delta = pos - last_pos
         if delta == 0:
             return 0.0
         if delta < 0:
             heard = self.overlap(pos, last_pos)
-            if heard and delta < -JITTER_S and not is_paused:
-                heard += min(dt, MAX_TICK_S) * (speed or 1.0)
+            if heard and delta < -JITTER_S:
+                heard += played
             return heard
         playback_limit = dt * (speed or 1.0) + PLAYBACK_SLACK_S
         if not is_paused and delta <= playback_limit:
             self._add(last_pos, pos)
             return 0.0
-        return -self.overlap(last_pos, pos)
+        # The span also holds the tick's playback: never take off more than the skip itself.
+        # Capped, not subtracted: at the end of the heard audio the overlap already stops
+        # short of that playback, and subtracting would count it twice.
+        return -min(self.overlap(last_pos, pos), delta - played)
 
     def overlap(self, a, b):
         """Seconds of [a, b) that lie inside the heard ranges."""

@@ -20,6 +20,6 @@ def test_skips_back_in_a_row_add_in_full(tmp_path_factory, speed, gap):
     assert len(r["short"]) == 10
     assert r["short"] == pytest.approx([5.0] * 10, abs=0.25)
     assert sum(r["short"]) == pytest.approx(50.0, abs=1.0)
-    assert r["short_forward"] == pytest.approx(-5.0, abs=0.5)
+    assert r["short_forward"] == pytest.approx(-5.0, abs=0.25)
     assert r["long"] == pytest.approx([60.0] * 2, abs=0.5)
     assert r["forward_and_back"] == pytest.approx(0.0, abs=1.5)     # not 20 minutes
