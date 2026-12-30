@@ -531,9 +531,9 @@ guarantees the flag it would have inferred from is still set by the time it is r
 `_on_time_pos_change`/seek-state is a near-pure state machine (no mpv, no QApplication). The full suite is `source fabulorenv/bin/activate && pytest tests/ -q`; when to run it is below. Keep green on any seek-path change — these encode the `is_seeking`/`_seek_target` invariants whose violations caused repeated freezes/regressions. pytest is in `requirements-dev.txt` (NOT runtime `requirements.txt`).
 
 **Which tests to run, and when (Pryme, 2026-12-30):**
-- **Each pass:** only the new tests and those covering the changed code, including the real-window
-  tests for that area (`tests/test_realapp_*.py`).
-- **Before a merge:** the full suite once, on the final commit.
+- **Each pass:** only the individual tests that exercise the changed behavior, real-window ones
+  (`tests/test_realapp_*.py`) included: name them (`file.py::test_name`), don't run whole files.
+- **Before a merge:** the full suite once, on the final commit. Whole files wait for that run too.
 - **Changes to seek or position handling, the database or the scanner:** the full suite in that pass too.
 - **Report** which tests ran and how long they took.
 
