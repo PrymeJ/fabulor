@@ -18,6 +18,7 @@ from fabulor.app import MainWindow
 from fabulor.db import LibraryDB
 from fabulor.library import open_check
 from fabulor.library.scanner import ScannerWorker
+from fabulor.player import Player
 
 from test_scanner_relink import _write_mp3
 
@@ -34,7 +35,8 @@ REAL = [
     "_save_current_progress", "_sync_persistence", "_on_load_failed", "_reload_failed",
     "_current_book_id", "_on_vt_file_switched", "_on_restart_checked", "_on_resume_checked",
     "toggle_play_pause", "_toggle_play_pause_resume_or_pause", "_on_book_removed",
-    "_note_player_load",
+    "_note_player_load", "_take_dropped_book", "_was_playing",
+    "_start_listening", "_resume_playback", "_forget_smart_rewind_if_silent",
 ]
 
 
@@ -134,7 +136,13 @@ def _mw(db, book, monkeypatch, playing=True):
                                 mp3_seek_reload_pending=False, _mp3_seek_was_playing=False,
                                 _seek_target=None, _virtual_timeline=None,
                                 terminate=lambda: None, _undo_pos=None,
+                                position_known=True, can_seek=True, silent=False,
+                                eof_reached=False,
+                                AUDIO_OUTPUT_FAILED=Player.AUDIO_OUTPUT_FAILED,
                                 apply_smart_rewind=lambda *a: False)
+    nothing = lambda *a: None
+    mw.audio_recovery = SimpleNamespace(book_picked=nothing, book_removed=nothing,
+                                        play_pressed=nothing, pause_pressed=nothing)
     mw.current_file = str(book)
     mw._current_book = db.get_book(str(book))
     mw._player_book = str(book)

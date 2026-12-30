@@ -683,6 +683,25 @@ def test_a_rescan_reports_its_result_with_the_full_scan_link(tmp_path_factory):
     assert r["right_click_full"]
 
 
+def test_the_rescan_result_never_shows_its_markup_on_the_way_out(tmp_path_factory):
+    """Pryme, 2026-12-30: the ✕ made it a plain label still holding the HTML. What is painted
+    from the dismissal on: nothing new, or only the next message."""
+    ways = _run("rescan_dismiss", tmp_path_factory)["ways"]
+    for name, w in ways.items():
+        assert w["painted"] and not any("<a" in text for text, _x, _w in w["painted"]), (name, w)
+    for name in ("close", "timeout", "link, no scan started"):
+        assert ways[name]["gone"], name
+        assert ways[name]["painted"] == ways["timeout"]["painted"], "nor does it move"
+        assert ways[name]["painted"][0][0] == "rich", name
+    for name, text in (("new message", "Another message."),
+                       ("text only", "Library updated: 2 books."),
+                       ("sound banner", "Waiting for the sound output…"),
+                       ("timeout, then sound banner", "Waiting for the sound output…")):
+        assert ways[name]["painted"][-1][0] == text and not ways[name]["link_left"], (name, ways)
+    assert not ways["link"]["link_left"]
+    assert not any(w["close_left"] for w in ways.values()), "no ✕ on the next message"
+
+
 def test_a_rescan_right_after_a_tag_edit_says_changed(tmp_path_factory):
     r = _run("rescan_edit_at_once", tmp_path_factory)
     assert r["link_shown"] and r["text"] == "1 changed", r
@@ -757,3 +776,36 @@ def test_the_launch_pass_at_5000_books(tmp_path_factory):
             json.dump(r, fh, indent=1)
     assert r["played"] and r["still_playing"] and r["slide_during_pass"]
     assert r["changed_reread"] == 600 and r["pass"]["counts"]["changed"] == 600
+
+
+def test_the_sound_banner_stays_until_the_sound_is_back(tmp_path_factory):
+    """Pryme, 2026-12-30: it went away on Pause, as if pausing had fixed the output."""
+    r = _run("sound_banner", tmp_path_factory)
+    waiting = "Waiting for the sound output…"
+    assert r["quiet"] is None and r["shown"] and r["picked"]
+    assert r["stayed"] == waiting and r["slides"] == ["in"], "Pause, Play, a pick, a quiet scan"
+    assert r["other_message"] == "Scan cancelled." and r["returned"] and r["still"] == waiting
+    assert r["gone"] and r["paused"] and not r["silent"]
+
+
+def test_the_sound_banner_shows_after_full_scans_were_cancelled(tmp_path_factory):
+    """Pryme, 2026-12-30: each cancelled Full scan left a cover theme waiting for a Library
+    close, and that kept every later banner away."""
+    r = _run("sound_banner_scans", tmp_path_factory)
+    assert r["first"] and r["cancelled"] == 3
+    assert r["cover_waits"], "the scenario no longer reproduces what blocked it"
+    assert r["returned"] and r["back"] and r["gone"]
+    assert r["again"] and r["paused"]
+
+
+def test_press_play_to_retry_is_true_however_it_gave_up(tmp_path_factory):
+    r = _run("sound_gave_up", tmp_path_factory, stall_s=170)
+    waiting = "Waiting for the sound output…"
+    assert len(r["ways"]) == 5
+    for name, w in r["ways"].items():
+        assert w["played"] and w["gave_up"] and w["state"] == "gave up", (name, w)
+        assert w["button"] == w["button_again"] == "play", (name, w)
+        assert w["retried"] and w["while_retrying"] == ["pause", waiting], (name, w)
+        assert w["fails_again"], name
+    fits = r["fits"]
+    assert fits["one_row"] and fits["text_w"] <= fits["label_w"] < fits["banner_w"] - 20, fits

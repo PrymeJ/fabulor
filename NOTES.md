@@ -1,3 +1,181 @@
+## 2026-12-30 — Sound recovery: the banner that stopped showing, and a dead stream taken for sound
+
+Pryme's live test of `b733f34`. Three faults, all from that session's log.
+
+**1. The banner never showed again after a few cancelled Full scans.** Reproduced in the real window
+(`sound_banner_scans` in `tests/realapp_driver.py`). A cancelled Full scan reloads the cover. With a panel
+open (Settings, where the scan is started) `_apply_main_cover` doesn't apply its theme but leaves it in
+`_pending_cover_pixmap`, and only a Library close or a book switch picks it up. The banner's check
+counted that as "a theme fade is coming", so it was held back until then: here, until the restart.
+Fix: it isn't a reason any more. In a book switch, the case it was meant for, the switch's own state
+covers the same time. The cover theme itself still waits for the next Library close, as before.
+
+**2. "Sound is back" from a dead stream.** Any change of mpv's position counted as movement, three in a
+row as playback. A dead stream isn't still: it takes one buffer in one tick (up to 0.65 s), then trembles by
+less than 0.002 s, with a rare step of 0.04 s. Three trembles upwards came at 06:03:33, 06:04:33
+and 06:04:40, and each reset the count of tries, so it could have gone on for ever. The same trembling
+delayed noticing a freeze (up to 8 s instead of 2). `FreezeDetector` now measures from the last position that was at
+least 0.05 s away, and needs five moving ticks. Replayed over the whole log: every real return is still
+recognised, 0.4 s later, and none of the false ones. The sequences are in the tests.
+
+**3. "The seek hasn't landed: again" every 3 s after GAVE UP.** mpv was stuck opening its output, so
+nothing landed until it dropped the book 18 s later. Asking again exists for a file mpv loaded twice, where one more
+seek is enough. Now twice per seek, then one line saying so.
+
+**Logged now:** the banner shown, hidden (why), and what holds a due one back; and every media
+command from outside (`[MEDIA]`), which the log lacked when a pause had to be explained.
+
+**The pause after a service restart with Bluetooth earbuds isn't Fabulor's.** The recovery had started
+playback and nothing in Fabulor pauses after it. The earbuds lost their connection each time
+(bluetoothd and the kernel log show them reconnecting), and WirePlumber pauses the media players of an output that
+disappears (`linking/mpris-pause.lua`, on here). Not proven for those two pauses, since the command wasn't logged.
+
+## 2026-12-30 — No sound output: the book stays open on mpv's silent output
+
+Second version of the sound recovery (first: the 2026-12-29 entry below, whose root causes still
+hold). Pryme's live test of `63bc88e` failed on two points.
+
+**1. A pick or a launch with no output stalled the window, and the banner got in the way.** Every load
+opened the output, and the 1.5 s cut of `StuckWatch` was the way out, so the window hung for that long each
+time. Measured in the sandbox with the cover-art theme on: the flow animation started 2.2 s after a pick
+(4.5 s after a launch) instead of about 0.9 s. The failure then dropped the book, and its reload showed
+the banner over the flow and the theme fade, whether or not anyone wanted to play.
+
+**2. A seek made during the wait was lost.** A dropped book had no file, so `seek_async` refused, and the
+reload used the position held at the drop.
+
+**Design: don't open an output that isn't there.**
+- `Player.load_book` starts an `OutputCheck` (pactl, on a thread) while the panel slides out;
+  `_start_book` reads its answer. No output, or no answer yet: mpv's `ao` is set to `null`, paused. Its
+  silent output never blocks. The constructor's `ao='pulse'` is untouched.
+- A frozen book goes silent in place. A dropped one is opened again at once by `reopen_silently`: not a
+  load, so no flow, no closed panels, no cancelled Sprint. Seeks are real there. Those made in the
+  moment before the file is open are held, and the last one is where it opens.
+- `AudioRecovery` keeps asking for an output. Once there is one: `ao=pulse`, back to the exact spot,
+  and Play if Play had been pressed. Changing `ao` moves mpv on by about 0.2 s, hence
+  `_seek_in_place`.
+- **Never unpaused while silent.** The pause setter refuses it, and the class's own unpauses ask `_silent`. A Play
+  is only `MainWindow._wants_playing`. `_start_listening` opens no session there, so no time counts.
+- After three failed tries: "No sound. Press Play to retry." (first "Restart Fabulor."); the button shows Play, and
+  pressing it tries again, with the waiting text meanwhile.
+- "Can't check" (`UNKNOWN`, no pactl) is not "no output": a load goes to pulse as before. A late
+  answer on a working system: the book starts silent and goes to the real output by itself, no banner.
+- The banner belongs to the wait, not to a book. It shows only if something was playing when the sound
+  went or Play is pressed, and only after the flow, the theme fade and any panel slide. Once shown
+  it stays until the sound output is back, through Pause and picks: at first Pause hid it, which read as if
+  pausing had fixed the output (Pryme). Only `_finish` takes it down (`_shown`). `_update_status_banner_ui`
+  ignores updates and dismissals meant for an older message while it is up (a quiet scan, a stale
+  "Marked as finished." prompt). A new message takes over, and this one returns afterwards.
+- Smart rewind runs when the sound is back, but not after a seek made during the wait.
+
+**Measured after** (sandbox, cover-art theme on): the flow starts 0.83-0.99 s after a pick, with or
+without an output, and no mpv call took more than 15 ms. One pick had a 1.03 s stall that six more didn't
+repeat; its cause is unknown. Seeks on a multi-file book, an M4B and an MP3, dropped and frozen, playing
+and paused, with Undo, all landed where they were asked to.
+
+**Found on the way**
+- An output that went away while the book was paused took 4.4 s to notice after Play, because the
+  position's jitter counted as movement (fixed, entry above). Every Play now runs one check of its own. If the
+  output is back by then (a quick restart), the check can't tell, and the standing position still has to
+  show it.
+- mpv can load a reopened file twice, when its first load was already queued as the output failed. The
+  second one starts at 0 and the seek is lost: `retry_seek` asks again after 3 s, twice at most.
+- Right after WirePlumber starts, the first return to pulse can fail. The second try works.
+
+**Limits**
+- An output that goes away between the check and the opening still stalls the window for up to 1.5 s;
+  so does one that goes away unnoticed just before a file of another format.
+- `pactl` taking over 2 s counts as "no output".
+- With PipeWire itself down the window can still freeze (TODO.md).
+- Untested on real hardware: Bluetooth, unplugging, suspend.
+
+**Tests:** `tests/test_audio_recovery.py`. The other tests get a working output from
+`tests/conftest.py`, and the real-app drivers set the same.
+
+## 2026-12-29 — No sound after the audio server restarts: detection and recovery
+
+**Partly superseded by the 2026-12-30 entry above:** a dropped book is no longer reloaded, a load with
+no output no longer tries to open one, and Play on a paused book checks for an output at once. The root
+causes, the trap and `StuckWatch` below still hold.
+
+Closes the TODO of 2026-11-16, except the pinned chapter slider (below). Everything here was
+measured in an isolated PipeWire 1.6.12 / WirePlumber 0.5.21 session with a fake output, using the
+same mpv 0.42 and `ao=pulse` as the real setup. No real sound hardware was involved.
+
+**Root cause: two different failures, by which service restarts.**
+
+| Restarted | What mpv does | What Fabulor showed before |
+|---|---|---|
+| WirePlumber | keeps the file; its stream node is gone, so the raw position stands still. No event; `current-ao` stays `pulse` | nothing: "playing", silent (**frozen**) |
+| PipeWire | tries to reopen its output, fails, unloads the file: `audio output initialization failed` | "Failed to load…" (**dropped**) |
+| pipewire-pulse only | recovers by itself | nothing to fix |
+
+It makes no difference to the frozen case whether the book was playing or paused at the restart, and
+pausing or seeking doesn't cure it. So `current-ao` can't detect it: only the standing position can.
+
+**Damage beyond the silence.** The recorder counts wall-clock time, so a frozen book collected
+listening time (77 s recorded for about 5 s heard). After a drop `Player.time_pos` keeps the last
+believed value while the length is gone: Forward computed `min(duration or 0, …)` = 0, and the next
+save wrote 0.05 over a position of 152.
+
+**The trap: opening an output while WirePlumber is down hangs mpv.** `ao-reload` then blocks mpv's
+core for 30 s, and every ordinary mpv call blocks behind it, `terminate()` included.
+`command_async` itself returns at once. What makes it safe, each measured:
+
+1. `pactl list short sinks` is checked first, on a thread. With WirePlumber dead it lists only
+   `auto_null` within about 2 ms, which is the state that hangs mpv; with WirePlumber stopped
+   (SIGSTOP) pactl itself hangs, so its 2 s timeout also means "no output".
+2. WirePlumber can still go away between the check and the reload. `StuckWatch` pings mpv, and after
+   1.5 s without a reply shuts down Fabulor's own socket to `/pulse/native`. mpv's open then fails,
+   the core answers within 0.15 s, and the book arrives as dropped. It cuts only if the same `pactl`
+   check finds no output (without `pactl`, after 5 s), so a slow device isn't cut off.
+3. While that watch is on, `Player` sends its writes with `command_async` (`_set_mpv`): the volume
+   alone is written on every UI tick. Longest UI gap during a hang: 160 ms.
+   `Player.pause` takes the requested value at once only while a ping stays unanswered. Doing it during
+   every watched load made a reloaded MP3 stay paused in 9 of 22 runs with random delays (3 of 23 now,
+   2 of 24 before: a small race that was already there). Closing the window during
+   one took 1.0 s.
+
+**Design** (`audio_recovery.py`, `audio_output.py`):
+- Frozen = the raw position unchanged for 10 UI ticks (2 s) while it must be moving
+  (`MainWindow.audio_should_be_moving`: not paused, ended, loading, switching, seeking, or with a
+  failed open being handled). Ticks and not seconds, so a suspend isn't a freeze. Healthy playback had
+  0 repeated ticks at 0.5–3x, over seeks and file boundaries.
+- Then: check the output; none → banner "Waiting for the sound output…" and check again; found →
+  `ao-reload` (frozen), or the existing `_reload_current` at the exact position (dropped), after the
+  shared `open_check`, so a file that is gone takes the usual missing-file path. Three tries, then
+  "No sound. Restart Fabulor." (now "Press Play to retry."). Without `pactl` both kinds go straight to that banner: the reload opens
+  an output too.
+- Every book mpv drops with the output failure is taken, whether or not its output had ever opened. At
+  first only books that had one were, so after a launch with no output, or a second pick during the
+  wait, Play did nothing even once the output was back (`main` too). Such a book comes back paused
+  unless Play was pressed, at its stored position: the player is still at its file's start. A corrupt
+  or missing file fails with another reason and never enters the retries.
+- A failure that arrives after its reload was already given up on doesn't count again, or the three
+  tries would never end.
+- A paused book isn't touched. After a WirePlumber restart its first Play is silent for about 2 s.
+- The frozen span is taken off the listening time (`SessionRecorder.pause(at)`).
+- `Player.position_known` (a file open and a known length) now gates every save of the position.
+- The dropped-book reload is a book load like any other: it closes open panels and cancels a running
+  Listening Sprint.
+- Every step logs one `[AUDIO-RECOVERY]` line with position, raw position and `current-ao`.
+
+**Picking a book while there is no output** (same day). mpv keeps its output between books of the same
+sample rate and channel count, so such a pick, and Restart at the end, never blocked. Another format
+makes mpv open a new output, and that blocked the window for 30 s, on `main` too
+(`_restore_position` sets the speed behind it). So did Next into a file of another format in a
+multi-file book. Every load and cross-file seek is now watched. The picked book is taken as
+dropped: it waits with the banner and then comes back at its own saved position, playing if Play was
+pressed meanwhile. A book without chapters still blocks for up to about 1.4 s, once: reading its
+chapter list (`Player.chapter_list`) asks mpv directly.
+
+**Limits.** Untested on real hardware: Bluetooth, unplugging, suspend. Reading stalls (a sleeping or
+hung disk) also stop the position; they would cause an unneeded `ao-reload`, about 0.3 s of sound.
+
+**Not reproduced:** the chapter slider pinned at full. See TODO.md.
+
+**Tests:** `tests/test_audio_recovery.py`.
+
 ## 2026-12-29 — Listening Sprint: backward-seek compensation doesn't credit audio that was only skipped over
 
 Closes the gap recorded in the 2026-08-11 entry ("Backward compensation's remaining structural gap").

@@ -101,7 +101,7 @@ def test_a_state_change_is_announced_once_and_well_typed(tmp_path):
 class _Player:
     def __init__(self, pause):
         self.pause, self.eof_reached = pause, False
-        self.mp3_seek_visual_lock = self._is_vt_file_switch = False
+        self.mp3_seek_visual_lock = self._is_vt_file_switch = self.silent = False
 
 
 class _Config:
@@ -124,6 +124,7 @@ class _Window:
     _on_media_command = MainWindow._on_media_command
     _is_playing_for_media_controls = MainWindow._is_playing_for_media_controls
     _sync_media_controls = MainWindow._sync_media_controls
+    _was_playing = MainWindow._was_playing
 
     def __init__(self, pause=True, action="skip", book="/b"):
         self.player, self.config, self.current_file = _Player(pause), _Config(action), book
@@ -162,6 +163,24 @@ def test_play_and_pause(command, paused, toggles):
     mw._on_media_command(command)
     assert mw.calls == ([("toggle", False)] if toggles else [])
     assert mw._media_controls.updates[-1] == (not mw.player.pause, True)
+
+
+@pytest.mark.parametrize("command, wanted, toggles", [
+    ("play", False, True), ("play", True, False), ("pause", True, True), ("pause", False, False),
+])
+def test_with_no_sound_output_the_wish_decides(command, wanted, toggles):
+    """The book is always paused there: a Play already waiting must not be taken back."""
+    mw = _Window(pause=True)
+    mw.player.silent, mw._wants_playing = True, wanted
+    mw._on_media_command(command)
+    assert mw.calls == ([("toggle", False)] if toggles else [])
+
+
+def test_every_command_is_logged(caplog):
+    """So a pause that came from outside can be told from one of Fabulor's own."""
+    with caplog.at_level("INFO"):
+        _Window(pause=False)._on_media_command("pause")
+    assert "[MEDIA] 'pause': playing=True book=True" in caplog.messages
 
 
 def test_pause_at_the_end_of_a_book_does_not_restart_it():

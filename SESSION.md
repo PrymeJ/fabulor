@@ -1,3 +1,80 @@
+## Session Summary — 2026-12-30 Session 4 — the give-up banner says "No sound. Press Play to retry."
+
+Branch `fix/audio-output-recovery`; merged to `main` 2026-12-30 (what is still untested live: TODO.md).
+
+- **Text:** was "No sound. Restart Fabulor.", which isn't needed: Play retries. Checked in the real window for
+  a frozen and a dropped book, each with no `pactl` and after three failed tries. 151 of the banner's 300 px.
+- **Two cases where it wasn't true, fixed:** while a retry ran the banner still asked for Play with the
+  button on Pause (it says "Waiting for the sound output…" now). And an output that failed during a
+  book's reload, without `pactl`, left the button on Pause, so the first press only paused.
+- **Test:** `sound_gave_up` in `tests/realapp_driver.py`.
+
+## Session Summary — 2026-12-30 Session 3 — no raw HTML when the Rescan result is dismissed
+
+Branch `fix/audio-output-recovery`; merged to `main` 2026-12-30 (what is still untested live: TODO.md). On `main` since the Rescan link came
+(`6a2d996`).
+
+- **Bug:** the ✕ showed `<a href="full" …` while the banner slid out. `_clear_banner_link` made the label
+  plain while it still held the link's markup. The Full scan link did it too when no scan could start. The
+  timeout never clears the link, and any other message brings its own text, so those were fine.
+- **Fix:** sliding out leaves the message untouched, as the timeout does; the next message clears it. Only
+  taking the markup out moved the text 12 px sideways, because the ✕ beside it went at once.
+- **Test:** `rescan_dismiss` in `tests/realapp_driver.py`: eight ways out, by what the label painted.
+- The sound banner after cancelled Full scans (Session 2) passed Pryme's live test.
+
+## Session Summary — 2026-12-30 Session 2 — the sound banner shows again, and silence isn't taken for sound
+
+Branch `fix/audio-output-recovery`; merged to `main` 2026-12-30 (what is still untested live: TODO.md). From Pryme's live test and its log.
+
+- **Banner:** a Full scan cancelled in Settings kept every later sound banner away, until a Library
+  close. Reproduced in the real window and fixed.
+- **"Sound is back":** a dead stream's trembling position counted as playback and reset the count of
+  tries. It needs a full second of real movement now, and three failed tries really end it.
+- **Seeks:** one that doesn't land is asked again twice, not every 3 s for ever.
+- **Log:** each banner shown, hidden or held back, with the reason, and each media command from outside.
+- **Bluetooth:** the pause after a service restart comes from the earbuds disconnecting (WirePlumber pauses
+  the player), not from Fabulor. TESTING.md.
+- **Left for later:** the scan-cancel animation, the same on `main` (TODO.md).
+- Details: NOTES.md 2026-12-30.
+
+## Session Summary — 2026-12-30 Session 1 — no sound output: no stall, and seeks count
+
+Branch `fix/audio-output-recovery`; merged to `main` 2026-12-30 (what is still untested live: TODO.md). Pryme's live test of the first
+version (2026-12-29 Session 7) failed on two points; both are reworked.
+
+- **No stall:** a load checks for a sound output first. Without one the book opens on mpv's silent output,
+  paused, and goes to the real one when it is back. mpv's `ao` changes at runtime (Pryme approved);
+  the initialization code is untouched.
+- **Seeks win:** the book stays open while it waits, so a seek made then is where it plays from.
+- **Banner:** only if something was playing or Play is pressed, and only after the flow animation and the
+  theme fade. Once up it stays, through Pause and picks, until the sound output is back; after another
+  message it returns. (Pause hid it at first; changed the same day at Pryme's request.)
+- A PipeWire restart no longer closes panels or cancels a Sprint.
+- **Limits:** an output that disappears between the check and the opening can still stall the window
+  for up to 1.5 s. Details: NOTES.md 2026-12-30.
+- **Not part of it:** the cover-art theme's own stalls at a book switch, measured into TODO.md.
+
+## Session Summary — 2026-12-29 Session 7 — the sound comes back after the audio server restarts
+
+Branch `fix/audio-output-recovery`; merged to `main` 2026-12-30 (what is still untested live: TODO.md).
+
+- **Bug:** after a WirePlumber restart Play did nothing, with no warning; after a PipeWire restart the
+  book failed to load, and Forward then a save wrote 0:00 over the position.
+- **Fix:** Fabulor notices, waits for a real output, and brings the sound back at the same position.
+  A banner shows only while it waits or after three failed tries. Details: NOTES.md 2026-12-29.
+- **Follow-up:** picking a book in another sample rate or channel count while there was no output froze
+  the window for 30 s (`main` too). Every book load now has the same protection. Without `pactl` a
+  dropped book is no longer reloaded either.
+- **Second follow-up:** a book whose output never opened (Fabulor started, or a second book picked, with no
+  output) now waits and comes back too, paused unless Play was pressed.
+- **Also:** a position is never saved without an open file of known length, and frozen time isn't
+  counted as listening.
+- **New dependency:** `pactl` (README). Without it the give-up banner shows instead (then "Restart Fabulor", now "Press Play to
+  retry").
+- **Open:** the chapter slider pinned at full (not reproduced), and a file that can't be read for a
+  moment resetting its book's position to 0 (found on the way). Both in TODO.md.
+- **Tests:** `tests/test_audio_recovery.py`.
+
 ## Session Summary — 2026-12-29 Session 6 — sprint backward-seek compensation stops double-counting
 
 Branch `fix/sprint-backward-seek`; live checks passed (Pryme), merged to `main`.

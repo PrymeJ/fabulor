@@ -2,10 +2,13 @@ import locale
 import logging
 import math
 import os
+import threading
 import time
 import warnings
 from pathlib import Path
-from PySide6.QtCore import QObject, Signal, QRunnable, QThreadPool
+from PySide6.QtCore import QObject, Signal, QRunnable, QThreadPool, QTimer
+from . import audio_output
+from .audio_output import OutputCheck, StuckWatch
 from .library.scanner import is_hidden_name   # the one hidden-name rule (Pryme, 2026-12-23)
 from PySide6.QtGui import QPixmap
 
@@ -62,6 +65,9 @@ _CHAPTER_BOUNDARY_EPSILON = 0.35
 # A multi-file seek kept out of a file's last 2 s lands this far into the next file
 # (Player._vt_keep_off_file_ends; the same margin relink.convert_position uses).
 _NEXT_FILE_MARGIN_S = 0.05
+# How long a load waits, at most, for its output check (pactl: 5-15 ms). Only a load that
+# isn't behind a sliding panel (a launch, a Restart) can get here before the answer.
+_OUTPUT_ANSWER_S = 0.03
 
 # SEEK-side offset applied to embedded-M4B chapter-nav targets only. Measured
 # 2026-06-13 across 5 M4Bs (67 chapter seeks): mpv's exact seek overshoots the
@@ -120,6 +126,8 @@ class Player(QObject):
     file_switched = Signal()
     book_ready = Signal()
     load_failed = Signal(str)  # reason string from mpv end-file event
+    # mpv's own reason text for a file it dropped because no output could be opened.
+    AUDIO_OUTPUT_FAILED = "audio output initialization failed"
     # play_target, chapters_file ('' if none). play_target is `object`, never `str`: Qt's string
     # conversion replaces the bytes of a name that isn't valid UTF-8 (measured 2026-12-29).
     _playlist_resolved = Signal(object, str)
@@ -210,6 +218,31 @@ class Player(QObject):
         self._mp3_seek_was_playing: bool = False
         self._mp3_seek_visual_lock: bool = False
         self._is_embedded_m4b: bool = False
+        # Sound output (audio_recovery.py). _file_open: mpv has this book's file open (False
+        # from load_book until file-loaded, and after any error end-file). _output_dropped:
+        # mpv unloaded it because its output failed; until the next load_book nothing can
+        # seek. output_was_open: this load reached a working output (a reload has worked).
+        self._file_open: bool = False
+        self._output_dropped: bool = False
+        self.output_was_open: bool = False
+        self.current_output: str | None = None     # mpv's current-ao, from its observer
+        self._output_observed = None               # the mpv instance that observer is on
+        self._output_watch: StuckWatch | None = None
+        self._watched_mpv = None                   # the mpv instance that watch is on
+        self._output_ping: QTimer | None = None    # its own: the UI timer stops during a load
+        # The silent output: mpv's ao is 'null' because there is no real one. Always paused
+        # there: every unpause in this class asks _silent first, and a Play pressed meanwhile
+        # is remembered by MainWindow._wants_playing, not here.
+        self._silent: bool = False
+        self._output_check: OutputCheck | None = None     # this load's, started by load_book
+        self.load_undecided: bool = False          # load_book ran, its output isn't chosen yet
+        # A dropped file being opened again (reopen_silently): seeks are held, and the last
+        # one is where it opens. Written on the main thread, taken on mpv's.
+        self._reopening: bool = False
+        self._reopen_pos: float | None = None
+        self._reopen_lock = threading.Lock()
+        self._was_loaded: bool = False             # this book's file has loaded once
+        self._kept_duration: float | None = None   # its length, while mpv has no file
 
     @staticmethod
     def format_time(seconds):
@@ -436,6 +469,214 @@ class Player(QObject):
 
     def _on_duration_change(self, name, value):
         self._cached_duration = value
+        if value:
+            self._kept_duration = value
+
+    # --- Sound output (audio_recovery.py; NOTES.md, 2026-12-29) ------------------------------
+
+    def _observe_output(self):
+        if self._output_observed is not self.instance:
+            self._output_observed = self.instance
+            self.instance.observe_property('current-ao', self._on_output_change)
+
+    def _on_output_change(self, name, value):
+        self.current_output = value
+        if self._real_output_open and self._file_open:
+            self.output_was_open = True
+
+    @property
+    def _real_output_open(self):
+        return self.current_output not in (None, '', 'null')
+
+    @property
+    def raw_position(self):
+        """mpv's own position in the current file, not the believed one (time_pos)."""
+        return self._cached_time_pos
+
+    @property
+    def position_known(self):
+        """False when time_pos must not be saved: mpv has no file open, or its length isn't
+        known. After an output failure time_pos kept its last value and a skip moved it to
+        0.05, which was then saved over the real position (2026-12-29)."""
+        return self._file_open and bool(self.duration)
+
+    @property
+    def can_seek(self):
+        """A seek made now counts: a file is open, or a dropped one is on its way back."""
+        return self.position_known or bool(self._seeks_held and self.duration)
+
+    @property
+    def _seeks_held(self):
+        return self._output_dropped or self._reopening
+
+    @property
+    def silent(self):
+        """mpv is on its silent output, paused. Playback can't start until end_silence."""
+        return self._silent
+
+    @property
+    def settled(self):
+        """Nothing about the position is on its way, so the output may be changed."""
+        return (self._file_open and not self.load_undecided and not self._seeks_held
+                and not self._is_seeking and self._seek_target is None
+                and not self._mp3_seek_reload_pending and not self._is_vt_file_switch
+                and self._vt_restore_pending is None and self._pending_local_pos is None)
+
+    def go_silent(self):
+        """There is no output: pause, and let mpv use its own silent one, which never blocks.
+        The book stays open and can be seeked. The constructor's ao is untouched, so a new
+        mpv starts on the real output."""
+        if not self.instance:
+            return
+        pos = self.time_pos
+        was_silent, self._silent = self._silent, True       # before the pause: _on_pause_test
+        self._set_mpv('pause', True)
+        self._cached_pause = True
+        if not was_silent:
+            logger.warning("[AUDIO-RECOVERY] mpv's output -> null, paused")
+        # Set even if already silent: an attempt to go back (open_sound) may have changed it.
+        self._set_mpv('ao', 'null')
+        self._seek_in_place(pos)
+
+    def open_sound(self):
+        """Back to the real output, still paused. end_silence once it is open and settled."""
+        if not self.instance:
+            return
+        pos = self.time_pos
+        self.output_was_open = False
+        self.watch_output_open(8.0)
+        logger.warning(f"[AUDIO-RECOVERY] mpv's output -> pulse at {pos}")
+        self._set_mpv('ao', 'pulse')
+        self._seek_in_place(pos)
+
+    @property
+    def sound_open(self):
+        """open_sound worked: this file plays into a real output now, not only earlier."""
+        return self.output_was_open and self._real_output_open and self._file_open
+
+    def end_silence(self):
+        """The real output is open: playback may start again."""
+        self._silent = False
+
+    def _seek_in_place(self, pos):
+        """Changing the output moves mpv about 0.2 s on: go back to ``pos``, in the file that is
+        open. Not seek_async, which may load a file or move a position near a file's end."""
+        if pos is None or not self._file_open or self._eof or self._seeks_held:
+            return
+        local, length = pos, self._cached_duration
+        if self._virtual_timeline is not None:
+            entry = self._virtual_timeline[self._current_vt_index]
+            local, length = pos - entry['cumulative_start'], entry['duration']
+        if local < 0 or not length or length - local < 2.5:
+            return                               # mpv hangs on a seek into a file's last 2 s
+        self._is_seeking = True
+        self._seek_target = self._logical_pos = pos
+        if self._is_embedded_m4b:
+            local += _PAUSED_SEEK_UNDERSHOOT_COMP
+        self.instance.command_async('seek', local, 'absolute+exact')
+
+    def retry_seek(self):
+        """A seek on the silent output that hasn't landed: ask again. mpv can load a reopened
+        file twice, when its first load was already queued as the output failed, and the
+        second one starts at 0 (seen once, 2026-12-30)."""
+        if (self._silent and self._is_seeking and self._seek_target is not None
+                and not self._mp3_seek_reload_pending and not self._is_vt_file_switch):
+            logger.warning(f"[AUDIO-RECOVERY] the seek to {self._seek_target:.2f} hasn't "
+                           f"landed: again")
+            self._seek_in_place(self._seek_target)
+
+    def reopen_silently(self, pos):
+        """mpv dropped the file together with its output: open it again on the silent one,
+        paused at ``pos``. Nothing about the book is lost, so this isn't a load. ``pos`` None:
+        this load never got as far as a position, and its own restore still follows."""
+        self.go_silent()
+        with self._reopen_lock:
+            self._reopening = self._was_loaded or pos is not None
+            self._reopen_pos = None
+            self._output_dropped = False
+        self._failed_seek_target = None
+        self._pending_local_pos = None
+        self._mp3_seek_reload_pending = self._mp3_seek_visual_lock = False
+        if pos is not None and not self._eof:
+            self._hold_seek(pos)
+        path = self._play_target
+        if self._virtual_timeline is not None:
+            if self._reopen_pos is not None:
+                self._current_vt_index = self._resolve_vt_index(self._reopen_pos)
+            entry = self._virtual_timeline[self._current_vt_index]
+            self._file_offset = entry['cumulative_start']
+            self._is_vt_file_switch = True
+            path = entry['file_path']
+        logger.warning(f"[AUDIO-RECOVERY] reopening the dropped file at {self._reopen_pos}")
+        # Queued, not instance.play(): mpv may still be stuck in an open it had begun.
+        self.watch_output_open()
+        self.instance.command_async('loadfile', _mpv_path(path))
+
+    def _hold_seek(self, pos):
+        """A seek while mpv has no file: remember it. The last one is where the file opens."""
+        pos = max(0.05, pos)
+        if self.duration:
+            pos = max(0.05, min(pos, self.duration - 2.5))   # seek_async refuses the last 2 s
+        if self._virtual_timeline is not None:
+            pos = self._vt_keep_off_file_ends(pos)
+        with self._reopen_lock:
+            if self._output_dropped:
+                self._failed_seek_target = pos
+            elif self._reopening:
+                self._reopen_pos = self._seek_target = pos
+                self._is_seeking = True
+            else:
+                return False                     # it opened a moment ago: an ordinary seek
+            self._eof = False
+            self._logical_pos = pos
+            self._last_raw_global = None
+            self._just_settled = False
+        logger.warning(f"[AUDIO-RECOVERY] holding {pos:.2f} until the file is open")
+        return True
+
+    def reload_output(self):
+        """Have mpv open its sound output again. Only once a real output exists."""
+        if self.instance:
+            self.watch_output_open()
+            self.instance.command_async('ao-reload')
+
+    def watch_output_open(self, seconds=4.0):
+        """For ``seconds``, and longer while mpv doesn't answer: free mpv if it gets stuck
+        opening its output, and send this class's writes without waiting for it."""
+        instance = self.instance
+        if instance is None:
+            return
+        watch = self._output_watch
+        if watch is not None and self._watched_mpv is instance and watch.extend(seconds):
+            return
+        self._output_watch = StuckWatch(seconds, instance._event_thread.is_alive)
+        self._watched_mpv = instance
+        if self._output_ping is None:
+            self._output_ping = QTimer(self)
+            self._output_ping.setInterval(200)
+            self._output_ping.timeout.connect(self._ping_output_watch)
+        self._output_ping.start()
+        self._ping_output_watch()
+
+    def _ping_output_watch(self):
+        watch = self._output_watch
+        if watch is None:
+            return
+        if not watch.active or self.instance is None:
+            self._output_watch = None
+            self._output_ping.stop()
+            return
+        watch.asked()
+        self.instance.command_async('ignore').add_done_callback(watch.replied)
+
+    def _set_mpv(self, name, value):
+        """Set an mpv property. While an output is being opened mpv may not answer, so the
+        write is queued instead of waited for (the volume is written on every UI tick)."""
+        if self._output_watch is not None:
+            text = ('yes' if value else 'no') if isinstance(value, bool) else str(value)
+            self.instance.command_async('set', name, text)
+        else:
+            setattr(self.instance, name, value)
 
     def _on_speed_change(self, name, value):
         if value is not None:
@@ -459,7 +700,7 @@ class Player(QObject):
                 # _on_pause_test itself applied to probe near-EOF; it must not also
                 # lift a pause that landed here coincidentally from sleep firing at
                 # (or very near) the same VT file boundary.
-                if self.instance.pause and not self.sleep_fired:
+                if self.instance.pause and not self.sleep_fired and not self._silent:
                     self.instance.pause = False
             else:
                 self._eof = True
@@ -468,7 +709,7 @@ class Player(QObject):
 
     def _on_pause_test(self, name, value):
         self._cached_pause = value
-        if value:
+        if value and not self._silent:           # that pause is go_silent's, not a file's end
             if self._is_vt_file_switch:
                 return  # transient pause during file load — ignore
             pos = self.instance.time_pos
@@ -611,6 +852,17 @@ class Player(QObject):
                      f"pre_reset _vt_restore_pending={self._vt_restore_pending} "
                      f"_play_gated(before)={getattr(self, '_play_gated', None)}")
         self._ensure_mpv()
+        self._observe_output()
+        self._file_open = False
+        self._output_dropped = False
+        self.output_was_open = False
+        self._reopening, self._reopen_pos = False, None
+        self._was_loaded = False
+        self._kept_duration = None
+        # Is there an output? Asked now, off the main thread: the panel's slide-out leaves
+        # plenty of time for the answer (5-15 ms).
+        self._output_check = OutputCheck()
+        self.load_undecided = True
         self._is_seeking = True
         self._eof = False
         self._start_paused = start_paused
@@ -776,15 +1028,37 @@ class Player(QObject):
                 # VT book: fire book_ready now (Qt thread, VT data ready)
                 logger.debug("[BOOKSWITCH-TRACE] _on_playlist_resolved: emitting book_ready (ungated branch)")
                 self.book_ready.emit()
-            self._play_file(play_target)
-            if self._start_paused:
-                self.instance.pause = True
+            self._start_book(play_target)
         else:
             logger.debug("[BOOKSWITCH-TRACE] _on_playlist_resolved: gated, stashing _held_play")
             self._held_play = (play_target, chapters_file)
 
+    def _start_book(self, path):
+        """Open a newly loaded book, on the real output only if there is one. No answer yet
+        counts as none: opening one that isn't there froze the window for 1.5 s (2026-12-30).
+        If there is one after all, AudioRecovery goes back to it. Without pactl it can't be
+        checked, and the book opens on the real one as it always did."""
+        result = self._output_check.wait(_OUTPUT_ANSWER_S) if self._output_check else None
+        if result in (None, audio_output.NO_OUTPUT):
+            logger.warning(f"[AUDIO-RECOVERY] loading on the silent output: check={result}")
+            self.go_silent()
+        elif self._silent:
+            self.watch_output_open()
+            self._set_mpv('ao', 'pulse')
+            self._silent = False
+            if not self._start_paused:
+                self._set_mpv('pause', False)
+        self.load_undecided = False
+        self._play_file(path)
+        if self._start_paused or self._silent:
+            self._set_mpv('pause', True)
+
     def _play_file(self, path):
-        """instance.play(), which raises on a name that isn't valid UTF-8."""
+        """instance.play(), which raises on a name that isn't valid UTF-8.
+
+        Watched: a book in another sample rate or channel count makes mpv open its output
+        again, and while there is no output that blocked the window for 30 s (2026-12-29)."""
+        self.watch_output_open()
         target = _mpv_path(path)
         if isinstance(target, bytes):
             self.instance.command('loadfile', target)
@@ -804,10 +1078,7 @@ class Player(QObject):
             # VT book: fire book_ready now (Qt thread, VT data ready)
             logger.debug("[BOOKSWITCH-TRACE] ungate_play: emitting book_ready (held-play branch)")
             self.book_ready.emit()
-        self._play_file(play_target)
-        if self._start_paused:
-            self.instance.pause = True
-
+        self._start_book(play_target)
 
     def _on_chapter_change(self, name, value):
         # For non-VT non-CUE (embedded M4B), _on_time_pos_change handles chapter
@@ -822,6 +1093,18 @@ class Player(QObject):
         except Exception:
             _loaded_path = "<unreadable>"
         self._seek_state_trace(f"_on_file_loaded_ENTRY(loaded={_loaded_path!r})")
+        with self._reopen_lock:
+            reopened, self._reopening = self._reopening, False
+            reopen_pos, self._reopen_pos = self._reopen_pos, None
+        if reopened:
+            self._was_loaded = self._file_open = True
+            self._is_vt_file_switch = False
+            if reopen_pos is not None:
+                self.seek_async(reopen_pos)      # may move on to another file of the book
+            if self._virtual_timeline is not None:
+                self._vt_file_loaded_awaiting_restore = False
+                self.file_switched.emit()
+            return                               # not a load: no book_ready
         if self._mp3_seek_reload_pending:
             self._mp3_seek_reload_pending = False
             self._is_seeking = False
@@ -835,7 +1118,7 @@ class Player(QObject):
             if _reload_target is not None:
                 self._logical_pos = _reload_target
                 self._just_settled = True   # skip the first post-reload sample's accumulation
-            self.instance.pause = not self._mp3_seek_was_playing
+            self.instance.pause = self._silent or not self._mp3_seek_was_playing
             self._mp3_seek_visual_lock = False
             return
         if self._pending_local_pos is not None:
@@ -895,6 +1178,9 @@ class Player(QObject):
                 # _is_seeking already False here, that's the gap.
                 self._seek_state_trace("_on_file_loaded_ISSUING_crossfile_seek(_is_seeking_NOT_reset_here)")
                 self.instance.command_async('seek', pending, 'absolute+exact')
+        self._file_open = self._was_loaded = True
+        if self._real_output_open:
+            self.output_was_open = True      # kept from the last file: no change to observe
         if self._virtual_timeline is not None:
             self._is_vt_file_switch = False
             # VT restore-on-load race fix: mpv has now actually loaded this file (this method
@@ -937,6 +1223,10 @@ class Player(QObject):
         if reason_int == 4:  # ERROR
             error_str = event.as_dict().get('file_error', b'').decode('utf-8', errors='replace')
             detail = error_str if error_str else 'unknown error'
+            self._file_open = False
+            self._reopening = False
+            if detail == self.AUDIO_OUTPUT_FAILED:
+                self._output_dropped = True
             self.load_failed.emit(detail)
             # A seek issued against this file (VT cross-file `instance.play(...)`, or
             # `_advance_or_finish`'s next-file play) never gets a file-loaded event on
@@ -1002,7 +1292,16 @@ class Player(QObject):
     def pause(self): return self._cached_pause
     @pause.setter
     def pause(self, value): 
-        if self.instance: self.instance.pause = value
+        if self.instance:
+            if self._silent and not value:
+                logger.warning("[AUDIO-RECOVERY] stays paused: there is no sound output")
+                return
+            self._set_mpv('pause', value)
+            if self._output_watch is not None and not self._output_watch.answering:
+                # mpv's own report will come late, and Play/Pause must still toggle. Only
+                # then: the app takes this for what mpv really does, and a value set early
+                # during an ordinary load made a reloaded MP3 stay paused.
+                self._cached_pause = value
 
     @property
     def time_pos(self):
@@ -1092,7 +1391,7 @@ class Player(QObject):
             self._mp3_seek_reload_pending = False
             self._mp3_seek_visual_lock = False
             self.instance.command_async('seek', start_pos, 'absolute+exact')
-            self.instance.pause = not was_playing
+            self.instance.pause = self._silent or not was_playing
 
     def defer_vt_restore(self, pos: float) -> None:
         """Stash a VT restore-on-load target to be issued later by _on_file_loaded's VT
@@ -1149,6 +1448,10 @@ class Player(QObject):
         if not self.instance:
             return
         self.user_seek_pending = True
+        if self._seeks_held and self._hold_seek(pos):
+            return                               # no file: a seek could never settle
+        if self._silent:
+            logger.warning(f"[AUDIO-RECOVERY] seek to {pos:.2f} on the silent output")
         # Any real seek supersedes a still-pending VT restore-on-load target — last write
         # wins, with no extra coordination flag. Covers a manual seek (chapter click, undo,
         # slider drag) arriving during the brief window before _on_file_loaded's VT branch
@@ -1234,6 +1537,7 @@ class Player(QObject):
                         self._seek_state_trace(
                             "seek_async_VT_samefile_NEAR_END_redirected_to_next_file"
                         )
+                        self.watch_output_open()     # its format may differ: _play_file
                         self.instance.play(next_file['file_path'])
                         return
                     return  # last file in the timeline — genuinely too close to EOF
@@ -1271,6 +1575,7 @@ class Player(QObject):
                     f"local_pos={local_pos} final_seek_target={pos}"
                 )
                 self._seek_state_trace("seek_async_VT_crossfile_SET_is_seeking_before_play")
+                self.watch_output_open()             # its format may differ: _play_file
                 self.instance.play(target_file['file_path'])
                 self._seek_state_trace("seek_async_VT_crossfile_after_play")
         else:
@@ -1346,6 +1651,8 @@ class Player(QObject):
     def duration(self):
         if self._virtual_timeline is not None:
             return self._book_duration
+        if not self._cached_duration and self._seeks_held:
+            return self._kept_duration
         return self._cached_duration
     @property
     def seekable(self): return bool(self.instance.seekable) if self.instance else False
@@ -1392,7 +1699,7 @@ class Player(QObject):
     @speed.setter
     def speed(self, value):
         if self.instance:
-            self.instance.speed = value
+            self._set_mpv('speed', value)
             self._cached_speed = value
 
     @property
@@ -1419,7 +1726,7 @@ class Player(QObject):
     def _update_mpv_volume(self):
         """Internal sync of actual engine volume."""
         if self.instance:
-            self.instance.volume = self._base_volume * self._fade_ratio
+            self._set_mpv('volume', self._base_volume * self._fade_ratio)
 
     def apply_audio_processing(self, mono=False, swap=False, balance=0.0, voice_boost=False,
                                 eq_100=0.0, eq_300=0.0, eq_1000=0.0, eq_3000=0.0, eq_8000=0.0):
@@ -1455,9 +1762,11 @@ class Player(QObject):
                 filters.append(f"lavfi=[pan=stereo|c0={l_mul:.2f}*c0|c1={r_mul:.2f}*c1]")
 
         try:
-            self.instance.command('af', 'clr', '')
+            send = (self.instance.command_async if self._output_watch is not None
+                    else self.instance.command)
+            send('af', 'clr', '')
             for f in filters:
-                self.instance.command('af', 'add', f)
+                send('af', 'add', f)
         except Exception as e:
             print(f"af command error: {e}")
 
@@ -1469,6 +1778,7 @@ class Player(QObject):
         if self.instance:
             instance = self.instance
             self.instance = None
+            self._silent = False                 # a new mpv starts on the real output
             instance.terminate()
             instance.wait_for_shutdown()
 

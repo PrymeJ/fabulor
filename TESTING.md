@@ -1,3 +1,84 @@
+## The Rescan result sliding out — 2026-12-30 Session 3
+
+- [x] Rescan, then the ✕: the message slides out as it is, no raw HTML and no sideways jump. (No raw HTML:
+      confirmed live, Pryme, 2026-12-30.)
+- [ ] The same by waiting it out, and by its Full scan link (there the scan's own message comes instead).
+
+## Sound after an audio server restart — 2026-12-30 Session 1
+
+Replaces the list of 2026-12-29: that version failed Pryme's live test on two points (the order of
+things at a load with no output, and a lost seek). Turn the **cover-art theme on** for all of it.
+
+Log: `grep AUDIO-RECOVERY ~/.local/state/fabulor/log/fabulor.log`. Every detection has a line with
+the position, `current-ao` and the action, and so has every seek made during a wait. Each banner that
+shows, hides or is due but held back has one too, with the reason. **In normal use there should be none.**
+
+"No output" below: `systemctl --user stop wireplumber`. "Back": `systemctl --user start wireplumber`.
+
+**Picking and launching with no output**
+- [ ] No output, start Fabulor: no stall, the flow animation and the theme change run uninterrupted, no
+      banner. Then Back: still paused, no sound starts by itself.
+- [ ] No output, start Fabulor, press Play: the banner shows, the button offers Pause. Back: it plays
+      from the saved position.
+- [ ] No output, paused, pick another book (one in mono or another sample rate too): no stall, flow and
+      theme uninterrupted, no banner. The book can be used as usual, only silent.
+- [ ] Playing, then No output, banner up, pick another book: the banner stays where it is, without
+      sliding out and in.
+- [ ] Playing, then No output, and pick another book at once, before the banner is up: it shows after the
+      flow animation and the theme fade have finished.
+- [ ] Banner up, press Pause, Play and Pause again: the banner stays put. Back: it goes away, and the book
+      stays paused.
+- [ ] Banner up, Pause, pick another book: the banner stays put until Back.
+- [ ] No output, press Play and at once Pause, before the banner is up: it doesn't show.
+- [ ] Banner up, then another message in its place (cancel a Rescan): the sound banner comes back once
+      that message is gone. The same with the book paused.
+- [x] No output while playing, banner up. In Settings start a Full scan and cancel it, three times. Close
+      Settings, Back: it plays. No output again: **the banner shows** (it didn't, 2026-12-30).
+      Passed, Pryme, 2026-12-30.
+
+- [ ] After three failed tries, or without `pactl`: "No sound. Press Play to retry." and the button shows
+      Play. Press it: the waiting text shows during the retry, then it plays or the text comes back.
+      **Not tested live** (merged without it, 2026-12-30). Hard to bring about by hand; the real-window test
+      `sound_gave_up` covers it.
+
+**A seek during the wait wins** (each: playing and paused; single-file and multi-file book)
+- [ ] Playing, No output, wait for the banner, then seek with the progress bar, the chapter bar,
+      Next/Prev, a chapter from the list, the skip buttons and long skip. Back: it is at the last seek.
+- [ ] The same with a dropped book: `systemctl --user restart pipewire; systemctl --user stop wireplumber`
+      instead of No output (the log says `DETECTED dropped book`).
+- [ ] The same, with Undo after a long skip: it is back where the skip started.
+- [ ] No output, start Fabulor, seek, Play, Back: it plays from the seek, with no smart rewind on top.
+- [ ] Multi-file book: a seek into another file during the wait, then Back, then Next/Prev and Undo.
+
+**Restarts**
+- [ ] Playing, `systemctl --user restart wireplumber`: sound back by itself after about 2-3 s.
+- [ ] Paused, the same: stays paused; the next Play is silent for a few seconds, then plays.
+- [ ] Playing, `systemctl --user restart pipewire`: it plays on at the same position. A running Sprint
+      and an open panel stay.
+- [ ] Paused, the same: it is still paused at the same position.
+- [ ] Volume and speed are the same after each of these.
+
+**Around it**
+- [ ] No output, Play from the earbuds or a media key: same as the button (banner, plays when Back).
+- [ ] No output, start the Sleep timer or a Sprint: no listening time is added until the sound is back.
+      The timer itself runs on (left like that on purpose).
+- [ ] Suspend and resume, playing and paused.
+      Tested once (Pryme, 2026-12-30), under `s2idle` only: the book woke up paused. The default `deep` mode
+      couldn't be tested: sleeping in it rebooted this machine, cause unknown.
+- [ ] Bluetooth headphones connected and disconnected while playing.
+      **With Bluetooth earbuds a service restart can leave the book paused. By all the log shows,
+      that is the earbuds disconnecting, not Fabulor.** The restart drops their connection a few seconds later, and
+      WirePlumber pauses a player whose output disappears (`linking.pause-playback`, on by default).
+      Press Play once they are back. In the log of 2026-12-30 the recovery played on both times, and the
+      pause came 2-9 s later, within 20 s of the earbuds reconnecting. That log couldn't show who asked for
+      it; now `grep MEDIA` does: `[MEDIA] 'pause'` came from outside, no such line means it didn't
+      (needs `FABULOR_LOG_LEVEL` at INFO or DEBUG).
+      Restarting PipeWire with the earbuds connected can also silence every app: YouTube too, with
+      Fabulor closed (Pryme, 2026-12-30). Disconnecting them brings the sound back. So use the wired
+      output or the speakers for the checks above.
+- [ ] Wired headphones unplugged and plugged in while playing. **Not tested** (2026-12-30).
+- [ ] An ordinary evening of listening, with seeks and book switches: no `[AUDIO-RECOVERY]` line.
+
 ## Carousel blur when the playing book is removed — 2026-12-28 Session 8 — passed, Pryme, 2026-12-29
 
 Frosty backdrop, a multi-file book playing. Pryme reported the live checks passed as a whole, not

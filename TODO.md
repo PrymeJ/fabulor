@@ -57,7 +57,10 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
     `::test_a_scan_slower_than_the_limit_shows_the_carousel_then_restores`: over their time limits
     (2.3s against 1.6s, 2.9s against 2.5s).
   - `test_watch_integration.py::test_a_flagged_book_coming_back_as_a_copy_waits_and_is_re_checked`: one
-    book still in a dict that should have been empty. 3 of 3 passes alone.
+    book still in a dict that should have been empty. 3 of 3 passes alone. **Fails often, not only under
+    load** (2026-12-30): 6 of 8 runs alone on `main` (`ef78b99`), and 1 of 3 alone on the branch.
+- [2026-12-30] `test_book_detail_empty_field_click.py::test_year_field_is_sized_to_its_longest_value`: failed
+  once in a full run (three test processes at once) and passed alone. The error wasn't kept.
 
 ### The test run can segfault with the test files in a certain order
 - [2026-12-29] Running these in this order crashes in `test_book_watch.py`'s `pump()`, on `main`
@@ -958,11 +961,14 @@ isolation.
 - [2026-07-10] PageUp/PageDown jump distance in the library list — undecided
 
 ### Volume / transport UI
-- [2026-11-16] Play silently does nothing after the audio server restarts (lost audio stream, no warning)
+- [2026-11-16] Play silently does nothing after the audio server restarts — fixed and merged; a few live checks left; chapter slider pinned at full still unexplained
+- [2026-12-29] A reloaded single MP3 can stay paused when it should play (rare race)
+- [2026-12-29] A book whose file can't be read for a moment loses its position
 - [2026-12-28] Earbud gestures: done on Linux; a Windows version and two small extras left
 - [2026-12-25] Mini player: fold the window to a small strip — feature, low priority, not started
 
 ### Misc UI polish
+- [2026-12-30] Cancelling a scan: the banner's animation isn't smooth (`main` too)
 - [2026-07-30] In-app help section — the home for all reference material, incl. search operators
 - [2026-11-02] README screenshots from a legal demo library (LibriVox / public-domain covers)
 - [2026-07-03] Excluding the currently-playing book behaves differently for M4B vs VT — design decision
@@ -976,6 +982,17 @@ isolation.
 - [2026-07-14] App-start flow-animation baseline roughness (Regime A) — standalone ~70ms hitch
 
 ## Pending
+
+- **[2026-12-30] Cancelling a scan: the banner's animation isn't smooth.** Reported by Pryme while
+  testing the sound recovery; `main` (`ef78b99`) does the same, measured on both with a Full scan of
+  400 small books cancelled 4 times (offscreen, so the times read high). Two causes:
+  - `_on_cancel_scan_clicked` shows "Scan cancelled." with `show_banner=True`, so `_slide_banner_in`
+    throws a banner that is already up below the window's edge and slides it up again.
+  - While it slides, the cancelled scan's finish work (`_on_scan_finished`: library, stats, tags,
+    cover) blocks the main thread: one or two stalls of 40-80 ms in a 220 ms slide, the banner
+    standing about 14 px up and then jumping.
+  A likely fix, not tried: change only the text when the banner is already up. Not part of the sound
+  recovery's branch.
 
 - **[2026-12-25] Mini player — feature, low priority, not started.** Pryme's idea: the full window
   isn't always needed. Fold it to a strip with the transport controls, the time and a small
@@ -1019,22 +1036,42 @@ isolation.
   - Title, cover and position in KDE's media widget.
   - A Windows version (SystemMediaTransportControls).
 
-- **[2026-11-16] Play silently does nothing after the audio server restarts.** Seen live: the book
-  wouldn't play, and Next/Prev left the chapter slider pinned at full. The log showed mpv
-  accepting every seek and reporting `paused=False`, but `time_pos` never advanced past each seek
-  target. Cause, from the system journal and `pw-dump`: WirePlumber was SIGKILLed and restarted at
-  02:42:03 while Fabulor sat paused. Afterwards Fabulor's PipeWire client (pid 5179, `fabulor`)
-  still existed but had no audio stream node, so mpv's audio output had nothing to write to and
-  its clock stopped. A restart of Fabulor is the workaround. No exception, warning or `load_failed`
-  was logged. Not reproduced on purpose yet; the chapter-slider-at-full display and the
-  `_sync_chapter_ui ... prev_ui_row=1` line repeating every tick were not traced and are assumed
-  to follow from the stalled position.
-  **Idea, not designed:** detect it and tell the listener instead of failing silently. Candidate
-  signals: mpv's `current-ao` property going empty, or the position not moving for a few seconds
-  while unpaused. Possible recovery: re-create the audio output (an mpv `ao-reload` command), or
-  at least show a banner saying to restart. Note that anything touching mpv's setup falls under
-  CLAUDE.md's MPV-initialization rule: say what would change and wait for confirmation.
-  Not blocking: needs the audio server to restart mid-session.
+- **[2026-11-16] Play silently does nothing after the audio server restarts.** Fixed on
+  `fix/audio-output-recovery` (2026-12-29, reworked 2026-12-30 after a failed live test) and merged on
+  2026-12-30. Root cause: NOTES.md, 2026-12-29; design: 2026-12-30.
+  Still open:
+  - **Live checks left** (TESTING.md, "Sound after an audio server restart"):
+    - Suspend: tested once, under `s2idle` only; the book woke up paused. Sleeping in the default `deep`
+      mode rebooted this machine; the cause is unknown.
+    - Wired headphones unplugged and plugged in: not tested.
+    - "No sound. Press Play to retry.": only in the real-window test, not live.
+  - **The chapter slider pinned at full** after Next/Prev was not reproduced: frozen, both put it at
+    the chapter's start, in this code and in the code of 2026-11-16 (about 500 random operations,
+    M4B and multi-file, no hit). Its cause is unknown.
+  - **A Listening Sprint runs on while the sound is gone.** It counts wall-clock time, so one that
+    ends then is saved as completed (`sprint_sessions`) though nothing played. Same for the Sleep
+    timer, which saves nothing. Left as they are on purpose (Pryme).
+  - **The window can freeze while PipeWire itself is down**, before and after the fix: mpv tries to
+    reopen its output on its own and waits for the server; the UI blocks on its next mpv call.
+    Measured as long as the downtime, and 30 s in one run where the server didn't return until the
+    window was free again. The fix covers only the output openings Fabulor starts.
+
+- **[2026-12-29] A reloaded single MP3 can stay paused when it should play.** An old race, from before
+  the audio recovery work. When a failed open or seek reloads an MP3 saved more than 60 s in,
+  `_restore_position`'s own stop-and-load remembers the pause state it read at that moment, and its
+  file-loaded handler (`Player._on_file_loaded`) applies it on mpv's thread, over the unpause from
+  `_reload_succeeded`. `_resume_session_when_playing` unpauses again, but stops polling once it has seen
+  the book playing. Likely order, not traced: it looks between those two.
+  Seen only with random 0-0.3 s delays added around those steps, in
+  `test_a_single_mp3_restored_past_60s_comes_back_playing_at_the_target`: 2 of 24 runs at `ad049db`,
+  3 of 23 at `082ed24`; without the delays none in 15. Pressing Play works around it. Idea: let the
+  reload's play state be set in one place, after the stop-and-load has finished.
+
+- **[2026-12-29] A book whose file can't be read for a moment loses its position.** Found while
+  testing the above, and not part of it: the playing book's only file was overwritten with zeros, the
+  folder check re-read it with length 0, and `[FILES-CHANGED]` moved the saved position from 152.0 to
+  0.0. A file that is half copied when it is read might do the same (not tested). Idea: don't convert the
+  position when the new total length is 0 or unknown.
 
 - **[2026-11-02] README screenshots from a legal demo library.** The README (`72106c5`) has no
   screenshots. Pryme won't publish them with his real library, even self-made audiobooks: real
@@ -1057,6 +1094,10 @@ isolation.
   paying its full ~640ms pipeline (see 2026-08-02 narrowing report) synchronously during/near the
   flow animation window, but the directional asymmetry is unexplained and must be captured before
   any fix is attempted.
+
+  **Measured 2026-12-30** (sandbox, offscreen, so probably high; cover-art theme on, sound working or not):
+  a pick stalls the window for 0.4-0.8 s just before or at the start of the flow, and for about
+  0.2-0.4 s at the end of the fade.
 
   **Proposed design (not yet built, needs instrumentation first):** reframe from "skip invisible
   work" (dirty-flag idea, rejected — on a book-switch everything genuinely needs repainting
@@ -1388,6 +1429,8 @@ isolation.
     `_close_session`/`_on_file_ready`/`_on_book_selected_from_library` specifically, but session-close
     logic has since moved into `SessionRecorder.close()`, so those exact function names are gone;
     the underlying ask (strip leftover debug prints before release) still applies to what's there now.
+  - **[2026-12-29] List `pactl` as a runtime dependency of the Linux package** (`pulseaudio-utils`):
+    `audio_output.py` runs it, and without it a frozen book can't get its sound back.
   - **[2026-10-30] Check the shipped build's SQLite is not 3.51.0 or 3.51.1.** Those versions
     deadlock when one thread opens a connection to a WAL database while another closes one
     (lock-order bug in the unix VFS, fixed in 3.51.2). `db.py` opens and closes a connection per

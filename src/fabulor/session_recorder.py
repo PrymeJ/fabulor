@@ -84,10 +84,13 @@ class SessionRecorder(QObject):
         self._session_segment_start = datetime.now()
         self._pause_timer.stop()
 
-    def pause(self):
-        """Accumulate the current segment's listened time and start the 3-min timer."""
+    def pause(self, at: datetime | None = None):
+        """Accumulate the current segment's listened time and start the 3-min timer.
+
+        ``at``: when listening really stopped, if earlier than now (playback froze)."""
         if self._session_segment_start is not None:
-            segment = (datetime.now() - self._session_segment_start).total_seconds()
+            segment = max(0.0, ((at or datetime.now())
+                                - self._session_segment_start).total_seconds())
             self._session_listened_seconds += segment
             self._session_segment_start = None
         print(f"[pause_session] listened_so_far={self._session_listened_seconds/60:.1f}min")

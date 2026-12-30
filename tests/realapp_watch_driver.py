@@ -56,6 +56,8 @@ def main():
         return real_mpv(*args, **kwargs)
 
     player_mod.MPV = mpv_without_audio
+    from fabulor import audio_output
+    audio_output.check_output = lambda: audio_output.READY    # whatever this machine has
 
     # The passes off: only the watch can find a change (the launch pass is a pass too).
     from fabulor.library.change_check import ChangeCheck

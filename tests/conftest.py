@@ -42,3 +42,11 @@ def _isolated_tripwires(tmp_path, monkeypatch):
     path = tmp_path / "TRIPWIRES.txt"
     monkeypatch.setattr(logger_setup, "tripwire_path", lambda: path)
     return path
+
+
+@pytest.fixture(autouse=True)
+def _a_sound_output(monkeypatch):
+    """Every book load asks pactl for a sound output. In tests there is one, whatever the
+    machine has; the real-app drivers do the same for themselves."""
+    from fabulor import audio_output
+    monkeypatch.setattr(audio_output, "check_output", lambda: audio_output.READY)

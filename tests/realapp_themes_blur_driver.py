@@ -36,6 +36,8 @@ def main():
         return real_mpv(*args, **kwargs)
 
     player_mod.MPV = mpv_without_audio
+    from fabulor import audio_output
+    audio_output.check_output = lambda: audio_output.READY    # whatever this machine has
     logger_setup.setup_logging()
 
     from PySide6.QtCore import QEvent, QEventLoop, QPoint, QPointF, QRect, QTimer

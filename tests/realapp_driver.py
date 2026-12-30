@@ -87,6 +87,8 @@ def main():
         return real_mpv(*args, **kwargs)
 
     player_mod.MPV = mpv_without_audio
+    from fabulor import audio_output
+    audio_output.check_output = lambda: audio_output.READY    # whatever this machine has
 
     from fabulor.logger_setup import setup_logging
     setup_logging()                    # into $XDG_STATE_HOME, i.e. the scratch folder
@@ -179,6 +181,188 @@ def main():
         settle(1)
         out["stored"] = stored(book_id)
         out["missing"] = db.is_book_missing(book)
+
+    elif scenario == "sound_banner":
+        # No sound output, and its return simulated: this never opens a real one.
+        from fabulor import audio_recovery as ar
+        from fabulor.player import Player
+        audio_output.check_output = lambda: audio_output.NO_OUTPUT
+        back = []
+        Player.open_sound = lambda self: back.append(1)
+        Player.sound_open = property(lambda self: bool(back))
+        book = make_book("A - Book", 2, 100)
+        ScannerWorker(str(db.db_path)).run_scan()
+        save_position(book, 30.0)
+        mw = start()
+        wait_until(lambda: mw._load_pos_known and mw.player.settled, 10)
+        settle(2)
+        slides = []
+        for way in ("in", "out"):
+            real = getattr(mw, f"_slide_banner_{way}")
+            setattr(mw, f"_slide_banner_{way}",
+                    lambda way=way, real=real: (slides.append(way), real()))
+        text = lambda: mw.status_label.text() if mw.status_banner.isVisible() else None
+        out["quiet"] = text()
+        mw.toggle_play_pause()
+        out["shown"] = wait_until(lambda: text() == ar.TEXT_WAITING, 10)
+        for _ in range(3):                                 # Pause, Play, Pause
+            settle(0.6)
+            mw.toggle_play_pause()
+        settle(1)
+        mw._on_book_play_requested(other)
+        out["picked"] = wait_until(lambda: mw.current_file == other and mw._load_pos_known, 10)
+        settle(2)
+        if mw._wants_playing:
+            mw.toggle_play_pause()
+        settle(0.6)
+        mw._update_status_banner_ui(text="Library updated: 2 books.", auto_hide=True,
+                                    auto_hide_ms=100)
+        settle(0.6)
+        out["stayed"], out["slides"] = text(), list(slides)
+        mw._update_status_banner_ui(text="Scan cancelled.", show_banner=True, auto_hide=True,
+                                    auto_hide_ms=500)
+        out["other_message"] = text()
+        out["returned"] = wait_until(lambda: text() == ar.TEXT_WAITING, 5)
+        settle(1)
+        out["still"] = text()
+        audio_output.check_output = lambda: audio_output.READY
+        out["gone"] = wait_until(lambda: text() is None, 15)
+        out["paused"], out["silent"] = bool(mw.player.pause), mw.player.silent
+
+    elif scenario == "sound_gave_up":
+        # Each way of giving up: the banner, the button, and what a click on Play does.
+        # Nothing here opens a real output.
+        from PySide6.QtGui import QFont, QFontDatabase, QFontMetrics
+        from fabulor import audio_recovery as ar
+        from fabulor.player import Player
+        fonts = os.path.join(ROOT, "src", "fabulor", "assets", "fonts")
+        fid = QFontDatabase.addApplicationFont(os.path.join(fonts,
+                                                            "OpenSans-CondensedRegular.ttf"))
+        app.setFont(QFont(next(f for f in QFontDatabase.applicationFontFamilies(fid)
+                               if "Condensed" in f), 11))            # as main.py sets it
+        ar.AudioRecovery.SWITCH_S = ar.AudioRecovery.VERIFY_S = 1.5
+        opened, works, stands = [], [], []
+        Player.open_sound = lambda self: opened.append(1)
+        Player.reload_output = lambda self: None
+        Player.sound_open = property(lambda self: bool(works))
+        real_raw = Player.raw_position
+        Player.raw_position = property(lambda self: stands[0] if stands else real_raw.fget(self))
+        book = make_book("A - Book", 1, 400)
+        ScannerWorker(str(db.db_path)).run_scan()
+        save_position(book, 30.0)
+        mw = start()
+        wait_until(lambda: mw._load_pos_known and mw.player.settled, 10)
+        settle(1)
+        rec, button = mw.audio_recovery, mw.play_pause_button
+        text = lambda: mw.status_label.text() if mw.status_banner.isVisible() else None
+
+        def icon():
+            key = button.icon().cacheKey()
+            return next((n for n in ("play", "pause", "restart")
+                         if getattr(mw, f"_icon_{n}").cacheKey() == key), None)
+
+        def freeze():
+            stands.append(mw.player.raw_position)
+
+        def drop():
+            mw._take_dropped_book(Player.AUDIO_OUTPUT_FAILED, mw._current_book_id())
+
+        def drop_in_a_reload():
+            # A failed open's reload, its file not open yet, when the output fails too.
+            mw._reload_pending = {"book_id": mw._current_book_id(), "playing": True,
+                                  "seek_target": None}
+            drop()
+            wait_until(lambda: rec.state == ar.GAVE_UP, 5)
+            settle(0.5)
+            if mw._reload_pending is not None:
+                mw._reload_succeeded()
+        ways = {"no pactl, frozen": (audio_output.UNKNOWN, freeze),
+                "no pactl, dropped": (audio_output.UNKNOWN, drop),
+                "no pactl, dropped in a reload": (audio_output.UNKNOWN, drop_in_a_reload),
+                "three tries, frozen": (audio_output.READY, freeze),
+                "three tries, dropped": (audio_output.READY, drop)}
+        out["ways"] = {}
+        for name, (answer, lose) in ways.items():
+            works.append(1)
+            audio_output.check_output = lambda: audio_output.READY
+            if not mw._wants_playing:
+                button.click()
+            ok = wait_until(lambda: not mw.player.pause and not mw.player.silent
+                            and rec.state == ar.IDLE and text() is None, 15)
+            settle(0.5)
+            works.clear()
+            audio_output.check_output = lambda answer=answer: answer
+            lose()
+            w = out["ways"][name] = {"played": ok}
+            w["gave_up"] = wait_until(lambda: text() == ar.TEXT_NO_SOUND, 20)
+            settle(0.5)
+            w["button"], w["state"] = icon(), rec.state
+            if "fits" not in out:
+                label = mw.status_label
+                fm = QFontMetrics(label.font())
+                out["fits"] = {"font": [label.font().family(), label.font().pixelSize()],
+                               "text_w": fm.horizontalAdvance(ar.TEXT_NO_SOUND),
+                               "label_w": label.width(), "banner_w": mw.status_banner.width(),
+                               "label_x": label.x(), "one_row": label.height() < 2 * fm.height()}
+            tried = len(opened)
+            button.click()
+            w["retried"] = wait_until(lambda: len(opened) > tried, 5)
+            settle(0.6)
+            w["while_retrying"] = [icon(), text()]
+            stands.clear()
+            w["fails_again"] = wait_until(
+                lambda: rec.state == ar.GAVE_UP and text() == ar.TEXT_NO_SOUND, 15)
+            settle(0.3)
+            w["button_again"] = icon()
+
+    elif scenario == "sound_banner_scans":
+        # Full scans cancelled in the Settings panel during a wait; the sound comes back, then
+        # goes again while playing. Nothing here opens a real output.
+        from fabulor import audio_recovery as ar
+        from fabulor.player import Player
+        audio_output.check_output = lambda: audio_output.NO_OUTPUT
+        back, stands = [], []
+        Player.open_sound = lambda self: back.append(1)
+        Player.sound_open = property(lambda self: bool(back))
+        real_raw = Player.raw_position
+        Player.raw_position = property(lambda self: stands[0] if stands else real_raw.fget(self))
+        book = make_book("A - Book", 1, 400)
+        for i in range(60):
+            write_mp3(os.path.join(make_book(f"C - Filler {i:03}", 0, 0), "01.mp3"), 5)
+        ScannerWorker(str(db.db_path)).run_scan()
+        save_position(book, 30.0)
+        mw = start()
+        wait_until(lambda: mw._load_pos_known and mw.player.settled, 10)
+        settle(1)
+        text = lambda: mw.status_label.text() if mw.status_banner.isVisible() else None
+        mw.toggle_play_pause()
+        out["first"] = wait_until(lambda: text() == ar.TEXT_WAITING, 10)
+        mw.panel_manager._open_settings_flow()
+        settle(1.5)
+        ctl = mw.library_controller
+        out["cancelled"] = 0
+        for _ in range(3):
+            ctl.start_full_scan()
+            wait_until(lambda: mw.scanner.is_full_scan_running(), 5)
+            settle(0.05)
+            ctl._on_cancel_scan_clicked()
+            out["cancelled"] += text() == "Scan cancelled."
+            wait_until(lambda: not mw.scanner.is_full_scan_running(), 10)
+            settle(0.6)
+        out["cover_waits"] = mw._pending_cover_pixmap is not None
+        out["returned"] = wait_until(lambda: text() == ar.TEXT_WAITING, 8)
+        mw.panel_manager.hide_all_panels()
+        settle(1)
+        audio_output.check_output = lambda: audio_output.READY
+        out["back"] = wait_until(lambda: not mw.player.pause and not mw.player.silent
+                                 and mw.audio_recovery.state == ar.IDLE, 15)
+        out["gone"] = wait_until(lambda: text() is None, 5)
+        settle(1)
+        back.clear()
+        audio_output.check_output = lambda: audio_output.NO_OUTPUT
+        stands.append(mw.player.raw_position)
+        out["again"] = wait_until(lambda: text() == ar.TEXT_WAITING, 10)
+        out["paused"] = bool(mw.player.pause)
 
     elif scenario == "mp3_long_seek":
         book = make_book("A - Single", 1, 240)
@@ -1891,7 +2075,66 @@ def main():
         app.setFont(QFont(next(f for f in fams if "Condensed" in f), 11))
         freshness.COPYING_RECENT_S = 0.5
         kind = scenario[len("rescan_"):]
-        if kind == "fit":
+        if kind == "dismiss":
+            # Every way the result goes away, and what the label painted from then on.
+            from PySide6.QtCore import QObject
+            from fabulor import audio_recovery as ar
+            ScannerWorker(str(db.db_path)).run_scan()
+            mw = start()
+            mw.change_check._launch_done = True
+            settle(1)
+            label, painted = mw.status_label, []
+
+            class Paints(QObject):
+                def eventFilter(self, obj, event):
+                    if event.type() == QEvent.Type.Paint:
+                        plain = label.textFormat() == Qt.PlainText
+                        shown = label.text() if plain else "rich"
+                        if not painted or painted[-1] != [shown, label.x(), label.width()]:
+                            painted.append([shown, label.x(), label.width()])
+                    return False
+            watch = Paints()
+            label.installEventFilter(watch)
+            ctl = mw.library_controller
+            real_full, ctl.start_full_scan = ctl.start_full_scan, lambda locations=None: None
+            say = mw._update_status_banner_ui
+
+            def full_scan():
+                ctl.start_full_scan = real_full
+                label.linkActivated.emit("full")
+            ways = {
+                "close": mw.eof_close_btn.click,
+                "timeout": lambda: None,
+                "link, no scan started": lambda: label.linkActivated.emit("full"),
+                "new message": lambda: say("Another message.", show_banner=True),
+                "text only": lambda: say("Library updated: 2 books.", auto_hide=True),
+                "sound banner": lambda: mw.audio_show_banner(ar.TEXT_WAITING),
+                "timeout, then sound banner": lambda: wait_until(
+                    lambda: not mw.status_banner.isVisible(), 6)
+                    and mw.audio_show_banner(ar.TEXT_WAITING),
+                "link": full_scan}
+            out["ways"] = {}
+            for name, go in ways.items():
+                mw._show_rescan_result({"inserted": ["a <b> & c"]}, [], [], None)
+                settle(0.4)
+                painted.clear()
+                go()
+                gone = wait_until(lambda: not mw.status_banner.isVisible(),
+                                  5 if name in ("close", "timeout", "link, no scan started")
+                                  else 0.4)
+                out["ways"][name] = {"gone": gone, "painted": list(painted),
+                                     "link_left": mw._banner_link is not None,
+                                     "close_left": mw.status_banner.isVisible()
+                                     and mw.eof_close_btn.isVisible()}
+                if name == "sound banner" or name.endswith("then sound banner"):
+                    mw.audio_hide_banner()
+                elif mw.status_banner.isVisible():
+                    mw._dismiss_status_banner()
+                wait_until(lambda: not mw.status_banner.isVisible(), 2)
+            wait_until(lambda: not mw.scanner.is_full_scan_running(), 10)
+            settle(0.5)
+            mw.close()
+        elif kind == "fit":
             mw = start()
             mw.change_check._launch_done = True
             settle(0.5)
