@@ -516,6 +516,47 @@ class FreezableLabel(QLabel):
         super().setText(text)
 
 
+class TimeToggleLabel(FreezableLabel):
+    """A right-aligned time whose text can be clicked. Its box is sized for hour counts the
+    text rarely reaches: only the text itself takes a click and shows the hand, the rest is
+    blank space. The cursor is re-checked in setText too, since the text can change under a
+    still pointer (see ScrollingLabel._resync_cursor)."""
+    clicked = Signal()
+
+    def __init__(self, text="", parent=None):
+        super().__init__(text, parent)
+        self.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.setMouseTracking(True)
+
+    def _text_rect(self):
+        fm = self.fontMetrics()
+        w = fm.horizontalAdvance(self.text())
+        return QRect(self.width() - w, (self.height() - fm.height()) // 2, w, fm.height())
+
+    def setText(self, text):
+        super().setText(text)
+        self.resync_cursor()
+
+    def resync_cursor(self, pos=None):
+        """Hand over the text, at `pos` or where the pointer is now."""
+        if pos is None:
+            pos = self.mapFromGlobal(QCursor.pos())
+        if (self._text_rect().contains(pos)
+                and not self.testAttribute(Qt.WA_TransparentForMouseEvents)):
+            self.setCursor(Qt.PointingHandCursor)
+        else:
+            self.unsetCursor()
+
+    def mousePressEvent(self, event):
+        if not self._text_rect().contains(event.position().toPoint()):
+            event.ignore()          # looks blank there: a press on blank space
+        elif event.button() == Qt.LeftButton:
+            self.clicked.emit()
+
+    def mouseMoveEvent(self, event):
+        self.resync_cursor(event.position().toPoint())
+
+
 class ScrollingLabel(FreezableLabel):
     """A label that scrolls its text horizontally if it's too long to fit."""
     clicked = Signal()
@@ -710,8 +751,9 @@ class ScrollingLabel(FreezableLabel):
         return QRect(x, y, text_width, text_height)
 
     def mousePressEvent(self, event):
-        if (self._clickable and event.button() == Qt.LeftButton
-                and self._text_rect().contains(event.position().toPoint())):
+        if not self._text_rect().contains(event.position().toPoint()):
+            event.ignore()          # looks blank there: a press on blank space
+        elif self._clickable and event.button() == Qt.LeftButton:
             self.clicked.emit()
 
     def mouseMoveEvent(self, event):

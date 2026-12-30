@@ -377,7 +377,8 @@ def _wire_paint_probe(name: str, anim: QPropertyAnimation, panel: QWidget, conte
 # Scoped to text-bearing widgets specifically (matched by class-name prefix, not exact
 # objectName, so it survives an object being unnamed or renamed) since "text stuck" names the
 # content class, not a specific instance.
-_TEXT_STALL_WIDGET_PREFIXES = ("_ElidingLineEdit", "QLabel", "ScrollingLabel", "FreezableLabel")
+_TEXT_STALL_WIDGET_PREFIXES = ("_ElidingLineEdit", "QLabel", "ScrollingLabel", "FreezableLabel",
+                              "TimeToggleLabel")
 # A gap this wide between a widget's own consecutive paints, DURING an otherwise-active
 # animation, is what "stuck" would actually look like — matches _JANK_FRAME_BUDGET_MS's own
 # one-frame-at-60fps standard, since a single missed frame for one widget is already the

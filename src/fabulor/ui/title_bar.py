@@ -39,6 +39,8 @@ class TitleBar(QWidget):
             handle = win.windowHandle()
             if handle:
                 handle.startSystemMove()
+        else:
+            event.ignore()          # like any blank space
 
     def _minimize(self): self.window().showMinimized()
     def _close(self): self.window().close()

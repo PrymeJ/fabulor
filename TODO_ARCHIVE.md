@@ -5,6 +5,34 @@ list scannable. Kept, not deleted, per the project's normal practice of not thro
 that isn't fully duplicated in NOTES.md/SESSION.md/a commit message. Order is the same relative
 order these entries had in TODO.md before the split (2026-07-30).
 
+- **[2026-12-30, FIXED] Blank space in the player that swallowed a click.** Reported by Pryme with the sidebar open:
+  beside the chapter name and between the two times it sometimes didn't close. `main` (`1a4bfb7`) does it. Fixed on
+  `fix/blank-space-clicks`; tested and working live, Pryme, 2026-12-30.
+  - **Cause:** the chapter name, the chapter's time, the total time, the sleep/sprint text and the muted icon are
+    wider than what they show, and returned from a press that missed without ignoring it; Qt takes that as handled.
+    "Sometimes" because it depended on the text's length and on what the middle was showing.
+  - **Found by pressing all over the window in eight states:** the chapter name and time of a book without chapters
+    (invisible, still in the way); the title bar for a right click, with any panel open; and in an empty library
+    the whole space of the cover, with a panel open beside it.
+  - **Other popups and panels:** the panels cover the row the labels are in, so only the last two reached them. The
+    chapter list and Excluded Books close or collapse on any click outside, as before.
+  - **As before:** a right click on the visible text or icon of those labels does nothing.
+  - **The hand cursor on the times (Pryme: a bug by itself):** the chapter's time showed it over its whole box,
+    where a click on the blank part didn't toggle. The total time kept it when a click dropped the "-" under a
+    still pointer. Both are a `TimeToggleLabel` now, with one text area for the click and the hand.
+
+- **[2026-12-30, FIXED] A click on the status banner closed the open panel.** Reported by Pryme for the bottom edge
+  during a scan; `main` (`4b3b966`) does it too. Fixed on `fix/scan-banner-in-place`, confirmed
+  live by Pryme, 2026-12-30. The sidebar, the chapter list, the Excluded Books
+  list and the banner's own buttons: confirmed live too.
+  - **Cause:** a press nothing on the banner takes goes on to `MainWindow.mousePressEvent`, which spared only the
+    panels' own area. The banner reaches past it: its bottom row, and its right end at any height.
+  - **Same fault elsewhere:** a click anywhere on it closed the sidebar and the chapter list and collapsed the
+    Excluded Books list. With the chapter list open, the banner's buttons and link also ignored the first click.
+  - **Fix:** `MainWindow._on_status_banner`, asked in `mousePressEvent` and in `eventFilter`'s two branches.
+  - **Left as it is (Pryme, 2026-12-30):** a click on the banner, as anywhere else outside, still drops an unsaved edit or a pending
+    confirmation in Book Detail, Tags, Stats and Sprint. The panel stays open.
+
 - **[2026-12-30, FIXED] The cursor flickered between hand and arrow near the scan's cancel button (Blur on).**
   Reported by Pryme; `main` (`4b3b966`) does it too. Fixed on `fix/scan-banner-in-place`; passed the
   live test.

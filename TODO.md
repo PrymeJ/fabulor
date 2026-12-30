@@ -973,7 +973,6 @@ isolation.
 
 ### Misc UI polish
 - [2026-12-30] The scan banner's slides (fixed, live-tested; one gap not explained, other messages left as they are)
-- [2026-12-30] A click on the status banner closed the open panel (fixed, confirmed live; popups and the banner's buttons not yet)
 - [2026-07-30] In-app help section — the home for all reference material, incl. search operators
 - [2026-11-02] README screenshots from a legal demo library (LibriVox / public-domain covers)
 - [2026-07-03] Excluding the currently-playing book behaves differently for M4B vs VT — design decision
@@ -1001,18 +1000,6 @@ isolation.
     "Scan failed."; a scan started while an earlier message is up; "Looking for the moved book…" on each
     Play or Pause during that wait; "Error: File missing!" after it; "Failed to load" after "Reading the
     book's files…"; and any load error, cover error or "Marked as finished." over another message.
-
-- **[2026-12-30] A click on the status banner closed the open panel.** Reported by Pryme for the bottom edge
-  during a scan; `main` (`4b3b966`) does it too. Fixed on `fix/scan-banner-in-place`, confirmed
-  live by Pryme, 2026-12-30. Not confirmed separately: with the chapter list, the sidebar or the Excluded Books
-  list open, and the banner's own buttons with the chapter list open (TESTING.md).
-  - **Cause:** a press nothing on the banner takes goes on to `MainWindow.mousePressEvent`, which spared only the
-    panels' own area. The banner reaches past it: its bottom row, and its right end at any height.
-  - **Same fault elsewhere:** a click anywhere on it closed the sidebar and the chapter list and collapsed the
-    Excluded Books list. With the chapter list open, the banner's buttons and link also ignored the first click.
-  - **Fix:** `MainWindow._on_status_banner`, asked in `mousePressEvent` and in `eventFilter`'s two branches.
-  - **Left as it is (Pryme, 2026-12-30):** a click on the banner, as anywhere else outside, still drops an unsaved edit or a pending
-    confirmation in Book Detail, Tags, Stats and Sprint. The panel stays open.
 
 - **[2026-12-25] Mini player — feature, low priority, not started.** Pryme's idea: the full window
   isn't always needed. Fold it to a strip with the transport controls, the time and a small
