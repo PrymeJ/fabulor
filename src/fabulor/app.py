@@ -3137,6 +3137,11 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
                     and not self._switch.in_deadzone and self._open_guard is None
                     and self._waiting_state_for(self._current_book_id()) is None)
 
+    def unreadable_files_all_read(self):
+        """Did the last read of the loaded book's files get through all of them?"""
+        return bool(self.current_file
+                    and self.db.get_content_sig_map([self.current_file]))
+
     def unreadable_stopped(self):
         """Playback has stopped by itself: the button offers Play, and the session pauses."""
         self._save_current_progress()
@@ -3971,6 +3976,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         have settled (spec section 5). The path swap itself already happened."""
         self._on_stale_reread_result(result)
         if self.current_file and self.current_file in result.get("reread", ()):
+            self.unreadable_file.book_reread()
             self._on_loaded_book_reread(self.current_file)
         detail = self.book_detail_panel._book_path
         if (detail and detail != self.current_file and detail in result.get("reread", ())

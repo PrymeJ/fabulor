@@ -70,6 +70,14 @@ WALKS = {
         (1, 0, "rests")],
 }
 
+# The bad file is repaired: while stopped at it, then Play (the file opens again; 97 s into a file
+# of 99.8 s, the restore lands so near the start of the next file that a seek target is left over);
+# while stopped, and the book is read again; the same while the next file plays.
+REPAIRS = {"skip_2_97_play_stop_mend_play": [TEXT, None],
+           "skip_2_50_play_next_mend_list2": [TEXT, None],
+           "skip_2_97_play_stop_fix_play": [None, None],
+           "skip_2_97_play_stop_next_fix": [PASSED, None]}
+
 
 @pytest.fixture(scope="module")
 def runs(request, tmp_path_factory):
@@ -82,7 +90,7 @@ def runs(request, tmp_path_factory):
         whole = len(request.node.collect()) == len(asked)
         chosen = [item.callspec.params["scenario"] for item in asked
                   if "scenario" in getattr(getattr(item, "callspec", None), "params", {})]
-        for n in (DAMAGED + SKIPS + OTHERS + list(WALKS) if whole else [name] + chosen):
+        for n in (DAMAGED + SKIPS + OTHERS + list(WALKS) + list(REPAIRS) if whole else [name] + chosen):
             if n not in futures:
                 futures[n] = pool.submit(_run, n, tmp_path_factory)
         return futures[name].result()
@@ -190,3 +198,13 @@ def test_skipping_around_files_that_do_not_open(runs, scenario):
             assert s["chapter"] == f"{int((s['pos'] + 0.5) // 99.8) + 1:02}", where
     at_open = WALKS[scenario][0][2] == "stopped"         # up before the slides were counted
     assert r["slides"] == int(seen and not at_open), "one slide-in: the text changes in place"
+
+
+@pytest.mark.parametrize("scenario", REPAIRS)
+def test_the_banner_goes_by_itself_once_the_file_is_fixed(runs, scenario):
+    r = runs(scenario)
+    (_, before), (step, last) = r["log"][-2:]
+    assert [before["banner"], last["banner"]] == REPAIRS[scenario], r["log"][-2:]
+    assert last["file"] == (3 if step == "fix" else 2)
+    assert not last["paused"] and last["advanced"] > 0.4 and last["counting"]
+    assert r["events"] == []

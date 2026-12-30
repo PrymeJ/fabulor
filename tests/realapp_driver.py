@@ -3297,16 +3297,20 @@ def main():
         # don't open. start: seconds; state: play or pause; steps, each run once the one before
         # has come to rest: next, prev, list3 (the chapter list's third row), bar250 (a click on the
         # progress bar), undo, play, fwd, back, stop (wait until playback stops at a bad file),
-        # nn (Next twice at once).
+        # nn (Next twice at once), mend (the bad files are whole again), fix (mend, and the app has
+        # read the book again).
         from PySide6.QtCore import QPoint, Qt
         from PySide6.QtTest import QTest
         _, bad, pos, how, *steps = scenario.split("_")
         book = make_book("A - Book", 4, 100)
         ScannerWorker(str(db.db_path)).run_scan()
         length = db.get_book(book).duration
+        whole = {}
         for n in bad.replace("none", ""):
             path = os.path.join(book, f"0{n}.mp3")
-            size = os.path.getsize(path)
+            with open(path, "rb") as fh:
+                whole[path] = fh.read()
+            size = len(whole[path])
             with open(path, "wb") as fh:
                 fh.write(bytes(size))
         book_id = save_position(book, float(pos))
@@ -3375,6 +3379,16 @@ def main():
                 mw.handle_forward()
             elif step == "back":
                 mw.handle_rewind()
+            elif step in ("mend", "fix"):
+                for path, data in whole.items():
+                    with open(path, "wb") as fh:
+                        fh.write(data)
+                if step == "fix":
+                    read = []
+                    mw.scanner.small_scan_result.connect(
+                        lambda result: read.extend(result.get("reread", [])))
+                    mw.change_check.reread_now([book])
+                    wait_until(lambda: book in read, 20)
             elif step == "stop":
                 wait_until(lambda: banner() is not None, 20)
             else:

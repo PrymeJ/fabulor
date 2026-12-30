@@ -14,6 +14,8 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
   saved position
 - [2026-12-30] A half-copied plain MP3 is marked finished where the copy ends
 
+- [2026-12-31] A seek target left over after a skip into another file (waiting for Pryme's OK: seek code)
+
 ### Check `TRIPWIRES.txt` now and then (standing reminder — not a task to finish)
 - [2026-10-30] Guards that catch a rare, unreproducible race write one line to
   `TRIPWIRES.txt` in the repo root (`logger_setup.record_tripwire`; outside a source checkout,
@@ -927,6 +929,16 @@ isolation.
   healthy shorter file and a real end. Files that are damaged rather than cut are not affected
   (`tests/test_realapp_unreadable.py`). Idea: at the end, compare with the stored length of a file the scan has
   marked as just shortened (`scanner.SHORTENED_MARK`).
+
+- **[2026-12-31] A seek target left over after a skip into another file. Waiting for Pryme's OK, because it is seek
+  code.** Older than the unreadable-file work. A skip to the first second of another file, made while the open
+  file is in its own first second (Next twice, for example): one more position sample of the old file, read with
+  the new file's offset, is within 1 s of the target, so the seek counts as landed before the file has opened.
+  `_on_file_loaded` then sets `_seek_target` again, but `is_seeking` is already False, and only a running seek
+  clears a target. `Player.settled` stays False until the next seek: a file that goes bad while it plays isn't
+  noticed, and the sound recovery waits. Playback and position are right. 4 of 212 changes of file in Pryme's
+  log. Idea: where `_on_file_loaded` sets the target, set `is_seeking` too, as it already does after a failed
+  file. It is True there already in every other case.
 
 - **[2026-12-30] The scan banner: what's left.** The rest is fixed and merged (`1a4bfb7`, TODO_ARCHIVE.md).
   - **Not explained:** with Frosty on, one of three Full scan starts still had a 76 ms gap in the slide.

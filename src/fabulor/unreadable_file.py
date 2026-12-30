@@ -8,6 +8,9 @@ Two ways it stops, both seen in the real window with damaged test files (2026-12
 The banner stays until its ✕ is clicked: no timeout, and it comes back after any other message
 (Pryme, 2026-12-30). It goes with the book, too. Skipping is the listener's: once a seek has left
 the spot, playback carries on, because nobody pressed Pause. It never marks a book finished.
+
+It also goes by itself once the file is fixed (Pryme, 2026-12-30): the file opens again, or the
+book's re-read could read every file.
 """
 import logging
 
@@ -33,7 +36,8 @@ class UnreadableFileNotice:
         self._stopped_at = None      # (file index, position): carry on once a seek leaves it
         self._dead = False           # the file didn't open: mpv has none
         self._bad = (None, 0.0)      # (file index, position) of the last stop
-        self._passed = False         # playback is somewhere else since, or the file opens again
+        self._passed = False         # playback is somewhere else since
+        self._unread = False         # the stored fingerprint says that a file couldn't be read
         self._ticks = 0
         self._question = None        # "is mpv at an end?", asked and not answered yet
 
@@ -71,6 +75,23 @@ class UnreadableFileNotice:
         self._due = False
         self._host.unreadable_hide_banner()
 
+    def book_reread(self):
+        """The loaded book's files were read again. One that didn't open, or that the re-read
+        before this one couldn't read, is fixed if this one read them all."""
+        if self._book_id is None or self._host._current_book_id() != self._book_id:
+            return
+        if self._host.unreadable_files_all_read():
+            if self._dead or self._unread:
+                self._fixed("the re-read could read every file")
+        else:
+            self._unread = True
+
+    def _fixed(self, why):
+        self._unread = False         # not _dead: until a file opens, Play has to open the book
+        if self._due:
+            logger.warning(f"[UNREADABLE] book_id={self._book_id} file={self._bad[0]} fixed: {why}")
+            self.dismissed()
+
     def tick(self):
         if self._book_id is not None and self._host._current_book_id() != self._book_id:
             self._forget()
@@ -83,6 +104,8 @@ class UnreadableFileNotice:
         if not self._due:
             return
         self._look_if_passed()
+        if not self._due:
+            return
         text = TEXT_PASSED if self._passed else TEXT
         if self._host.unreadable_banner_up():
             self._host.unreadable_change_banner(text)
@@ -92,12 +115,16 @@ class UnreadableFileNotice:
 
     def _look_if_passed(self):
         p = self._player
-        if self._passed or not (p.settled and p.position_known
-                                and self._host.unreadable_may_judge()):
+        # Not p.settled: a seek target can be left over in a file that plays (TODO.md, 2026-12-31).
+        if (p.is_seeking or p._is_vt_file_switch or p._pending_local_pos is not None
+                or p._vt_restore_pending is not None or not p.position_known
+                or not self._host.unreadable_may_judge()):
             return
         index, pos = self._bad
-        self._passed = (self._dead or p._current_vt_index != index
-                        or abs((p.time_pos or 0.0) - pos) > _MOVED_S)
+        if self._dead and p._current_vt_index == index:
+            self._fixed("it opens again")
+        elif p._current_vt_index != index or abs((p.time_pos or 0.0) - pos) > _MOVED_S:
+            self._passed = True
 
     def _forget(self):
         self._book_id = self._stopped_at = None
@@ -112,6 +139,7 @@ class UnreadableFileNotice:
         self._due = True
         self._bad = (p._current_vt_index, p.time_pos or 0.0)
         self._passed = False
+        self._unread = not self._host.unreadable_files_all_read()
         self._stopped_at = self._bad if playing else None
         logger.warning(f"[UNREADABLE] book_id={self._book_id} file={p._current_vt_index} "
                        f"pos={p.time_pos}: {why}")

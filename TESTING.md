@@ -9,7 +9,7 @@ A test book must be scanned whole before it is damaged: a new book's unreadable 
 there would be nothing to test. For the same reason, don't remove and add the scan location in between.
 
 **Test 1 - Healthy: seeking and Undo work as always**
-Tests 1 and 2: Pryme, 2026-12-30. What was not reported passed.
+Tests 1, 2, 3, 5 and 6: Pryme, 2026-12-30. What was not reported passed.
 - [x] Playing, in the second file: a click on the progress bar in another file, a chapter from the list, Next,
       Previous. Each lands where it should and plays on. Undo after each big jump goes back.
 - [x] Playing, a few seconds before the end of a file: skip forward into the next file and back again.
@@ -22,7 +22,7 @@ Tests 1 and 2: Pryme, 2026-12-30. What was not reported passed.
       file." on one line with a ✕, the button shows Play, the chapter is the second one.
 - [x] Leave it for a while: it stays. Start a Rescan: its message shows, then the banner comes back.
 - [x] Click the ✕, then Play: the banner is back.
-- [ ] Next: the third file plays on by itself, and the banner's text changes where it is, with no slide, to "There
+- [x] Next: the third file plays on by itself, and the banner's text changes where it is, with no slide, to "There
       was a file that couldn't be read." It stays until its ✕ is clicked. The same with Previous past 02. (Was
       "Can't read this file." all the time: which file?)
 - [x] Undo right after that Next: it can't go back into the second file, so the banner shows and the position
@@ -34,22 +34,25 @@ Tests 1 and 2: Pryme, 2026-12-30. What was not reported passed.
       for example, the first Next goes to the third file and the second to the fourth.)
 
 **Test 3 - Two bad in a row (the second and third)**
-- [ ] Playing in the first file: Next three times. The banner after the first two, then the fourth file plays.
-- [ ] Paused in the fourth file: Previous until the first file. It gets there, past both.
+- [x] Playing in the first file: Next three times. The banner after the first two, then the fourth file plays.
+- [x] Paused in the fourth file: Previous until the first file. It gets there, past both.
 
 **Test 5 - First file bad**
-- [ ] Pick it: the banner, at 0:00. Next: the second file plays.
-- [ ] Now pick another book and then this one: it opens in the second file, no banner, and plays.
-- [ ] Go to the first file with Previous or the progress bar: the banner, and the position stays.
+- [x] Pick it: the banner, at 0:00. Next: the second file plays.
+- [x] Now pick another book and then this one: it opens in the second file, no banner, and plays.
+- [x] Go to the first file with Previous or the progress bar: the banner, and the position stays.
 
 **Test 6 - Last file bad**
-- [ ] Play into it from the third file: the banner, not marked finished. Previous plays on.
-- [ ] Pick another book while the banner is up: it goes.
+- [x] Play into it from the third file: the banner, not marked finished. Previous plays on.
+- [x] Pick another book while the banner is up: it goes.
 
 **Test 4 - Bad while playing**
-- [ ] Play in the second file and run `damage 4`. Within a minute or so playback stops with the banner; the book is
-      not marked finished. Next: the third file plays on.
-- [ ] `repair 4`: the second file plays again.
+- [ ] Play in the second file and run `damage 4`. It may well play on to the end from what is already read (Pryme,
+      2026-12-30: it did, 4 minutes are short). Then Previous, back into the second file: the banner. If it does
+      stop by itself, the book is not marked finished, and Next plays the third file.
+- [ ] With the banner up, `repair 4` and wait about 5 s: the banner goes by itself. Play or Previous: the second file
+      plays, no banner.
+- [ ] The same, but press Play right after `repair 4`: it plays, and the banner goes.
 
 **Test 7 - Half copy (takes 10 minutes)**
 - [ ] Paused in the second file after 2:05, run `damage 7`: the book's length stays for 10 minutes, then gets
