@@ -55,8 +55,11 @@ Tests 1, 2, 3, 5 and 6: Pryme, 2026-12-30. What was not reported passed.
 - [ ] The same, but press Play right after `repair 4`: it plays, and the banner goes.
 
 **Test 7 - Half copy (takes 10 minutes)**
-- [ ] Paused in the second file after 2:05, run `damage 7`: the book's length stays for 10 minutes, then gets
-      shorter by itself. `repair 7`: the length comes back, and so does the position if you hadn't moved it.
+- [ ] Pause in the second file, past 2:05. Run `damage 7`, which cuts that file to 2:05, then leave the book alone.
+      For 10 minutes nothing changes: the book stays 16:00 long, because the file could still be being copied.
+- [ ] After about 10 minutes, by itself: the book is 14:05 long, and stands paused at the start of 03, since your
+      place no longer exists. Don't move it.
+- [ ] `repair 7`, wait about 5 seconds: 16:00 again, and back at your place in 02.
 
 When done: remove the scan location, then delete `~/fabulor-test` and the seven folders. Their listening time
 stays in Stats unless you delete it in Book Detail > History.
