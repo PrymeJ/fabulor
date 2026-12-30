@@ -1,6 +1,7 @@
 ## The Rescan result sliding out — 2026-12-30 Session 3
 
-- [ ] Rescan, then the ✕: the message slides out as it is, no raw HTML and no sideways jump.
+- [x] Rescan, then the ✕: the message slides out as it is, no raw HTML and no sideways jump. (No raw HTML:
+      confirmed live, Pryme, 2026-12-30.)
 - [ ] The same by waiting it out, and by its Full scan link (there the scan's own message comes instead).
 
 ## Sound after an audio server restart — 2026-12-30 Session 1
@@ -37,7 +38,8 @@ shows, hides or is due but held back has one too, with the reason. **In normal u
 
 - [ ] After three failed tries, or without `pactl`: "No sound. Press Play to retry." and the button shows
       Play. Press it: the waiting text shows during the retry, then it plays or the text comes back.
-      (Hard to bring about by hand; the real-window test `sound_gave_up` covers it.)
+      **Not tested live** (merged without it, 2026-12-30). Hard to bring about by hand; the real-window test
+      `sound_gave_up` covers it.
 
 **A seek during the wait wins** (each: playing and paused; single-file and multi-file book)
 - [ ] Playing, No output, wait for the banner, then seek with the progress bar, the chapter bar,
@@ -61,6 +63,8 @@ shows, hides or is due but held back has one too, with the reason. **In normal u
 - [ ] No output, start the Sleep timer or a Sprint: no listening time is added until the sound is back.
       The timer itself runs on (left like that on purpose).
 - [ ] Suspend and resume, playing and paused.
+      Tested once (Pryme, 2026-12-30), under `s2idle` only: the book woke up paused. The default `deep` mode
+      couldn't be tested: sleeping in it rebooted this machine, cause unknown.
 - [ ] Bluetooth headphones connected and disconnected while playing.
       **With Bluetooth earbuds a service restart can leave the book paused. By all the log shows,
       that is the earbuds disconnecting, not Fabulor.** The restart drops their connection a few seconds later, and
@@ -72,7 +76,7 @@ shows, hides or is due but held back has one too, with the reason. **In normal u
       Restarting PipeWire with the earbuds connected can also silence every app: YouTube too, with
       Fabulor closed (Pryme, 2026-12-30). Disconnecting them brings the sound back. So use the wired
       output or the speakers for the checks above.
-- [ ] Wired headphones unplugged and plugged in while playing.
+- [ ] Wired headphones unplugged and plugged in while playing. **Not tested** (2026-12-30).
 - [ ] An ordinary evening of listening, with seeks and book switches: no `[AUDIO-RECOVERY]` line.
 
 ## Carousel blur when the playing book is removed — 2026-12-28 Session 8 — passed, Pryme, 2026-12-29

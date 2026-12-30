@@ -57,7 +57,10 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
     `::test_a_scan_slower_than_the_limit_shows_the_carousel_then_restores`: over their time limits
     (2.3s against 1.6s, 2.9s against 2.5s).
   - `test_watch_integration.py::test_a_flagged_book_coming_back_as_a_copy_waits_and_is_re_checked`: one
-    book still in a dict that should have been empty. 3 of 3 passes alone.
+    book still in a dict that should have been empty. 3 of 3 passes alone. **Fails often, not only under
+    load** (2026-12-30): 6 of 8 runs alone on `main` (`ef78b99`), and 1 of 3 alone on the branch.
+- [2026-12-30] `test_book_detail_empty_field_click.py::test_year_field_is_sized_to_its_longest_value`: failed
+  once in a full run (three test processes at once) and passed alone. The error wasn't kept.
 
 ### The test run can segfault with the test files in a certain order
 - [2026-12-29] Running these in this order crashes in `test_book_watch.py`'s `pump()`, on `main`
@@ -958,7 +961,7 @@ isolation.
 - [2026-07-10] PageUp/PageDown jump distance in the library list — undecided
 
 ### Volume / transport UI
-- [2026-11-16] Play silently does nothing after the audio server restarts — fixed, live test pending; chapter slider pinned at full still unexplained
+- [2026-11-16] Play silently does nothing after the audio server restarts — fixed and merged; a few live checks left; chapter slider pinned at full still unexplained
 - [2026-12-29] A reloaded single MP3 can stay paused when it should play (rare race)
 - [2026-12-29] A book whose file can't be read for a moment loses its position
 - [2026-12-28] Earbud gestures: done on Linux; a Windows version and two small extras left
@@ -1034,10 +1037,14 @@ isolation.
   - A Windows version (SystemMediaTransportControls).
 
 - **[2026-11-16] Play silently does nothing after the audio server restarts.** Fixed on
-  `fix/audio-output-recovery` (2026-12-29, reworked 2026-12-30 after a failed live test), **waiting
-  for Pryme's live test** (TESTING.md, top section); archive this part once it passes. Root cause:
-  NOTES.md, 2026-12-29; design: 2026-12-30.
+  `fix/audio-output-recovery` (2026-12-29, reworked 2026-12-30 after a failed live test) and merged on
+  2026-12-30. Root cause: NOTES.md, 2026-12-29; design: 2026-12-30.
   Still open:
+  - **Live checks left** (TESTING.md, "Sound after an audio server restart"):
+    - Suspend: tested once, under `s2idle` only; the book woke up paused. Sleeping in the default `deep`
+      mode rebooted this machine; the cause is unknown.
+    - Wired headphones unplugged and plugged in: not tested.
+    - "No sound. Press Play to retry.": only in the real-window test, not live.
   - **The chapter slider pinned at full** after Next/Prev was not reproduced: frozen, both put it at
     the chapter's start, in this code and in the code of 2026-11-16 (about 500 random operations,
     M4B and multi-file, no hit). Its cause is unknown.

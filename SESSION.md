@@ -1,6 +1,6 @@
 ## Session Summary — 2026-12-30 Session 4 — the give-up banner says "No sound. Press Play to retry."
 
-Branch `fix/audio-output-recovery`; **not live-tested yet, not merged**.
+Branch `fix/audio-output-recovery`; merged to `main` 2026-12-30 (what is still untested live: TODO.md).
 
 - **Text:** was "No sound. Restart Fabulor.", which isn't needed: Play retries. Checked in the real window for
   a frozen and a dropped book, each with no `pactl` and after three failed tries. 151 of the banner's 300 px.
@@ -11,7 +11,7 @@ Branch `fix/audio-output-recovery`; **not live-tested yet, not merged**.
 
 ## Session Summary — 2026-12-30 Session 3 — no raw HTML when the Rescan result is dismissed
 
-Branch `fix/audio-output-recovery`; **not live-tested yet, not merged**. On `main` since the Rescan link came
+Branch `fix/audio-output-recovery`; merged to `main` 2026-12-30 (what is still untested live: TODO.md). On `main` since the Rescan link came
 (`6a2d996`).
 
 - **Bug:** the ✕ showed `<a href="full" …` while the banner slid out. `_clear_banner_link` made the label
@@ -24,7 +24,7 @@ Branch `fix/audio-output-recovery`; **not live-tested yet, not merged**. On `mai
 
 ## Session Summary — 2026-12-30 Session 2 — the sound banner shows again, and silence isn't taken for sound
 
-Branch `fix/audio-output-recovery`; **not live-tested yet, not merged**. From Pryme's live test and its log.
+Branch `fix/audio-output-recovery`; merged to `main` 2026-12-30 (what is still untested live: TODO.md). From Pryme's live test and its log.
 
 - **Banner:** a Full scan cancelled in Settings kept every later sound banner away, until a Library
   close. Reproduced in the real window and fixed.
@@ -39,7 +39,7 @@ Branch `fix/audio-output-recovery`; **not live-tested yet, not merged**. From Pr
 
 ## Session Summary — 2026-12-30 Session 1 — no sound output: no stall, and seeks count
 
-Branch `fix/audio-output-recovery`; **not live-tested yet, not merged**. Pryme's live test of the first
+Branch `fix/audio-output-recovery`; merged to `main` 2026-12-30 (what is still untested live: TODO.md). Pryme's live test of the first
 version (2026-12-29 Session 7) failed on two points; both are reworked.
 
 - **No stall:** a load checks for a sound output first. Without one the book opens on mpv's silent output,
@@ -56,7 +56,7 @@ version (2026-12-29 Session 7) failed on two points; both are reworked.
 
 ## Session Summary — 2026-12-29 Session 7 — the sound comes back after the audio server restarts
 
-Branch `fix/audio-output-recovery`; **not live-tested yet, not merged**.
+Branch `fix/audio-output-recovery`; merged to `main` 2026-12-30 (what is still untested live: TODO.md).
 
 - **Bug:** after a WirePlumber restart Play did nothing, with no warning; after a PipeWire restart the
   book failed to load, and Forward then a save wrote 0:00 over the position.
