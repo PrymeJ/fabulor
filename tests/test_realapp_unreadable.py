@@ -76,6 +76,7 @@ WALKS = {
 REPAIRS = {"skip_2_97_play_stop_mend_play": [TEXT, None],
            "skip_2_50_play_next_mend_list2": [TEXT, None],
            "skip_2_97_play_stop_fix_play": [None, None],
+           "skip_2_225_play_bar150_fix_play": [None, None],     # clicked into from the file after
            "skip_2_97_play_stop_next_fix": [PASSED, None]}
 
 
@@ -205,6 +206,6 @@ def test_the_banner_goes_by_itself_once_the_file_is_fixed(runs, scenario):
     r = runs(scenario)
     (_, before), (step, last) = r["log"][-2:]
     assert [before["banner"], last["banner"]] == REPAIRS[scenario], r["log"][-2:]
-    assert last["file"] == (3 if step == "fix" else 2)
+    assert last["file"] == (3 if step == "fix" or "_225_" in scenario else 2)
     assert not last["paused"] and last["advanced"] > 0.4 and last["counting"]
     assert r["events"] == []
