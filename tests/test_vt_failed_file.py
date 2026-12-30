@@ -149,12 +149,22 @@ def test_next_and_previous_get_past_two_bad_files_in_a_row(player):
 
 
 @pytest.mark.parametrize("saved, opened, reported", [(250.0, ["2.mp3"], 0), (30.0, [], 1)])
-def test_a_bad_first_file_matters_only_to_a_position_in_it(player, saved, opened, reported):
+def test_a_bad_first_file_matters_only_to_a_position_in_it(player, monkeypatch, saved, opened,
+                                                           reported):
+    monkeypatch.setattr("fabulor.player.os.path.exists", lambda path: True)
     player._was_loaded = False
     player._vt_restore_pending = saved
     fail(player)
     assert player.instance.play_calls == opened and len(player.failures) == reported
     assert player.time_pos == saved
+
+
+def test_a_first_file_that_is_gone_is_reported(player):
+    player._was_loaded = False
+    player._vt_restore_pending = 250.0
+    fail(player)
+    assert player.instance.play_calls == [] and len(player.failures) == 1
+    assert player.time_pos == 250.0
 
 
 def test_a_lost_sound_output_is_not_a_bad_file(player):

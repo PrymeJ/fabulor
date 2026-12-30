@@ -97,7 +97,8 @@ def test_a_renamed_multi_file_book_carries_on_past_the_boundary(tmp_path_factory
     could come back paused). Two 45 s parts: the boundary is at 45."""
     r = _run("multifile_boundary", tmp_path_factory)
     assert r["played"] and r["recovered"]
-    assert r["trusted"] is False and r["player_pos_in_gap"] > 80, "the tick ran in the gap"
+    assert r["trusted"] is False, "the tick ran in the gap"
+    assert 43 <= r["player_pos_in_gap"] <= 46, "it was a file too far, 89.9, until 2026-12-30"
     assert 43 <= r["guard_pos"] <= 46, "the guard holds the boundary, not the end"
     assert 45 < r["time_pos"] < 55, "carried on from the boundary"
     assert r["paused"] is False and r["segment_running"] is True

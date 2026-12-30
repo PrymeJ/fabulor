@@ -1302,15 +1302,18 @@ class Player(QObject):
             self._first_file_failed.emit(detail)
 
     def _on_first_file_failed(self, detail):
-        """A multi-file book always opens its first file, then goes to the saved position. If
-        that is in another file, this one isn't needed: go there. Else the book is stopped at the
-        saved position. On the main thread, after the restore has asked for that position
+        """A multi-file book always opens its first file, then goes to the saved position. If that
+        is in another file, this damaged one isn't needed: go there. Else the book is stopped at
+        the saved position. On the main thread, after the restore has asked for that position
         (book_ready was queued before the file was opened)."""
         pos, self._vt_restore_pending = self._vt_restore_pending, None
         if self._vt_failed_at is None:
             return                               # another file or book has opened since
         if pos is not None:
-            if self._resolve_vt_index(self._vt_keep_off_file_ends(pos)) != self._current_vt_index:
+            # A file that is gone is for the window: the book may have moved, or its drive be off.
+            there = os.path.exists(self._virtual_timeline[self._current_vt_index]['file_path'])
+            index = self._resolve_vt_index(self._vt_keep_off_file_ends(pos))
+            if there and index != self._current_vt_index:
                 logger.warning(f"[VT-FAILED] the first file doesn't open ({detail}); going on "
                                f"to the saved position {pos:.2f}")
                 self.seek_async(pos)

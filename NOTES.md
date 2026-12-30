@@ -35,7 +35,8 @@ start of the failed file until one opens. While it is set:
   file, so counting from there tries the same file for ever.
 
 A multi-file book always opens its first file and then goes to the saved position, so a bad `01` kept the whole book
-from opening. `_on_first_file_failed` goes on to the saved position if that is in another file. It runs on the main
+from opening. `_on_first_file_failed` goes on to the saved position if that is in another file. Only for a file
+that is there: one that is gone must still be reported, or a moved or deleted book is never noticed. It runs on the main
 thread, because the restore's request may not have been made yet when mpv reports the failure.
 
 ## 2026-12-30 — Sound recovery: the banner that stopped showing, and a dead stream taken for sound
