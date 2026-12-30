@@ -528,7 +528,14 @@ gives no paint or event-loop return between two synchronous statements, and no c
 guarantees the flag it would have inferred from is still set by the time it is read.
 
 ### Automated tests exist (`tests/`, pytest, dev-only)
-`_on_time_pos_change`/seek-state is a near-pure state machine (no mpv, no QApplication). Run `source fabulorenv/bin/activate && pytest tests/ -q`. Keep green on any seek-path change — these encode the `is_seeking`/`_seek_target` invariants whose violations caused repeated freezes/regressions. pytest is in `requirements-dev.txt` (NOT runtime `requirements.txt`).
+`_on_time_pos_change`/seek-state is a near-pure state machine (no mpv, no QApplication). The full suite is `source fabulorenv/bin/activate && pytest tests/ -q`; when to run it is below. Keep green on any seek-path change — these encode the `is_seeking`/`_seek_target` invariants whose violations caused repeated freezes/regressions. pytest is in `requirements-dev.txt` (NOT runtime `requirements.txt`).
+
+**Which tests to run, and when (Pryme, 2026-12-30):**
+- **Each pass:** only the new tests and those covering the changed code, including the real-window
+  tests for that area (`tests/test_realapp_*.py`).
+- **Before a merge:** the full suite once, on the final commit.
+- **Changes to seek or position handling, the database or the scanner:** the full suite in that pass too.
+- **Report** which tests ran and how long they took.
 
 **Tests never touch the real config (2026-10-30).** An autouse fixture in `tests/conftest.py` binds
 `fabulor.config.QSettings` to a `tmp_path` INI file for every test. Do NOT isolate a new test with
