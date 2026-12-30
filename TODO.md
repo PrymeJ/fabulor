@@ -973,7 +973,7 @@ isolation.
 
 ### Misc UI polish
 - [2026-12-30] The scan banner's slides (fixed, not live-tested)
-- [2026-12-30] The cursor flickers between hand and arrow near the scan's cancel button (cause found)
+- [2026-12-30] The cursor flickered between hand and arrow near the scan's cancel button (fixed, not live-tested)
 - [2026-07-30] In-app help section — the home for all reference material, incl. search operators
 - [2026-11-02] README screenshots from a legal demo library (LibriVox / public-domain covers)
 - [2026-07-03] Excluding the currently-playing book behaves differently for M4B vs VT — design decision
@@ -989,7 +989,7 @@ isolation.
 ## Pending
 
 - **[2026-12-30] The scan banner's slides.** Reported by Pryme while testing the sound recovery. Branch
-  `fix/scan-banner-in-place`; all three fixes wait for the live test.
+  `fix/scan-banner-in-place`; all three wait for the live test.
   - **Cancelling:** "Scan cancelled." replaces the text of a banner already up; it was thrown below the
     window and slid up again.
   - **A Rescan's result** does the same over "Rescanning…".
@@ -1001,20 +1001,17 @@ isolation.
     Play or Pause during that wait; "Error: File missing!" after it; "Failed to load" after "Reading the
     book's files…"; and any load error, cover error or "Marked as finished." over another message.
 
-- **[2026-12-30] The cursor flickers between hand and arrow near the scan's cancel button (Blur on).**
-  Reported by Pryme; `main` (`4b3b966`) does the same. The fix waits for Pryme's OK.
-  - **Reproduced** in the real window on a private X display, watching the cursor the X server shows: pointer
-    at rest on the remaining-time label (`total_time_label`) where Settings doesn't cover it, a Full scan
-    started, the banner slides in under the pointer. 5 of 5 places on `main`, none with Blur off.
-  - **Not reproduced as reported:** moving the pointer to below the button once the banner is up. Any real
-    move stops it there. Pryme's desktop is Wayland; that wasn't tested.
-  - **Cause:** the banner arrives without a mouse move, so Qt keeps showing the label's hand. Each blur grab
-    (about 12 a second) sets an override cursor from the widget now under the pointer (the banner: arrow)
-    and removes it again (`_grab_and_blur`). The label doesn't show through.
-  - **Proposed:** the grab keeps the cursor the window is showing (`main_window.windowHandle().cursor()`),
-    not the one of `widgetAt()`; and once the banner has slid in, Qt gets one mouse-move event at the
-    pointer's place, so the arrow comes at once. Each alone stopped the flicker in all 5 places; with
-    only the first, the hand stays until the pointer moves.
+- **[2026-12-30] The cursor flickered between hand and arrow near the scan's cancel button (Blur on).**
+  Reported by Pryme; `main` (`4b3b966`) does it too. Fixed on `fix/scan-banner-in-place`, waiting for the live
+  test.
+  - **Cause:** the banner slides in over the remaining-time label under a still pointer. Without a mouse
+    move Qt keeps showing the label's hand, and each blur grab pinned the cursor of the widget now under the
+    pointer (the banner: arrow). The label doesn't show through.
+  - **Fix:** `_grab_and_blur` pins the cursor the window is showing. The hand stays until the pointer moves.
+  - **Decided against (Pryme):** telling Qt the mouse is there once the banner has slid in. The Rescan result
+    holds while the pointer is on the banner, so a resting pointer could keep it up.
+  - **Not reproduced as reported:** moving to below the button with the banner already up. Tested on X and
+    offscreen, not on Pryme's Wayland desktop.
 
 - **[2026-12-25] Mini player — feature, low priority, not started.** Pryme's idea: the full window
   isn't always needed. Fold it to a strip with the transport controls, the time and a small

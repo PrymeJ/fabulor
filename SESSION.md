@@ -7,8 +7,9 @@ Branch `fix/scan-banner-in-place`; not live-tested yet, not merged.
 - **A Rescan's result** replaces "Rescanning…" in place too. Other messages still slide in again (TODO.md).
 - **Starting:** the slide stalled because `_set_bg_suppressed` set the same stylesheet again. Skipped when the
   text is the same, with the background fill, which a restyle turns off again.
-- **Cursor flicker near the cancel button:** reproduced, on `main` too; cause and proposed fix in TODO.md,
-  waiting for Pryme's OK.
+- **Cursor flicker near the cancel button** (`main` too): each blur grab pinned the cursor of the widget under
+  the pointer, while the window still showed the one from before the banner slid in. It pins the
+  window's now (`tests/test_realapp_cursor.py`, all three backdrops; it also fails without any pin).
 - **Which tests to run when** is a rule in CLAUDE.md now.
 - **Tests:** `bg_suppressed_repeat`, `rescan_in_place` and `scan_cancel_banner` in
   `tests/realapp_driver.py`. Each fails on the old code.

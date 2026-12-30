@@ -4,6 +4,11 @@
       hide and slide-up. It slides out by itself after 3 s.
 - [ ] A Rescan (left click): "Rescanning…" turns into its result where it is, link and ✕ included.
 - [ ] Start a Full scan with a book playing, a few times: the banner slides up evenly.
+- [ ] Frosty, a book playing, Settings open during a scan: hold the mouse still on and a little below the
+      cancel button. The cursor doesn't flicker. (If the banner slid in under the still mouse, a hand may
+      stay until the mouse moves.)
+- [ ] The same, still mouse, for the hand cursor elsewhere: a row in Stats' Day tab, Book Detail's buttons, and
+      the interval labels under the themes. Resting on a theme name: a steady arrow.
 - [ ] The Overlook theme: the background image is there with a book loaded, gone without one, and right again
       after a theme change in either state.
 - [ ] The same with a Rescan (left click), and with the ✕ clicked while the banner is still sliding in.
