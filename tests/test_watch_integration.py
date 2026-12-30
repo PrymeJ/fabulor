@@ -84,7 +84,7 @@ def test_a_flagged_book_coming_back_as_a_copy_waits_and_is_re_checked(watched, t
     assert rereads[-1] == [str(book)]
     assert _spin(10, until=lambda: len(db.get_book_files(str(book))) == 2), \
         "the scanner re-read it with both files"
-    assert watcher.core._reread_sent == {}
+    assert _spin(5, until=lambda: watcher.core._reread_sent == {}), "answered after the DB write"
 
 
 def _flagged_and_away(db, loc, tmp_path):
