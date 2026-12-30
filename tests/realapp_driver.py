@@ -364,6 +364,105 @@ def main():
         out["again"] = wait_until(lambda: text() == ar.TEXT_WAITING, 10)
         out["paused"] = bool(mw.player.pause)
 
+    elif scenario == "scan_cancel_banner":
+        # Where the banner stands from each "Scan cancelled." on, with real scans made slow.
+        from PySide6.QtCore import QEvent, QObject
+        for i in range(30):
+            write_mp3(os.path.join(make_book(f"C - Filler {i:02}", 0, 0), "01.mp3"), 5)
+        ScannerWorker(str(db.db_path)).run_scan()
+        mw = start()
+        mw.change_check._launch_done = True
+        settle(1)
+        real_read, real_small = ScannerWorker._extract_metadata, ScannerWorker._run_small_scan
+        ScannerWorker._extract_metadata = lambda *a, **k: (time.sleep(0.1), real_read(*a, **k))[1]
+        ScannerWorker._run_small_scan = lambda self: (time.sleep(1.2), real_small(self))[1]
+        ctl, places = mw.library_controller, []
+
+        class Places(QObject):
+            def eventFilter(self, obj, event):
+                if event.type() in (QEvent.Type.Move, QEvent.Type.Hide, QEvent.Type.Show):
+                    places.append(event.type().name if event.type() != QEvent.Type.Move
+                                  else mw.height() - obj.y())
+                return False
+        watch = Places()
+        mw.status_banner.installEventFilter(watch)
+
+        def hidden():
+            mw._dismiss_status_banner()
+            wait_until(lambda: not mw.status_banner.isVisible(), 3)
+
+        def sliding_out():
+            mw._dismiss_status_banner()
+            settle(0.08)
+        # name: (what starts the scan, how long the banner gets, just before, what cancels)
+        cancel = ctl._on_cancel_scan_clicked
+        ways = {"full": (ctl.start_full_scan, 0.4, None, cancel),
+                "rescan": (ctl.start_rescan, 0.4, None, cancel),
+                "rescan stopped by something else": (
+                    ctl.start_rescan, 0.4, None, lambda: ctl._end_rescan("cancelled")),
+                "sliding in": (ctl.start_full_scan, 0.07, None, cancel),
+                "hidden": (ctl.start_full_scan, 0.4, hidden, cancel),
+                "sliding out": (ctl.start_full_scan, 0.4, sliding_out, cancel)}
+        out["ways"] = {}
+        for name, (begin, wait_s, before, stop) in ways.items():
+            begin()
+            settle(wait_s)
+            before and before()
+            was, running = mw.status_label.text(), mw.scanner.is_running()
+            at = mw.height() - mw.status_banner.y()
+            places.clear()
+            stop()
+            said = wait_until(lambda: mw.status_label.text() == "Scan cancelled.", 5)
+            settle(0.5)
+            out["ways"][name] = {
+                "was": was, "running": running, "at": at, "said": said,
+                "places": list(places), "text": mw.status_label.text(),
+                "up": mw.height() - mw.status_banner.y(), "visible": mw.status_banner.isVisible(),
+                "cancel_button": mw.cancel_scan_btn.isVisible(),
+                "gone": wait_until(lambda: not mw.status_banner.isVisible(), 5)}
+            wait_until(lambda: not mw.scanner.is_running(), 10)
+
+    elif scenario == "bg_suppressed_repeat":
+        # How often _set_bg_suppressed really restyles the player.
+        from PySide6.QtCore import QEvent, QObject
+        from fabulor.themes import THEMES, get_player_stylesheet
+        book = make_book("A - Book", 1, 100)
+        ScannerWorker(str(db.db_path)).run_scan()
+        save_position(book, 20.0)
+        mw = start()
+        wait_until(lambda: mw.player.duration, 10)
+        settle(1.5)
+        box, restyles = mw.content_container, []
+
+        class Restyles(QObject):
+            def eventFilter(self, obj, event):
+                if event.type() == QEvent.Type.StyleChange:
+                    restyles.append(1)
+                return False
+        watch = Restyles()
+        box.installEventFilter(watch)
+        ctl = mw.library_controller
+        read = []
+        mw.scanner.progress.connect(lambda n, total: read.append(n))
+        ctl.start_full_scan()
+        wait_until(lambda: read and not mw.scanner.is_running(), 15)
+        settle(0.3)
+        out["scan"] = [len(read), len(restyles)]
+        theme = next(name for name, t in THEMES.items() if t.get("bg_image"))
+        mw.theme_manager.get_active_theme = lambda: theme
+        want = {s: get_player_stylesheet(theme, suppress_bg_image=s) for s in (True, False)}
+        out["differ"] = want[True] != want[False]
+        out["calls"] = []
+        for suppressed in (False, False, True, True, False, "changed elsewhere"):
+            if suppressed == "changed elsewhere":        # as a theme change does
+                box.setStyleSheet("")
+                suppressed = False
+            restyles.clear()
+            mw._set_bg_suppressed(suppressed)
+            out["calls"].append([len(restyles), box.styleSheet() == want[suppressed],
+                                 mw._bg_suppressed is suppressed,
+                                 mw.visual_area.autoFillBackground()])
+
     elif scenario == "mp3_long_seek":
         book = make_book("A - Single", 1, 240)
         ScannerWorker(str(db.db_path)).run_scan()
@@ -2134,6 +2233,53 @@ def main():
             wait_until(lambda: not mw.scanner.is_full_scan_running(), 10)
             settle(0.5)
             mw.close()
+        elif kind == "in_place":
+            # Where the banner stands from the moment a Rescan's result comes.
+            from PySide6.QtCore import QObject
+            ScannerWorker(str(db.db_path)).run_scan()
+            mw = start()
+            mw.change_check._launch_done = True
+            settle(1)
+            real_small, go_on = ScannerWorker._run_small_scan, []
+
+            def held(self):
+                while not go_on:
+                    time.sleep(0.01)
+                real_small(self)
+            ScannerWorker._run_small_scan = held
+            places = []
+
+            class Places(QObject):
+                def eventFilter(self, obj, event):
+                    if event.type() in (QEvent.Type.Move, QEvent.Type.Hide, QEvent.Type.Show):
+                        places.append(event.type().name if event.type() != QEvent.Type.Move
+                                      else mw.height() - obj.y())
+                    return False
+            watch = Places()
+            mw.status_banner.installEventFilter(watch)
+            out["ways"] = {}
+            for name in ("up", "hidden"):
+                go_on.clear()
+                mw.library_controller.start_rescan()
+                settle(0.5)
+                was = [mw.status_label.text(), mw.height() - mw.status_banner.y(),
+                       mw.cancel_scan_btn.isVisible()]
+                if name == "hidden":
+                    mw._dismiss_status_banner()
+                    wait_until(lambda: not mw.status_banner.isVisible(), 3)
+                places.clear()
+                go_on.append(1)
+                shown = wait_until(lambda: mw._banner_link is not None, 10)
+                settle(0.5)
+                out["ways"][name] = {
+                    "was": was, "shown": shown, "places": list(places),
+                    "text": mw._banner_link and mw._banner_link["text"],
+                    "rich": mw.status_label.textFormat() == Qt.RichText,
+                    "up": mw.height() - mw.status_banner.y(),
+                    "buttons": [mw.cancel_scan_btn.isVisible(), mw.eof_close_btn.isVisible()],
+                    "timer": [mw.status_hide_timer.isActive(), mw.status_hide_timer.interval()]}
+                mw._dismiss_status_banner()
+                wait_until(lambda: not mw.status_banner.isVisible(), 3)
         elif kind == "fit":
             mw = start()
             mw.change_check._launch_done = True

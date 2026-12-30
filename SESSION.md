@@ -1,3 +1,23 @@
+## Session Summary — 2026-12-30 Session 5 — the scan's banner keeps its place
+
+Branch `fix/scan-banner-in-place`. Live-tested by Pryme, the clicks on the banner included; what is still open:
+TESTING.md.
+
+- **Cancelling:** the text changes in place, with no hide and slide-up. A banner that is hidden or sliding out
+  still slides in; one still sliding in just goes on.
+- **A Rescan's result** replaces "Rescanning…" in place too. Other messages still slide in again (TODO.md).
+- **Starting:** the slide stalled because `_set_bg_suppressed` set the same stylesheet again. Skipped when the
+  text is the same, with the background fill, which a restyle turns off again.
+- **Cursor flicker near the cancel button** (`main` too): each blur grab pinned the cursor of the widget under
+  the pointer, while the window still showed the one from before the banner slid in. It pins the
+  window's now (`tests/test_realapp_cursor.py`, all three backdrops; it also fails without any pin).
+- **A click on the banner closes nothing** (`main` too): `mousePressEvent` spared only the panels' own area, and
+  the event filter closed the chapter list and swallowed the click, the banner's own buttons included.
+  `_on_status_banner` asks which widget is showing at the point (`tests/test_realapp_banner_clicks.py`).
+- **Which tests to run when** is a rule in CLAUDE.md now.
+- **Tests:** `bg_suppressed_repeat`, `rescan_in_place` and `scan_cancel_banner` in
+  `tests/realapp_driver.py`. Each fails on the old code.
+
 ## Session Summary — 2026-12-30 Session 4 — the give-up banner says "No sound. Press Play to retry."
 
 Branch `fix/audio-output-recovery`; merged to `main` 2026-12-30 (what is still untested live: TODO.md).

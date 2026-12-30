@@ -70,6 +70,10 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
   backtrace is a Qt timer firing (`QTimerInfoList::activateTimers` into `notifyInternal2`), so probably
   on an object already deleted (not confirmed). None of the first seven alone followed by
   `test_book_watch` does it (3 runs each). Not known whether the app or only a test leaves the timer behind.
+- [2026-12-30] Perhaps the same: one crash in `test_grab_exclude_by_move.py`'s `_build` (line 75), in a
+  third of the suite run beside the other two (every second test file by name). The same files up to
+  that one, alone, didn't crash: 3 runs on `fix/scan-banner-in-place`, 4 on `main`. No backtrace beyond
+  Python's.
 
 ### A hovered Speed or Next button flickers when Settings tabs are switched with the keys — not to be fixed now (Pryme)
 - [2026-12-29] With the mouse parked on the Speed or Next button, switching Settings tabs with the
@@ -968,7 +972,8 @@ isolation.
 - [2026-12-25] Mini player: fold the window to a small strip — feature, low priority, not started
 
 ### Misc UI polish
-- [2026-12-30] Cancelling a scan: the banner's animation isn't smooth (`main` too)
+- [2026-12-30] The scan banner's slides (fixed, live-tested; one gap not explained, other messages left as they are)
+- [2026-12-30] A click on the status banner closed the open panel (fixed, confirmed live; popups and the banner's buttons not yet)
 - [2026-07-30] In-app help section — the home for all reference material, incl. search operators
 - [2026-11-02] README screenshots from a legal demo library (LibriVox / public-domain covers)
 - [2026-07-03] Excluding the currently-playing book behaves differently for M4B vs VT — design decision
@@ -983,16 +988,31 @@ isolation.
 
 ## Pending
 
-- **[2026-12-30] Cancelling a scan: the banner's animation isn't smooth.** Reported by Pryme while
-  testing the sound recovery; `main` (`ef78b99`) does the same, measured on both with a Full scan of
-  400 small books cancelled 4 times (offscreen, so the times read high). Two causes:
-  - `_on_cancel_scan_clicked` shows "Scan cancelled." with `show_banner=True`, so `_slide_banner_in`
-    throws a banner that is already up below the window's edge and slides it up again.
-  - While it slides, the cancelled scan's finish work (`_on_scan_finished`: library, stats, tags,
-    cover) blocks the main thread: one or two stalls of 40-80 ms in a 220 ms slide, the banner
-    standing about 14 px up and then jumping.
-  A likely fix, not tried: change only the text when the banner is already up. Not part of the sound
-  recovery's branch.
+- **[2026-12-30] The scan banner's slides.** Reported by Pryme while testing the sound recovery. Branch
+  `fix/scan-banner-in-place`; passed the live test, except a cancel in the middle of the slide-in, which can't be
+  done by hand (a test covers it).
+  - **Cancelling:** "Scan cancelled." replaces the text of a banner already up; it was thrown below the
+    window and slid up again.
+  - **A Rescan's result** does the same over "Rescanning…".
+  - **Starting a Full scan:** the slide stalled 50-130 ms, because `_set_bg_suppressed` set the same
+    stylesheet again when the first book was read. Skipped now when the text is the same. Not explained: with Frosty on,
+    one of three runs still had a 76 ms gap.
+  - **Left as they are (Pryme, 2026-12-30): other messages that slide a banner already up in again.**
+    "Scan failed."; a scan started while an earlier message is up; "Looking for the moved book…" on each
+    Play or Pause during that wait; "Error: File missing!" after it; "Failed to load" after "Reading the
+    book's files…"; and any load error, cover error or "Marked as finished." over another message.
+
+- **[2026-12-30] A click on the status banner closed the open panel.** Reported by Pryme for the bottom edge
+  during a scan; `main` (`4b3b966`) does it too. Fixed on `fix/scan-banner-in-place`, confirmed
+  live by Pryme, 2026-12-30. Not confirmed separately: with the chapter list, the sidebar or the Excluded Books
+  list open, and the banner's own buttons with the chapter list open (TESTING.md).
+  - **Cause:** a press nothing on the banner takes goes on to `MainWindow.mousePressEvent`, which spared only the
+    panels' own area. The banner reaches past it: its bottom row, and its right end at any height.
+  - **Same fault elsewhere:** a click anywhere on it closed the sidebar and the chapter list and collapsed the
+    Excluded Books list. With the chapter list open, the banner's buttons and link also ignored the first click.
+  - **Fix:** `MainWindow._on_status_banner`, asked in `mousePressEvent` and in `eventFilter`'s two branches.
+  - **Left as it is (Pryme, 2026-12-30):** a click on the banner, as anywhere else outside, still drops an unsaved edit or a pending
+    confirmation in Book Detail, Tags, Stats and Sprint. The panel stays open.
 
 - **[2026-12-25] Mini player — feature, low priority, not started.** Pryme's idea: the full window
   isn't always needed. Fold it to a strip with the transport controls, the time and a small

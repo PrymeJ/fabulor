@@ -271,8 +271,7 @@ class LibraryController(QObject):
                                   auto_hide=True)
         elif how == "cancelled":
             if not self._scan_cancel_requested:
-                self.ui.update_status("Scan cancelled.", show_banner=True, show_cancel=False,
-                                      auto_hide=True)
+                self._show_scan_cancelled()
         else:
             self.ui.show_rescan_result(s["result"], s["read"], s["copying"], s["locations"])
         logger.warning(f"[RESCAN] end ({how}): read={len(s['read'])} "
@@ -289,7 +288,12 @@ class LibraryController(QObject):
             self._end_rescan("cancelled")
         self.scanner.stop()
         self.ui.set_scan_buttons_enabled(True)
-        self.ui.update_status("Scan cancelled.", show_banner=True, show_cancel=False, auto_hide=True)
+        self._show_scan_cancelled()
+
+    def _show_scan_cancelled(self):
+        """In the scan's own banner, which is normally still up: only its text changes."""
+        self.ui.update_status("Scan cancelled.", show_banner=True, show_cancel=False,
+                              auto_hide=True, in_place=True)
 
     def _on_scan_progress(self, current, total):
         """Updates the status banner with scan progress."""

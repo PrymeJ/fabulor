@@ -702,6 +702,48 @@ def test_the_rescan_result_never_shows_its_markup_on_the_way_out(tmp_path_factor
     assert not any(w["close_left"] for w in ways.values()), "no ✕ on the next message"
 
 
+def test_scan_cancelled_replaces_the_text_of_a_banner_already_up(tmp_path_factory):
+    """Pryme, 2026-12-30: cancelling a scan threw the banner below the window and slid it up
+    again. ``places`` is every move, hide and show from the cancel on."""
+    ways = _run("scan_cancel_banner", tmp_path_factory, stall_s=110)["ways"]
+    for name, w in ways.items():
+        assert w["running"] and w["said"] and w["text"] == "Scan cancelled.", (name, w)
+        assert w["visible"] and w["up"] == 36 and not w["cancel_button"], (name, w)
+        assert w["gone"], (name, "it still hides by itself", w)
+    for name in ("full", "rescan", "rescan stopped by something else"):
+        assert ways[name]["was"] != "Scan cancelled." and ways[name]["at"] == 36, (name, ways)
+        assert ways[name]["places"] == [], (name, ways[name])
+    going_up = ways["sliding in"]
+    assert 0 < going_up["at"] < 36, "cancelled in the middle of the slide"
+    assert going_up["places"] == sorted(going_up["places"]), "it only goes on upwards"
+    assert going_up["places"][0] >= going_up["at"], going_up
+    assert "Show" in ways["hidden"]["places"], "not up: it slides in as before"
+    assert 0 < ways["sliding out"]["at"] < 36 and "Hide" not in ways["sliding out"]["places"]
+
+
+def test_a_rescan_result_replaces_the_text_of_a_banner_already_up(tmp_path_factory):
+    """It threw "Rescanning…" below the window and slid up again, right after the first slide."""
+    ways = _run("rescan_in_place", tmp_path_factory)["ways"]
+    for name, w in ways.items():
+        assert w["was"] == ["Rescanning all folders...", 36, True], (name, w)
+        assert w["shown"] and w["text"] == "No changes found" and w["rich"], (name, w)
+        assert w["up"] == 36 and w["buttons"] == [False, True], (name, "the ✕ closes it", w)
+        assert w["timer"] == [True, 8000], (name, w)
+    assert ways["up"]["places"] == []
+    assert "Show" in ways["hidden"]["places"], "not up: it slides in as before"
+
+
+def test_an_unchanged_background_state_does_not_restyle_the_player(tmp_path_factory):
+    """Setting the same stylesheet again stalled the banner's slide at a scan's start."""
+    r = _run("bg_suppressed_repeat", tmp_path_factory)
+    assert r["scan"][0] > 0 and r["scan"][1] == 0, r
+    assert r["differ"], "the theme has a background image"
+    restyled = [c[0] > 0 for c in r["calls"]]
+    assert restyled[1:] == [False, True, False, True, True], r
+    assert all(c[1:] == [True, True, False] for c in r["calls"]), (
+        "the right stylesheet and flag, and no fill left on by a skipped restyle", r)
+
+
 def test_a_rescan_right_after_a_tag_edit_says_changed(tmp_path_factory):
     r = _run("rescan_edit_at_once", tmp_path_factory)
     assert r["link_shown"] and r["text"] == "1 changed", r

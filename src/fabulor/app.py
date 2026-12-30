@@ -1839,7 +1839,9 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         return path
 
     def _update_status_banner_ui(self, text=None, show_banner=None, show_cancel=None, auto_hide=False,
-                                 auto_hide_ms=3000, retire_eof_prompt=True):
+                                 auto_hide_ms=3000, retire_eof_prompt=True, in_place=False):
+        """``in_place`` (with show_banner=True): a banner already up only changes its text,
+        where show_banner=True alone slides it in again from below the window."""
         if (show_banner is not True and text not in audio_recovery.TEXTS
                 and not self._audio_banner_ending and self.audio_banner_text() is not None):
             # An update or a dismissal meant for a message that isn't up any more: the sound
@@ -1861,7 +1863,9 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
                 app_tooltip.raise_overlay(self.status_banner)
 
         if show_banner is True:
-            self._slide_banner_in()
+            if not (in_place and self.status_banner.isVisible()
+                    and not self._banner_sliding_out):
+                self._slide_banner_in()
         elif show_banner is False:
             self._slide_banner_out()
 
@@ -2008,7 +2012,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         if shortened:
             logger.warning(f"[RESCAN] banner shortened ({shortened}): {text!r}")
         found = text != NO_CHANGES
-        self._update_status_banner_ui(text=text, show_banner=True, show_cancel=False)
+        self._update_status_banner_ui(text=text, show_banner=True, show_cancel=False, in_place=True)
         self._banner_link = {"text": text, "locations": locations,
                              "ms": 3000 if found else 8000, "sep": SEP, "link": LINK}
         self.status_label.setTextFormat(Qt.RichText)
@@ -2274,7 +2278,6 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         autoFillBackground(False) when suppressed lets the carousel stripe / themed
         window background show through the now-transparent visual_area."""
         self._bg_suppressed = suppressed
-        self.visual_area.setAutoFillBackground(not suppressed)
         # Use the active display theme (may be a cover-art dict) rather than
         # _current_theme_name (the named pool theme). Using _current_theme_name
         # while a cover theme is active regenerates the stylesheet with pool
@@ -2291,9 +2294,13 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         # against hover state so this can never happen. See
         # review/Review_260720_theme_reach.md (Mechanism A / Pass 1).
         theme_name = self.theme_manager.get_active_theme()
-        self.content_container.setStyleSheet(
-            get_player_stylesheet(theme_name, suppress_bg_image=suppressed)
-        )
+        sheet = get_player_stylesheet(theme_name, suppress_bg_image=suppressed)
+        # Setting the same text again still restyles, lays out and repaints the whole player
+        # (50-130 ms in the middle of a scan banner's slide, 2026-12-30). The fill belongs
+        # with it: a restyle turns it off again, so without one it would stay on.
+        if sheet != self.content_container.styleSheet():
+            self.visual_area.setAutoFillBackground(not suppressed)
+            self.content_container.setStyleSheet(sheet)
         # The setStyleSheet triggers Qt to call polish() on all child widgets, which
         # re-reads the QSS and overrides the transparent bg_color/fill_color set by
         # the preemptive _set_chapter_ui_active(False). Re-assert directly without
@@ -5439,7 +5446,17 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             return
         self.panel_manager._open_sprint_flow()
 
+    def _on_status_banner(self, pos):
+        """Whether the status banner is what is showing at `pos` (window coordinates). A press
+        there closes no panel or popup, whichever message is up."""
+        hit = self.childAt(pos)
+        return hit is not None and (hit is self.status_banner
+                                    or self.status_banner.isAncestorOf(hit))
+
     def mousePressEvent(self, event):
+        # Nothing on the banner but its controls takes a press, so the rest arrives here.
+        if self._on_status_banner(event.position().toPoint()):
+            return
         # Do not hide popups if clicking inside the panels
         for panel in [self.library_panel, self.settings_panel, self.speed_panel, self.sleep_panel,
                       self.sprint_panel, self.stats_panel, self.tags_panel, self.book_detail_panel]:
@@ -8752,6 +8769,8 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
                     btn = self.chapter_list_widget._expand_btn
                     if btn.isVisible() and btn.geometry().contains(local_pos):
                         pass  # let the button handle its own click
+                    elif self._on_status_banner(local_pos):
+                        pass  # nor does the banner close it: its controls work as usual
                     elif not self.chapter_list_widget.geometry().contains(local_pos):
                         self.chapter_list_widget.fade_out()
                         return True
@@ -8773,7 +8792,8 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
                     popup_rect = QRect(popup_topleft, self.excluded_books_popup.size())
                     inside_popup = popup_rect.contains(local_pos)
                     inside_panel = self.settings_panel.isVisible() and self.settings_panel.geometry().contains(local_pos)
-                    if inside_panel and not inside_popup:
+                    if (inside_panel and not inside_popup
+                            and not self._on_status_banner(local_pos)):
                         self._collapse_excluded_books()
         except Exception:
             pass

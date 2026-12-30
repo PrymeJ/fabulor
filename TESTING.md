@@ -1,3 +1,27 @@
+## The scan's banner — 2026-12-30 Session 5
+
+Ticked: passed live, Pryme, 2026-12-30.
+
+- [x] Start a Full scan (right-click Rescan), cancel it: the text changes to "Scan cancelled." where it is, no
+      hide and slide-up. It slides out by itself after 3 s.
+- [x] A Rescan (left click): "Rescanning…" turns into its result where it is, link and ✕ included.
+- [x] Start a Full scan with a book playing, a few times: the banner slides up evenly.
+- [x] Frosty, a book playing, Settings open during a scan: hold the mouse still on and a little below the
+      cancel button. The cursor doesn't flicker. (If the banner slid in under the still mouse, a hand may
+      stay until the mouse moves.)
+- [x] The same, still mouse, for the hand cursor elsewhere: a row in Stats' Day tab, Book Detail's buttons, and
+      the interval labels under the themes. Resting on a theme name: a steady arrow.
+- [x] The Overlook theme: the background image is there with a book loaded, gone without one, and right again
+      after a theme change in either state.
+- [x] The same with a Rescan (left click).
+- [ ] The ✕ clicked while the banner is still sliding in: can't be done by hand (Pryme), the slide takes
+      220 ms. Covered by "sliding in" in `test_scan_cancelled_replaces_the_text_of_a_banner_already_up`.
+- [x] During a scan with Settings open, click the banner's bottom edge, its right end and its text: Settings
+      stays open.
+- [ ] The same with the chapter list, the sidebar and an expanded Excluded Books list.
+- [ ] With the chapter list open, the banner's ✕ and the Full scan link work at the first click, and the list
+      stays open. A click elsewhere outside the list still closes it.
+
 ## The Rescan result sliding out — 2026-12-30 Session 3
 
 - [x] Rescan, then the ✕: the message slides out as it is, no raw HTML and no sideways jump. (No raw HTML:

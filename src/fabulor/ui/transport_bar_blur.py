@@ -2526,8 +2526,8 @@ class TransportBarBlurOverlay:
         # a [CURSOR-TRACE] probe (2026-07-21): BEFORE-HIDE=13(hand) ->
         # AFTER-HIDE=0(arrow) -> AFTER-SHOW=13(hand), every tick. Fix: pin the
         # visible cursor across the hide->grab->show window with an
-        # application override set to the shape actually under the pointer
-        # right now, then remove it after show(). The whole cycle is
+        # application override set to the shape the window is showing right
+        # now, then remove it after show(). The whole cycle is
         # synchronous (~2-15ms, no event-loop turn), so the override brackets
         # it cleanly and is gone before any real user input is processed. Only
         # pushed when a panel is actually being hidden and a widget is under
@@ -2555,9 +2555,12 @@ class TransportBarBlurOverlay:
                 self._overlay.hide()
             panel_was_visible = panel is not None and panel.isVisible()
             if panel_was_visible:
-                w_under = QApplication.widgetAt(QCursor.pos())
-                if w_under is not None:
-                    QApplication.setOverrideCursor(w_under.cursor())
+                # The cursor the window is SHOWING, not the one of the widget under the
+                # pointer: they differ when something slid in under a still pointer (the scan
+                # banner over the remaining-time label, 2026-12-30: Qt sends no Enter for
+                # that), and pinning the widget's own then flickers on every grab.
+                if QApplication.widgetAt(QCursor.pos()) is not None:
+                    QApplication.setOverrideCursor(self.main_window.windowHandle().cursor())
                     _cursor_override_pushed = True
                 # INPUT-LEAK FIX (2026-08-01). Hiding the panel un-covers the
                 # transport widgets for the duration of the grab, and Qt
