@@ -9,7 +9,7 @@ A test book must be scanned whole before it is damaged: a new book's unreadable 
 there would be nothing to test. For the same reason, don't remove and add the scan location in between.
 
 **Test 1 - Healthy: seeking and Undo work as always**
-Tests 1, 2, 3, 5 and 6: Pryme, 2026-12-30. What was not reported passed.
+Pryme, 2026-12-30 and 31. What was not reported passed.
 - [x] Playing, in the second file: a click on the progress bar in another file, a chapter from the list, Next,
       Previous. Each lands where it should and plays on. Undo after each big jump goes back.
 - [x] Playing, a few seconds before the end of a file: skip forward into the next file and back again.
@@ -47,19 +47,20 @@ Tests 1, 2, 3, 5 and 6: Pryme, 2026-12-30. What was not reported passed.
 - [x] Pick another book while the banner is up: it goes.
 
 **Test 4 - Bad while playing**
-- [ ] Play in the second file and run `damage 4`. It may well play on to the end from what is already read (Pryme,
+- [x] Play in the second file and run `damage 4`. It may well play on to the end from what is already read (Pryme,
       2026-12-30: it did, 4 minutes are short). Then Previous, back into the second file: the banner. If it does
       stop by itself, the book is not marked finished, and Next plays the third file.
-- [ ] With the banner up, `repair 4` and wait about 5 s: the banner goes by itself. Play or Previous: the second file
+- [x] With the banner up, `repair 4` and wait about 5 s: the banner goes by itself. Play or Previous: the second file
       plays, no banner.
-- [ ] The same, but press Play right after `repair 4`: it plays, and the banner goes.
+- [ ] The same, but press Play right after `repair 4`: it plays, and the banner goes. (Optional: an automated test
+      covers it, `skip_2_97_play_stop_mend_play`. The log of 2026-12-31 shows only the one above.)
 
 **Test 7 - Half copy (takes 10 minutes)**
-- [ ] Pause in the second file, past 2:05. Run `damage 7`, which cuts that file to 2:05, then leave the book alone.
+- [x] Pause in the second file, past 2:05. Run `damage 7`, which cuts that file to 2:05, then leave the book alone.
       For 10 minutes nothing changes: the book stays 16:00 long, because the file could still be being copied.
-- [ ] After about 10 minutes, by itself: the book is 14:05 long, and stands paused at the start of 03, since your
+- [x] After about 10 minutes, by itself: the book is 14:05 long, and stands paused at the start of 03, since your
       place no longer exists. Don't move it.
-- [ ] `repair 7`, wait about 5 seconds: 16:00 again, and back at your place in 02.
+- [x] `repair 7`, wait about 5 seconds: 16:00 again, and back at your place in 02.
 
 When done: remove the scan location, then delete `~/fabulor-test` and the seven folders. Their listening time
 stays in Stats unless you delete it in Book Detail > History.
