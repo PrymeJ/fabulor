@@ -2278,7 +2278,6 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         autoFillBackground(False) when suppressed lets the carousel stripe / themed
         window background show through the now-transparent visual_area."""
         self._bg_suppressed = suppressed
-        self.visual_area.setAutoFillBackground(not suppressed)
         # Use the active display theme (may be a cover-art dict) rather than
         # _current_theme_name (the named pool theme). Using _current_theme_name
         # while a cover theme is active regenerates the stylesheet with pool
@@ -2295,9 +2294,13 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         # against hover state so this can never happen. See
         # review/Review_260720_theme_reach.md (Mechanism A / Pass 1).
         theme_name = self.theme_manager.get_active_theme()
-        self.content_container.setStyleSheet(
-            get_player_stylesheet(theme_name, suppress_bg_image=suppressed)
-        )
+        sheet = get_player_stylesheet(theme_name, suppress_bg_image=suppressed)
+        # Setting the same text again still restyles, lays out and repaints the whole player
+        # (50-130 ms in the middle of a scan banner's slide, 2026-12-30). The fill belongs
+        # with it: a restyle turns it off again, so without one it would stay on.
+        if sheet != self.content_container.styleSheet():
+            self.visual_area.setAutoFillBackground(not suppressed)
+            self.content_container.setStyleSheet(sheet)
         # The setStyleSheet triggers Qt to call polish() on all child widgets, which
         # re-reads the QSS and overrides the transparent bg_color/fill_color set by
         # the preemptive _set_chapter_ui_active(False). Re-assert directly without

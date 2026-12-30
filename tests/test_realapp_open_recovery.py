@@ -721,6 +721,17 @@ def test_scan_cancelled_replaces_the_text_of_a_banner_already_up(tmp_path_factor
     assert 0 < ways["sliding out"]["at"] < 36 and "Hide" not in ways["sliding out"]["places"]
 
 
+def test_an_unchanged_background_state_does_not_restyle_the_player(tmp_path_factory):
+    """Setting the same stylesheet again stalled the banner's slide at a scan's start."""
+    r = _run("bg_suppressed_repeat", tmp_path_factory)
+    assert r["scan"][0] > 0 and r["scan"][1] == 0, r
+    assert r["differ"], "the theme has a background image"
+    restyled = [c[0] > 0 for c in r["calls"]]
+    assert restyled[1:] == [False, True, False, True, True], r
+    assert all(c[1:] == [True, True, False] for c in r["calls"]), (
+        "the right stylesheet and flag, and no fill left on by a skipped restyle", r)
+
+
 def test_a_rescan_right_after_a_tag_edit_says_changed(tmp_path_factory):
     r = _run("rescan_edit_at_once", tmp_path_factory)
     assert r["link_shown"] and r["text"] == "1 changed", r

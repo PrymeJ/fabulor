@@ -422,6 +422,47 @@ def main():
                 "gone": wait_until(lambda: not mw.status_banner.isVisible(), 5)}
             wait_until(lambda: not mw.scanner.is_running(), 10)
 
+    elif scenario == "bg_suppressed_repeat":
+        # How often _set_bg_suppressed really restyles the player.
+        from PySide6.QtCore import QEvent, QObject
+        from fabulor.themes import THEMES, get_player_stylesheet
+        book = make_book("A - Book", 1, 100)
+        ScannerWorker(str(db.db_path)).run_scan()
+        save_position(book, 20.0)
+        mw = start()
+        wait_until(lambda: mw.player.duration, 10)
+        settle(1.5)
+        box, restyles = mw.content_container, []
+
+        class Restyles(QObject):
+            def eventFilter(self, obj, event):
+                if event.type() == QEvent.Type.StyleChange:
+                    restyles.append(1)
+                return False
+        watch = Restyles()
+        box.installEventFilter(watch)
+        ctl = mw.library_controller
+        read = []
+        mw.scanner.progress.connect(lambda n, total: read.append(n))
+        ctl.start_full_scan()
+        wait_until(lambda: read and not mw.scanner.is_running(), 15)
+        settle(0.3)
+        out["scan"] = [len(read), len(restyles)]
+        theme = next(name for name, t in THEMES.items() if t.get("bg_image"))
+        mw.theme_manager.get_active_theme = lambda: theme
+        want = {s: get_player_stylesheet(theme, suppress_bg_image=s) for s in (True, False)}
+        out["differ"] = want[True] != want[False]
+        out["calls"] = []
+        for suppressed in (False, False, True, True, False, "changed elsewhere"):
+            if suppressed == "changed elsewhere":        # as a theme change does
+                box.setStyleSheet("")
+                suppressed = False
+            restyles.clear()
+            mw._set_bg_suppressed(suppressed)
+            out["calls"].append([len(restyles), box.styleSheet() == want[suppressed],
+                                 mw._bg_suppressed is suppressed,
+                                 mw.visual_area.autoFillBackground()])
+
     elif scenario == "mp3_long_seek":
         book = make_book("A - Single", 1, 240)
         ScannerWorker(str(db.db_path)).run_scan()
