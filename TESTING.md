@@ -16,8 +16,9 @@ Ticked: passed live, Pryme, 2026-12-30.
 - [x] The same with a Rescan (left click).
 - [ ] The ✕ clicked while the banner is still sliding in: can't be done by hand (Pryme), the slide takes
       220 ms. Covered by "sliding in" in `test_scan_cancelled_replaces_the_text_of_a_banner_already_up`.
-- [ ] During a scan with Settings open, click the banner's bottom edge, its right end and its text: Settings
-      stays open. The same with the chapter list, the sidebar and an expanded Excluded Books list.
+- [x] During a scan with Settings open, click the banner's bottom edge, its right end and its text: Settings
+      stays open.
+- [ ] The same with the chapter list, the sidebar and an expanded Excluded Books list.
 - [ ] With the chapter list open, the banner's ✕ and the Full scan link work at the first click, and the list
       stays open. A click elsewhere outside the list still closes it.
 

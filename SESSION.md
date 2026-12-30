@@ -1,6 +1,7 @@
 ## Session Summary — 2026-12-30 Session 5 — the scan's banner keeps its place
 
-Branch `fix/scan-banner-in-place`, not merged. Live-tested, except the clicks on the banner (last fix).
+Branch `fix/scan-banner-in-place`. Live-tested by Pryme, the clicks on the banner included; what is still open:
+TESTING.md.
 
 - **Cancelling:** the text changes in place, with no hide and slide-up. A banner that is hidden or sliding out
   still slides in; one still sliding in just goes on.

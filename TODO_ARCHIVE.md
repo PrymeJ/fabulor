@@ -5,6 +5,18 @@ list scannable. Kept, not deleted, per the project's normal practice of not thro
 that isn't fully duplicated in NOTES.md/SESSION.md/a commit message. Order is the same relative
 order these entries had in TODO.md before the split (2026-07-30).
 
+- **[2026-12-30, FIXED] The cursor flickered between hand and arrow near the scan's cancel button (Blur on).**
+  Reported by Pryme; `main` (`4b3b966`) does it too. Fixed on `fix/scan-banner-in-place`; passed the
+  live test.
+  - **Cause:** the banner slides in over the remaining-time label under a still pointer. Without a mouse
+    move Qt keeps showing the label's hand, and each blur grab pinned the cursor of the widget now under the
+    pointer (the banner: arrow). The label doesn't show through.
+  - **Fix:** `_grab_and_blur` pins the cursor the window is showing. The hand stays until the pointer moves.
+  - **Decided against (Pryme):** telling Qt the mouse is there once the banner has slid in. The Rescan result
+    holds while the pointer is on the banner, so a resting pointer could keep it up.
+  - **Not reproduced as reported:** moving to below the button with the banner already up. Tested on X and
+    offscreen, not on Pryme's Wayland desktop.
+
 - [2026-12-29, CLOSED, cause never confirmed] Garbled backdrop after excluding the playing book from Book
   Detail. Closed by Pryme's decision: not seen since 2026-08-14, it never reached `main` (it came from the
   `fix/book-detail-blur-park` branch while that was in progress), and the blur code there was reworked by
