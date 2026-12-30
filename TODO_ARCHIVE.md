@@ -5,6 +5,146 @@ list scannable. Kept, not deleted, per the project's normal practice of not thro
 that isn't fully duplicated in NOTES.md/SESSION.md/a commit message. Order is the same relative
 order these entries had in TODO.md before the split (2026-07-30).
 
+- [2026-09-24, CLOSED 2026-12-30] **Book Detail paint-suppression: its own branch, and the A/B test before any decision.**
+  Done long ago, only found still open here on 2026-12-30: the A/B test was run (2026-09-24/25) and the branch
+  merged on 2026-09-27 (`f63e295`). Of the two bugs below, the lit-up Stats tab is fixed (`9d5d274`, `61cc2ba`), and tag
+  size was ruled out as the cause of the other. The entry as it stood:
+
+  Book Detail paint-suppression — moved to its own branch, needs a proper A/B before any decision
+  - [2026-09-24] The whole paint-suppression thread (event-repaint-cost fix for Book Detail's
+    slide, four live-found-and-fixed regressions, an incomplete Transparent-mode attempt) was
+    moved off `main` to the **`book-detail-paint-suppression` branch** (commits `c640885` through
+    `5dce8f9`) — `main` reset to `1307b02` (pre-thread), with the one unrelated fix in that range
+    (theme name "Dorian Grey" → "Dorian Gray", `da54c0d`) cherry-picked back onto `main` as
+    `19bfdbc`. Nothing lost; full history intact on the branch.
+    - **Why**: after four rounds of live-found regressions (opaque-pop, frost geometry,
+      recent-history overlap, gutter exclusion — see NOTES.md) plus a fifth, still-open one
+      (Transparent-mode backdrop compositing shipped a NEW hover/click-leak-through-panel bug in
+      BOTH modes, and a moving-background regression specific to Transparent), Pryme could not
+      reach a confident keep/revert decision from where things stood — every measurement approach
+      built this session had already failed to correlate with felt jank, so there was no reliable
+      data to weigh the confirmed visual costs against. Verbatim: "I can't decide if I should keep
+      this mechanism or go back to less fragile native paint mode... I don't have reliable data...
+      Moving these changes to a branch and revert the main to pre-fix would enable us to do A/B
+      tests easier."
+    - **One clear, already-settled finding from this session, independent of the A/B question**:
+      Frosty mode's grab-based backdrop is a REAL, CONFIRMED visual improvement on its own merit,
+      separate from whatever paint-suppression itself does. Pryme's own explanation: the OLD
+      Frosty behavior faded the gutter/progress-bar area in gradually (a fade the eye adjusts to,
+      reads as normal), while a plain paint-suppression proxy without backdrop compositing made
+      that same area pop in abruptly (no fade) — jarring specifically BECAUSE it broke the
+      expected fade pattern. The whole-area-grab-every-10s fix (this session's final iteration)
+      restores a clean, non-abrupt appearance and is "worth keeping on its own merit," Pryme's own
+      words — independent of whether paint suppression helps overall jank at all.
+    - **The A/B plan for next session, Pryme's own design, not yet built**: keep Frosty mode on
+      the grab/paint-suppression mechanism (confirmed visual win, see above); keep Transparent
+      mode on NATIVE painting (no proxy, no suppression — it never had a backdrop-compositing
+      problem to begin with, and the grab attempt made it strictly worse: a moving background
+      where the underlay used to stay fixed, which no other panel in the app does). **Also switch
+      Opaque mode to the grab mechanism** (Pryme's own addition to the plan) — Opaque never had a
+      translucency/backdrop problem either way, so switching it costs nothing conceptually and
+      gives the CLEANEST isolated test of paint-suppression alone (Opaque-native vs. Opaque-grab,
+      zero backdrop-compositing complexity in either arm). Comparing felt jank Frosty-vs-Transparent
+      (or Opaque-grab-vs-Opaque-native) on the SAME build, switched live, sidesteps the
+      cross-build/cross-session trust problem every one of this session's own instrumented
+      measurements ran into ("your tests never coincided with what I saw to win my trust on them
+      either").
+    - **Two known, separate bugs surfaced by this thread, not yet investigated, tracked here so
+      they aren't lost**:
+      1. A hover-state leak: a Stats tab under the mouse lights up briefly when Book Detail
+         closes, in BOTH Frosty and Transparent modes with the grab mechanism active. Pryme's own
+         note: this is the SAME SHAPE as an already-known, already-partially-fixed class of bug in
+         `transport_bar_blur.py`'s hide/show grab machinery (real clicks/hover landing on
+         invisibly-uncovered widgets — see that file's own "INPUT-LEAK FIX" 2026-08-01 comments) —
+         "I was able to highlight (and if I remember correctly, even click the transport buttons
+         when there was a panel above it)" from an earlier, related investigation. Worth checking
+         whether the EXISTING mouse-transparency compensation in `_grab_and_blur` (which already
+         exists for the transport-bar's OWN hide/show cycle) is being bypassed or insufficiently
+         applied for Book Detail's frost-refresh call specifically, rather than assuming a wholly
+         new bug.
+      2. Book Detail's slide feels jankier specifically opened from/for a heavily-tagged (~84
+         books) context vs. a lightly-tagged one (first reported 2026-09-23, still unconnected to
+         any mechanism traced so far). Pryme's own new hypothesis: this may point at Tags'
+         widget-per-thumb architecture (`_TagBookThumb`, one real `QWidget` per book in a tag's
+         detail grid) rather than anything about Book Detail's OWN slide — i.e. opening Book
+         Detail FROM a heavily-populated Tags grid may be paying a cost related to what's
+         UNDERNEATH it, not the panel itself. This would connect directly to the already-scoped,
+         deliberately-deferred "Tags widget-per-thumb → delegate-model migration" effort (see
+         CLAUDE.md's Stats delegate-migration precedent, and this session's much-earlier note that
+         this refactor is "a whole work by itself on a new branch... worth doing on its own
+         merit"). Not yet tested even informally — a real next step would be checking whether the
+         jankiness scales with Tags' own grid population cost specifically, independent of the
+         paint-suppression question entirely.
+    - **Standing caveat on ALL of tonight's performance work, Pryme's own, worth keeping in view**:
+      every measurement, the whole bisect, and this entire paint-suppression thread were built and
+      tested on ONE machine (one laptop, one desktop environment — Wayland/KWin). There is no data
+      on whether any of this generalizes to other systems, compositors, or hardware — it's
+      possible this class of jank is specific to this one environment and not worth chasing
+      further as a general Fabulor problem. Not resolved either way; flagged so it isn't
+      forgotten as a real possibility before sinking more time into single-machine investigation.
+
+- [2026-07-31, ANSWERED 2026-12-30] **Is `ScrollHoverTracker.suspend()` what keyboard navigation uses?** Checked in
+  the code: Tags does, in both its list and its book grid (`tag_manager.py`, `_set_kbdnav_row` and
+  `_on_thumb_kbdnav_pos_changed`). Stats and Library poll the pointer instead, which is the written rule for lists
+  (`.claude/rules/keyboard-marker.md`, "poll `QCursor.pos()`, never react to `entered`"). Nothing left to do. The entry as it stood:
+
+  - **[2026-07-31] DESIGN: `ScrollHoverTracker.suspend()` is the coexistence hook for mouse vs.
+    keyboard highlighting.** `ui/hover_tracker.py` keeps the hovered row as explicit state
+    (`hovered_row`) rather than leaving it implicit in Qt's styling, and exposes `suspend(bool)` so
+    keyboard navigation can take ownership of the selection without a second highlight rendering.
+    Written for the eventual Stats/Tags keyboard nav, which has since shipped via a different
+    mechanism (`_pickup_cursor_anchor`/`GridHoverTracker`, 2026-09-15) — worth confirming whether
+    that mechanism actually routes through `suspend()` as this entry predicted, or supersedes it.
+
+    The Library-specific instance of this same problem (mouse resting over a row producing two
+    highlights during PageUp/PageDown, and `Alt+Enter` opening the mouse's book instead of the
+    keyboard-selected one) is now FIXED — see TODO_ARCHIVE.md, "[2026-09-08, FIXED 2026-09-18]
+    Library keyboard nav didn't yield to mouse hover during pagination." The remaining open question
+    here is narrower: whether `ScrollHoverTracker.suspend()` itself is the mechanism other panels
+    should converge on, or whether the poll-based design Stats/Library both ended up using instead
+    should be considered the standard going forward.
+
+- [2026-07-18, CLOSED 2026-12-30] **Near-zero progress saved when the app is closed during a book load.** The case
+  described below is covered since 2026-09-22: `_save_current_progress` skips the write while `_current_book` isn't the
+  loaded file yet (`97abfb4`), and later also while the position isn't known or a multi-file book's file hasn't loaded
+  (`position_known`, `_position_trusted`). From reading the code; the 400-launch stress test wasn't run again. The entry as it stood:
+
+  - **[2026-07-18] `closeEvent` can save a near-zero progress if SIGTERM/close lands between
+    `load_book` and the VT restore-seek landing — found via a 400-cycle cold-launch stress test,
+    narrow and not confirmed to matter in real usage.** Test: 5 VT + 5 M4B books, 40 cold launches
+    each (`entr -r` restart via touching `book_quotes.py`, ~2s between touches), cover-theme ON,
+    checking DB `progress` for corruption after every launch. Result: 398/400 clean; 2 anomalies, both
+    isolated single-event drops that then held perfectly stable for the rest of that book's 40-launch
+    batch (no repeating/systematic corruption). One (Colorless Tsukuru Tazaki, launch 24) was traced
+    to a burst of `seek_async` calls ~10.75s apart milliseconds apart — stray wheel-scroll input
+    landing on the progress slider during this interactive session, not an app bug. The other
+    (Austerlitz, launch 2) is real: the first Austerlitz launch's `load_book` fired but
+    `_restore_position` had not yet run when `entr` sent SIGTERM (~1.4s later) for the next cycle;
+    `closeEvent` (`app.py:3370`) unconditionally calls `_save_current_progress()` whenever
+    `current_file` is set, with no check for whether the VT restore-seek actually landed, so it saved
+    the just-loaded (~0) position over the real 10420.78s. **Caveat from the user, load-bearing:**
+    this test's rapid restart cadence doesn't reproduce the original bug's shape — the original issue
+    was progress restoring correctly in the GUI and then *later* dropping to zero, not a load
+    interrupted before restore ever ran. Real usage doesn't SIGTERM the app mid-book-load, so it's
+    unclear this narrow race is worth pursuing on its own. Not triaged as a priority; revisit only if
+    a similar shape shows up from real usage, not from stress-test cadence alone.
+
+- [2026-12-30, FIXED] **The scan banner's slides.** Merged (`1a4bfb7`). What is still open stays in TODO.md. The entry as it stood:
+
+  - **[2026-12-30] The scan banner's slides.** Reported by Pryme while testing the sound recovery. Branch
+    `fix/scan-banner-in-place`; passed the live test, except a cancel in the middle of the slide-in, which can't be
+    done by hand (a test covers it).
+    - **Cancelling:** "Scan cancelled." replaces the text of a banner already up; it was thrown below the
+      window and slid up again.
+    - **A Rescan's result** does the same over "Rescanning…".
+    - **Starting a Full scan:** the slide stalled 50-130 ms, because `_set_bg_suppressed` set the same
+      stylesheet again when the first book was read. Skipped now when the text is the same. Not explained: with Frosty on,
+      one of three runs still had a 76 ms gap.
+    - **Left as they are (Pryme, 2026-12-30): other messages that slide a banner already up in again.**
+      "Scan failed."; a scan started while an earlier message is up; "Looking for the moved book…" on each
+      Play or Pause during that wait; "Error: File missing!" after it; "Failed to load" after "Reading the
+      book's files…"; and any load error, cover error or "Marked as finished." over another message.
+
 - **[2026-12-30, FIXED] Blank space in the player that swallowed a click.** Reported by Pryme with the sidebar open:
   beside the chapter name and between the two times it sometimes didn't close. `main` (`1a4bfb7`) does it. Fixed on
   `fix/blank-space-clicks`; tested and working live, Pryme, 2026-12-30.

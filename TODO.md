@@ -2,7 +2,7 @@
 
 Deferred work — short, dated, status-tracked entries. Not for root-cause writeups (those go in
 NOTES.md) or session logs (SESSION.md). When an entry is started, move it under "In Progress" with
-the date; when done, delete it (the commit/SESSION.md entry is the permanent record).
+the date; when done, move it to TODO_ARCHIVE.md.
 
 Closed/fixed/superseded entries live in [TODO_ARCHIVE.md](TODO_ARCHIVE.md), not here — this file is
 open/pending work only, grouped by topic (not by date) with a summary index below.
@@ -12,8 +12,8 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
 ### Check `TRIPWIRES.txt` now and then (standing reminder — not a task to finish)
 - [2026-10-30] Guards that catch a rare, unreproducible race write one line to
   `TRIPWIRES.txt` in the repo root (`logger_setup.record_tripwire`; outside a source checkout,
-  next to `fabulor.log` instead). It is untracked on purpose: it shows in `git status` and the
-  VS Code file tree. Unlike `fabulor.log` it never rotates, so **if the file exists, a catch
+  next to `fabulor.log` instead). Git ignores it since 2026-12-28 (`bb886fa`), so it doesn't show in
+  `git status`: open it to check. Unlike `fabulor.log` it never rotates, so **if the file exists, a catch
   happened**; each line has a
   date and a tag. Tests write to a temp file instead (`tests/conftest.py`), so a real file is
   never a false alarm. Tags so far:
@@ -31,6 +31,10 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
     tab clicked during the close and Book Detail over a closing panel), so a line here means
     there is another: note the time and read `fabulor.log*` before it rotates.
   When adding a new tripwire, add its tag here.
+  **Read 2026-12-30:** 16 lines, no `BLUR-WITHOUT-PANEL` and no `HOVER-REPLAY`. `SIDEBAR-DEFERRED-OPEN-DROPPED`:
+  nine on 2026-12-26, 01:43-01:45, not looked into, and five on 2026-12-28, 05:53-05:56, from the live
+  test (SESSION.md). `HOVER-PREVIEW-DROPPED-SETTINGS-CLOSING`: 2026-12-28 01:16 and 2026-12-29 01:52. Each
+  line is a catch by a guard that held. Next time, start after 2026-12-29 01:52.
 
 ### Book watching: leftovers after the merge of 2026-12-28
 - [2026-12-25] Round J leftovers: no Windows backend yet (only the passes there); a network
@@ -40,9 +44,10 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
 - [2026-12-24] `tests/test_app_tooltip.py::test_own_wake_shows_without_qt_tooltip_event`
   fails when run on its own (`assert tip.isVisible()`), at commits from before these fixes
   too, and passes in the full suite. Cause not looked into; likely depends on test order or
-  the pointer's position.
+  the pointer's position. Passed alone 2 of 2 times on 2026-12-30 with `QT_QPA_PLATFORM=offscreen`; not
+  tried on the real display, where a test can't place the pointer the same way (a guess at the cause).
 
-### Two intermittent test failures, cause unknown — not to be investigated now (Pryme)
+### Six intermittent test failures, cause unknown — not to be investigated now (Pryme)
 - [2026-12-29] Both in `tests/test_realapp_open_recovery.py`, each seen once, on 2026-12-28, in a
   full run with several test processes at once:
   - `test_a_single_mp3_restored_past_60s_comes_back_playing_at_the_target`: the seek didn't reach
@@ -81,10 +86,10 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
   low panel opacity. Unconfirmed guess: `TransportBarBlurOverlay.force_refresh_now` replaces the
   blurred picture and repaints the chapter hint on it, but not hovered buttons.
 
-### Move the other five panels' backdrop grab to move-aside too (deferred by Pryme — regression risk)
+### Move the other six panels' backdrop grab to move-aside too (deferred by Pryme — regression risk)
 - [2026-10-20] `TransportBarBlurOverlay._grab_and_blur` now excludes Book Detail from its grab by
   moving it aside (`exclude_by_move`, `06407e3`) instead of hiding it — a hide runs the panel's real
-  `hideEvent`. The other five panels (Settings/Speed/Sleep/Sprint/Stats/Tags via the transport-bar
+  `hideEvent`. The other six panels (Settings/Speed/Sleep/Sprint/Stats/Tags via the transport-bar
   path) still hide/show 5-15x/sec. That hide has now caused at least three separate bugs, each
   patched locally: the Stats tassel kick reset (2026-07-27), the Tags event-filter loss, and Book
   Detail's teardown (2026-10-20). Moving every panel to move-aside would close the class. None of
@@ -252,7 +257,7 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
      would bake in that backdrop at grab time and go visibly stale the instant anything behind it
      changes during the slide. This is not a hypothetical risk — it is the EXACT bug class the
      Book Detail slide-paint-suppression work already shipped into and had to correct twice this
-     same session (see the "Book Detail slide paint-suppression" entry below and NOTES.md): a
+     same session (see the "Book Detail opens slower from Stats and Tags" entry below and NOTES.md): a
      first attempt composited a wash onto a grabbed backdrop and produced an opaque-looking flash
      in both Transparent and Frosty modes; the working fix ended up being a SEPARATE, static frost
      layer triggered earlier, deliberately NOT folded into the sliding proxy pixmap at all. Week/
@@ -424,79 +429,6 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
     unexplained at the mechanism level; whatever causes it is not this. Full detail: NOTES.md,
     "KWin offscreen-framebuffer / kernel-trace correlation attempt CONCLUDED".
 
-### Book Detail paint-suppression — moved to its own branch, needs a proper A/B before any decision
-- [2026-09-24] The whole paint-suppression thread (event-repaint-cost fix for Book Detail's
-  slide, four live-found-and-fixed regressions, an incomplete Transparent-mode attempt) was
-  moved off `main` to the **`book-detail-paint-suppression` branch** (commits `c640885` through
-  `5dce8f9`) — `main` reset to `1307b02` (pre-thread), with the one unrelated fix in that range
-  (theme name "Dorian Grey" → "Dorian Gray", `da54c0d`) cherry-picked back onto `main` as
-  `19bfdbc`. Nothing lost; full history intact on the branch.
-  - **Why**: after four rounds of live-found regressions (opaque-pop, frost geometry,
-    recent-history overlap, gutter exclusion — see NOTES.md) plus a fifth, still-open one
-    (Transparent-mode backdrop compositing shipped a NEW hover/click-leak-through-panel bug in
-    BOTH modes, and a moving-background regression specific to Transparent), Pryme could not
-    reach a confident keep/revert decision from where things stood — every measurement approach
-    built this session had already failed to correlate with felt jank, so there was no reliable
-    data to weigh the confirmed visual costs against. Verbatim: "I can't decide if I should keep
-    this mechanism or go back to less fragile native paint mode... I don't have reliable data...
-    Moving these changes to a branch and revert the main to pre-fix would enable us to do A/B
-    tests easier."
-  - **One clear, already-settled finding from this session, independent of the A/B question**:
-    Frosty mode's grab-based backdrop is a REAL, CONFIRMED visual improvement on its own merit,
-    separate from whatever paint-suppression itself does. Pryme's own explanation: the OLD
-    Frosty behavior faded the gutter/progress-bar area in gradually (a fade the eye adjusts to,
-    reads as normal), while a plain paint-suppression proxy without backdrop compositing made
-    that same area pop in abruptly (no fade) — jarring specifically BECAUSE it broke the
-    expected fade pattern. The whole-area-grab-every-10s fix (this session's final iteration)
-    restores a clean, non-abrupt appearance and is "worth keeping on its own merit," Pryme's own
-    words — independent of whether paint suppression helps overall jank at all.
-  - **The A/B plan for next session, Pryme's own design, not yet built**: keep Frosty mode on
-    the grab/paint-suppression mechanism (confirmed visual win, see above); keep Transparent
-    mode on NATIVE painting (no proxy, no suppression — it never had a backdrop-compositing
-    problem to begin with, and the grab attempt made it strictly worse: a moving background
-    where the underlay used to stay fixed, which no other panel in the app does). **Also switch
-    Opaque mode to the grab mechanism** (Pryme's own addition to the plan) — Opaque never had a
-    translucency/backdrop problem either way, so switching it costs nothing conceptually and
-    gives the CLEANEST isolated test of paint-suppression alone (Opaque-native vs. Opaque-grab,
-    zero backdrop-compositing complexity in either arm). Comparing felt jank Frosty-vs-Transparent
-    (or Opaque-grab-vs-Opaque-native) on the SAME build, switched live, sidesteps the
-    cross-build/cross-session trust problem every one of this session's own instrumented
-    measurements ran into ("your tests never coincided with what I saw to win my trust on them
-    either").
-  - **Two known, separate bugs surfaced by this thread, not yet investigated, tracked here so
-    they aren't lost**:
-    1. A hover-state leak: a Stats tab under the mouse lights up briefly when Book Detail
-       closes, in BOTH Frosty and Transparent modes with the grab mechanism active. Pryme's own
-       note: this is the SAME SHAPE as an already-known, already-partially-fixed class of bug in
-       `transport_bar_blur.py`'s hide/show grab machinery (real clicks/hover landing on
-       invisibly-uncovered widgets — see that file's own "INPUT-LEAK FIX" 2026-08-01 comments) —
-       "I was able to highlight (and if I remember correctly, even click the transport buttons
-       when there was a panel above it)" from an earlier, related investigation. Worth checking
-       whether the EXISTING mouse-transparency compensation in `_grab_and_blur` (which already
-       exists for the transport-bar's OWN hide/show cycle) is being bypassed or insufficiently
-       applied for Book Detail's frost-refresh call specifically, rather than assuming a wholly
-       new bug.
-    2. Book Detail's slide feels jankier specifically opened from/for a heavily-tagged (~84
-       books) context vs. a lightly-tagged one (first reported 2026-09-23, still unconnected to
-       any mechanism traced so far). Pryme's own new hypothesis: this may point at Tags'
-       widget-per-thumb architecture (`_TagBookThumb`, one real `QWidget` per book in a tag's
-       detail grid) rather than anything about Book Detail's OWN slide — i.e. opening Book
-       Detail FROM a heavily-populated Tags grid may be paying a cost related to what's
-       UNDERNEATH it, not the panel itself. This would connect directly to the already-scoped,
-       deliberately-deferred "Tags widget-per-thumb → delegate-model migration" effort (see
-       CLAUDE.md's Stats delegate-migration precedent, and this session's much-earlier note that
-       this refactor is "a whole work by itself on a new branch... worth doing on its own
-       merit"). Not yet tested even informally — a real next step would be checking whether the
-       jankiness scales with Tags' own grid population cost specifically, independent of the
-       paint-suppression question entirely.
-  - **Standing caveat on ALL of tonight's performance work, Pryme's own, worth keeping in view**:
-    every measurement, the whole bisect, and this entire paint-suppression thread were built and
-    tested on ONE machine (one laptop, one desktop environment — Wayland/KWin). There is no data
-    on whether any of this generalizes to other systems, compositors, or hardware — it's
-    possible this class of jank is specific to this one environment and not worth chasing
-    further as a general Fabulor problem. Not resolved either way; flagged so it isn't
-    forgotten as a real possibility before sinking more time into single-machine investigation.
-
 ### Sidebar left open over Book Detail when both are asked for within a few ms — LOW PRIORITY
 - [2026-12-28] A right click while a panel slides out opens the sidebar; if `open_book_detail` is
   called a few ms later, the sidebar stays expanded over Book Detail, because that path is
@@ -537,7 +469,10 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
     the four failed measurement approaches expecting a different result without new information —
     see NOTES.md for exactly what each one showed.
 
-### Book Detail slide paint-suppression — mechanism landed on its own branch; the real A/B answer is "source, not mode"
+### Book Detail opens slower from Stats and Tags than from Library
+- **Status (2026-12-30):** the paint suppression is merged (`f63e295`, 2026-09-27) and the occlusion guards are in. Open:
+  each app-wide event filter costs about 15 µs per event even when guarded, and what makes Tags opens vary
+  isn't known. No work planned without new evidence. The rest is the record.
 - [2026-09-23/24, commits `c640885`, `991d71c`] `PanelManager._wire_slide_paint_suppression`
   (`panels.py`) suppresses Book Detail's per-frame slide repaint cost via a static-pixmap proxy —
   full mechanism, four live-found regressions and their fixes in **NOTES.md, "Book Detail slide
@@ -553,7 +488,7 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
   Tags-sourced opens** — this is the exact original report that started the whole investigation
   ("Book details panel opens slower in Stats"), now independently confirmed with real numbers by
   a test built to answer a different question. The earlier "jankier over the 84-book dummy tag"
-  observation (below) is superseded by this — it was never really about tag SIZE, it tracks
+  observation (TODO_ARCHIVE.md) is superseded by this — it was never really about tag SIZE, it tracks
   which PANEL Book Detail opened from.
   - A small cProfile-enabled diagnostic pass (27 opens, `FABULOR_BOOKDETAIL_PROFILE=1`) found
     Frosty/Opaque and Transparent are slow over Stats for two DIFFERENT reasons, not a
@@ -688,10 +623,7 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
   functional block. Small enough to fold into whatever next touches this file's keyboard
   handling, rather than warranting its own dedicated pass.
 
-### Cover/metadata scan gaps (batch logged 2026-09-17, need reproduction)
-- [2026-12-23, after 2026-12-30] **Delete `fabulorenv-conda/`** (the old conda venv, kept for
-  rollback) if the system-Python venv has caused no problems by then: `rm -rf fabulorenv-conda`.
-  Pryme's call; the rebuild itself is in TODO_ARCHIVE.md.
+### Cover test gap (logged 2026-09-17)
 - [2026-09-17] TEST, minor: add a deliberately corrupted image file as a book's cover and confirm
   the app handles it gracefully (no crash, some sane fallback) rather than assuming it does. Not a
   known bug — a gap in test coverage to close.
@@ -783,7 +715,7 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
   player reference, so chapter duration cannot reach `set_chapter_duration()` without either (a) a
   new signal path added to `PanelManager` (explicitly out of scope — "do not add a new signal
   path"), or (b) a forwarding call from `app.py`'s real chapter-change path
-  (`player.chapter_changed` → `_update_chapter_label_from_index`, app.py:483), which was out of
+  (`player.chapter_changed` → `_update_chapter_label_from_index`), which was out of
   scope for this pass ("app.py is not touched"). Whoever picks this up needs to either extend scope
   to app.py for one forwarding call, or get a different injection point approved first.
 
@@ -842,9 +774,6 @@ correctly — the contrast is what made these visible, so they are not regressio
 - Acceptable target per Pryme: does not have to be fully live, just not visibly stuck.
 
 ### Theme color/data
-- [2026-07-21] "Cover art based theme": hover should preview the cover-derived theme regardless
-  of the current Off/With pool/Exclusive mode (right-click-to-activate-from-Off half fixed
-  2026-09-17 — see TODO_ARCHIVE.md; not yet live-verified by Pryme)
 - [2026-06-19] Remove theme inheritance from "The Color Purple"
 
 ### Chapter list / library click
@@ -854,13 +783,13 @@ correctly — the contrast is what made these visible, so they are not regressio
 - [2026-07-21] `SUSPECT_MASKED_STASH` diagnostic marker has a false-positive gap (diagnostic-only)
 
 ### VT / seek / progress tracking
-- [2026-07-18] `closeEvent` can save near-zero progress on a SIGTERM race (narrow, not confirmed to matter)
 - [2026-12-28] LOW PRIORITY: nothing says that a file of a multi-file book is gone. The app picks up
   the change and plays on with the files that are left (see TODO_ARCHIVE.md, "VT missing-file
   handling"), so the book is a chapter shorter without a word. The 2026-09-17 design asked for a
   notice that stays up and names the skipped chapter; that part was never built.
   - Also: jumping to the deleted chapter in the 2-3 s before the change is picked up says "Error: File
     missing!" and unloads the book. The next scan brings it back with the files that are left.
+
 ### Seek-landing precision at chapter boundaries — GROUPED, deliberately not picked up piecemeal
 **Read [SEEK_CONSTANTS.md](SEEK_CONSTANTS.md) and NOTES.md's 2026-07-14
 `_PAUSED_SEEK_UNDERSHOOT_COMP` boundary-crossing-gate writeup FIRST, before touching any entry
@@ -955,10 +884,6 @@ isolation.
      begun at the tail end of this one.
   `FABULOR_BOOKDETAIL_PROFILE=1`/`FABULOR_PANEL_TIMING=1` (`panels.py`) are both still in the tree,
   off by default, ready to reuse for measuring either follow-up's actual impact once implemented.
-- [2026-07-31] ScrollHoverTracker.suspend() is the hook for mouse/keyboard highlight coexistence
-  — worth confirming the shipped Stats/Tags hover-pickup mechanism (`_pickup_cursor_anchor`/
-  `GridHoverTracker`, 2026-09-15) actually routes through `suspend()` as this entry predicted,
-  or used a different mechanism instead.
 - [2026-07-11] History tab delete-session animation — TEST FIRST, not a fix item. Worked on after
   `b20a1ff` (2026-08-12) unblocked it; not perfectly smooth, but Pryme judged it acceptable
   (2026-11-09). Re-check live when touching History; act only if it has regressed
@@ -972,13 +897,17 @@ isolation.
 - [2026-12-25] Mini player: fold the window to a small strip — feature, low priority, not started
 
 ### Misc UI polish
-- [2026-12-30] The scan banner's slides (fixed, live-tested; one gap not explained, other messages left as they are)
+- [2026-12-30] The scan banner: one gap in the slide not explained; other messages left as they are (Pryme)
 - [2026-07-30] In-app help section — the home for all reference material, incl. search operators
 - [2026-11-02] README screenshots from a legal demo library (LibriVox / public-domain covers)
 - [2026-07-03] Excluding the currently-playing book behaves differently for M4B vs VT — design decision
 
 ### Cleanup / process
-- [2026-06-25] Pre-release cleanup pass (remove Q-key shortcut, stray debug prints, check bundled SQLite version)
+- [2026-12-23, after 2026-12-30] **Delete `fabulorenv-conda/`** (the old conda venv, kept for
+  rollback) if the system-Python venv has caused no problems by then: `rm -rf fabulorenv-conda`.
+  Still there on 2026-12-30 (700 MB). Pryme's call; the rebuild itself is in TODO_ARCHIVE.md.
+- Dead settings-stylesheet rules (`QComboBox`, `QScrollArea`, `theme_selector_container`), still there 2026-12-30
+- [2026-06-25] Pre-release cleanup pass (remove Q-key shortcut, stray debug prints, require `pactl`, check bundled SQLite version)
 
 ### Big deferred architecture
 - [2026-07-14] Incremental `@Property` color animation instead of whole-theme stylesheet swap (40-80h, high risk)
@@ -987,15 +916,8 @@ isolation.
 
 ## Pending
 
-- **[2026-12-30] The scan banner's slides.** Reported by Pryme while testing the sound recovery. Branch
-  `fix/scan-banner-in-place`; passed the live test, except a cancel in the middle of the slide-in, which can't be
-  done by hand (a test covers it).
-  - **Cancelling:** "Scan cancelled." replaces the text of a banner already up; it was thrown below the
-    window and slid up again.
-  - **A Rescan's result** does the same over "Rescanning…".
-  - **Starting a Full scan:** the slide stalled 50-130 ms, because `_set_bg_suppressed` set the same
-    stylesheet again when the first book was read. Skipped now when the text is the same. Not explained: with Frosty on,
-    one of three runs still had a 76 ms gap.
+- **[2026-12-30] The scan banner: what's left.** The rest is fixed and merged (`1a4bfb7`, TODO_ARCHIVE.md).
+  - **Not explained:** with Frosty on, one of three Full scan starts still had a 76 ms gap in the slide.
   - **Left as they are (Pryme, 2026-12-30): other messages that slide a banner already up in again.**
     "Scan failed."; a scan started while an earlier message is up; "Looking for the moved book…" on each
     Play or Pause during that wait; "Error: File missing!" after it; "Failed to load" after "Reading the
@@ -1149,8 +1071,8 @@ isolation.
   `get_base_stylesheet`'s generated QSS string has grown, whether `setStyleSheet`'s repolish cost
   scales with total widget count (relevant given CLAUDE.md's "test at 10x library size" rule elsewhere
   in the codebase), and whether this cost is inherent to Qt's stylesheet engine at this app's window
-  complexity or genuinely regressed from a past baseline. `[SETSTYLE-PROBE]` is left in place
-  (WARNING-level, harmless) and can be reused directly for before/after comparisons.
+  complexity or genuinely regressed from a past baseline. `[SETSTYLE-PROBE]` is no longer in
+  the code (checked 2026-12-30); a new comparison needs it put back.
 
 - **[2026-07-28] OPEN — ~250ms full restyles during ordinary interaction; the earlier "fixed" claim
   was measured on an IDLE app.** `a41698c` genuinely fixed a 3/sec storm (a restyle wrongly placed
@@ -1186,6 +1108,8 @@ isolation.
   **Blocked on:** user's planned full pass over every theme (adding keys where current fallbacks
   don't look right) — doing the inheritance refactor before that pass would only have a partial
   picture of which keys actually need it. Revisit once that pass is done.
+  **2026-12-30:** the streak and library keys were finished for every theme on 2026-10-30 (SESSION.md). Whether that
+  completes the pass is Pryme's call.
 
 - **[2026-07-22] Investigate intermittent chapter-number flicker on backward seek to boundary — repros via
   both Prev key and chapter-list click; UI briefly shows previous chapter before correcting.
@@ -1223,26 +1147,6 @@ isolation.
   not affect app behavior, both real fixes are confirmed working via the same session's log. Full
   detail: NOTES.md, "Guard-masking bug ... and hover-preview confinement" entry, 2026-07-21.
 
-- **[2026-07-18] `closeEvent` can save a near-zero progress if SIGTERM/close lands between
-  `load_book` and the VT restore-seek landing — found via a 400-cycle cold-launch stress test,
-  narrow and not confirmed to matter in real usage.** Test: 5 VT + 5 M4B books, 40 cold launches
-  each (`entr -r` restart via touching `book_quotes.py`, ~2s between touches), cover-theme ON,
-  checking DB `progress` for corruption after every launch. Result: 398/400 clean; 2 anomalies, both
-  isolated single-event drops that then held perfectly stable for the rest of that book's 40-launch
-  batch (no repeating/systematic corruption). One (Colorless Tsukuru Tazaki, launch 24) was traced
-  to a burst of `seek_async` calls ~10.75s apart milliseconds apart — stray wheel-scroll input
-  landing on the progress slider during this interactive session, not an app bug. The other
-  (Austerlitz, launch 2) is real: the first Austerlitz launch's `load_book` fired but
-  `_restore_position` had not yet run when `entr` sent SIGTERM (~1.4s later) for the next cycle;
-  `closeEvent` (`app.py:3370`) unconditionally calls `_save_current_progress()` whenever
-  `current_file` is set, with no check for whether the VT restore-seek actually landed, so it saved
-  the just-loaded (~0) position over the real 10420.78s. **Caveat from the user, load-bearing:**
-  this test's rapid restart cadence doesn't reproduce the original bug's shape — the original issue
-  was progress restoring correctly in the GUI and then *later* dropping to zero, not a load
-  interrupted before restore ever ran. Real usage doesn't SIGTERM the app mid-book-load, so it's
-  unclear this narrow race is worth pursuing on its own. Not triaged as a priority; revisit only if
-  a similar shape shows up from real usage, not from stress-test cadence alone.
-
 - **[2026-07-13] Chapter-elapsed label reads ~1s short for up to `_CHAPTER_WALK_TOLERANCE` after
   crossing a chapter boundary (chapter-relative display only; absolute position is exact).**
   Surfaced (NOT caused) by the `_logical_pos` seek-drift fix — with absolute position now exact,
@@ -1269,17 +1173,16 @@ isolation.
 
 - **[2026-07-12] Chapter-slider load-time retrace: the flow-animation target and the actual
   restore seek disagree by `_CHAPTER_BOUNDARY_EPSILON` (0.35s).** Found while investigating the
-  compounding seek-drift bug (branch `fix/seek-drift-logical-position`, not yet merged) — this
+  compounding seek-drift bug (branch `fix/seek-drift-logical-position`, since merged) — this
   started as a hypothesis (originally called "Finding 5" on that branch) that the retrace was the
   same `_logical_pos`-fixable raw-`time_pos` residual as the drift bug, but that hypothesis was
   **disproven by live log data, not assumption**: every captured book-load restore-seek settles
   with zero residual (`_is_embedded_m4b` isn't set yet when `_restore_position`'s seek runs, so the
   paused-undershoot compensation never applies to it — separate quirk, not this bug). The REAL
-  cause, traced after that disproof: `_on_file_loaded_populate_chapters` (`app.py:1574`,
-  `_on_file_loaded_populate_chapters`) computes the CHAPTER SLIDER's flow-animation target with
+  cause, traced after that disproof: `_on_file_loaded_populate_chapters` (`app.py`) computes the CHAPTER SLIDER's flow-animation target with
   `_CHAPTER_BOUNDARY_EPSILON` (+0.35s) baked in unconditionally for every non-VT book
   (`seek_offset = 0.0 if VT else _CHAPTER_BOUNDARY_EPSILON`), while `_restore_position`'s actual
-  seek (`app.py:1665`, `seek_async(book_data.progress)`) deliberately omits any offset — per its
+  seek (`seek_async(book_data.progress)`) deliberately omits any offset — per its
   own comment, restore is not chapter navigation and has no boundary to clear. **The bug is that
   these two independently-computed values disagree, not that either is individually wrong for its
   own purpose** — the animation target assumes a chapter-navigation-style landing offset that the
@@ -1295,8 +1198,8 @@ isolation.
   this cited (`SEEK_DRIFT_MEASUREMENTS.md` on branch `fix/seek-drift-logical-position`) is a dead
   reference — that branch is already merged and deleted, and the file has no commit history
   anywhere in the repo (`git log --all -- SEEK_DRIFT_MEASUREMENTS.md` returns nothing; confirmed
-  via `git branch -a`). Re-derive from `app.py:1574` vs `app.py:1665` (the two line numbers cited
-  above) rather than looking for that file — see `SEEK_CONSTANTS.md`'s own "dead link" note on the
+  via `git branch -a`). Re-derive from `_on_file_loaded_populate_chapters` and `_restore_position` (both
+  still as described, checked 2026-12-30) rather than looking for that file — see `SEEK_CONSTANTS.md`'s own "dead link" note on the
   same file for the parallel case.** Part of the "Seek-landing precision at chapter boundaries"
   group (see that heading in the summary index).
 
@@ -1304,7 +1207,7 @@ isolation.
   embedded-M4B seek, not gated on chapter-boundary proximity. Still UNFIXED — a fix attempt was
   made and reverted 2026-07-14; read that writeup FIRST, it is not this entry's original framing.**
   Found while investigating the compounding seek-drift bug (branch `fix/seek-drift-logical-position`,
-  not yet merged). The constant's ORIGINAL purpose (CLAUDE.md, Session 3, 2026-06-13) was
+  since merged). The constant's ORIGINAL purpose (CLAUDE.md, Session 3, 2026-06-13) was
   chapter-boundary landing precision — Prev/Next skipping a chapter's first word, or paused
   Prev/Next re-resolving the chapter just left. But the actual gate in `seek_async`
   (`if self._is_embedded_m4b and self._cached_pause:`) checks only file format and pause state — no
@@ -1362,22 +1265,6 @@ isolation.
   "Undo / right-click notch (paused embedded)" checklist, which marks this as a known, accepted gap
   rather than a checklist failure. Part of the "Seek-landing precision at chapter boundaries" group.
 
-- **[2026-07-31] DESIGN: `ScrollHoverTracker.suspend()` is the coexistence hook for mouse vs.
-  keyboard highlighting.** `ui/hover_tracker.py` keeps the hovered row as explicit state
-  (`hovered_row`) rather than leaving it implicit in Qt's styling, and exposes `suspend(bool)` so
-  keyboard navigation can take ownership of the selection without a second highlight rendering.
-  Written for the eventual Stats/Tags keyboard nav, which has since shipped via a different
-  mechanism (`_pickup_cursor_anchor`/`GridHoverTracker`, 2026-09-15) — worth confirming whether
-  that mechanism actually routes through `suspend()` as this entry predicted, or supersedes it.
-
-  The Library-specific instance of this same problem (mouse resting over a row producing two
-  highlights during PageUp/PageDown, and `Alt+Enter` opening the mouse's book instead of the
-  keyboard-selected one) is now FIXED — see TODO_ARCHIVE.md, "[2026-09-08, FIXED 2026-09-18]
-  Library keyboard nav didn't yield to mouse hover during pagination." The remaining open question
-  here is narrower: whether `ScrollHoverTracker.suspend()` itself is the mechanism other panels
-  should converge on, or whether the poll-based design Stats/Library both ended up using instead
-  should be considered the standard going forward.
-
 - **[2026-07-10] DECIDE: PageUp/PageDown jump distance in the library list.** `52b7abb` fixed
   PageUp/PageDown/Home/End so the viewport actually follows the selection (they were never
   broken navigation-wise, just invisible — `setAutoScroll(False)` ate the native scroll-follow).
@@ -1429,21 +1316,23 @@ isolation.
   from `delete=False` to `delete=True`) is stale: that `ffmetadata`/`concat` tempfile mechanism in
   `_resolve_playlist` no longer exists, removed in `95ab53e` before this entry was even written.
   Remaining:
-  - Remove the `Q`-key quote-rotation shortcut (`app.py`, testing-only — already flagged inline as
+  - Remove the `Q`-key quote-rotation shortcut (`app.py` and `shortcuts.py`, testing-only — already flagged inline as
     `# TODO: remove before release — testing only`).
   - Remove stray debug `print()`/timing instrumentation left in `player.py` (`[load_book]`,
     `[VT-DESYNC]`, metadata-extraction-error, af-command-error) — the original sub-item named
     `_close_session`/`_on_file_ready`/`_on_book_selected_from_library` specifically, but session-close
     logic has since moved into `SessionRecorder.close()`, so those exact function names are gone;
     the underlying ask (strip leftover debug prints before release) still applies to what's there now.
+    Checked 2026-12-30: those four in `player.py`, four more in `session_recorder.py` (`[open_session]`,
+    `[pause_session]`, `[close_session]` twice), and an icon warning in `ui_helpers.py`.
   - **[2026-12-29] List `pactl` as a runtime dependency of the Linux package** (`pulseaudio-utils`):
     `audio_output.py` runs it, and without it a frozen book can't get its sound back.
   - **[2026-10-30] Check the shipped build's SQLite is not 3.51.0 or 3.51.1.** Those versions
     deadlock when one thread opens a connection to a WAL database while another closes one
     (lock-order bug in the unix VFS, fixed in 3.51.2). `db.py` opens and closes a connection per
     query from both the main thread and the playlist resolver, so a build carrying them can hang at
-    startup at random. Seen once on the dev machine (2026-10-30 19:41; see CLAUDE.md's TEMPORARY
-    conda section). A packaged build ships the build Python's `libsqlite3`, so check
+    startup at random. Seen once on the dev machine (2026-10-30 19:41; see CLAUDE.md,
+    "Running the app"). A packaged build ships the build Python's `libsqlite3`, so check
     `python -c "import sqlite3; print(sqlite3.sqlite_version)"` in the build environment.
   See NOTES.md "Cleanup Deferrals — Pre-existing, Deliberate" (~line 2108) for original context.
 
@@ -1478,7 +1367,7 @@ isolation.
 - **[RANK-2, 2026-07-14] Close the P1↔P2 race precondition structurally (insurance, not a live-bug
   fix) — deferred, deliberately separate from the RANK-1 theme-apply fix.** The structural hazard:
   a Qt-queued writer (`_vt_restore_pending`, written via the `book_ready`→`_on_file_ready`
-  QueuedConnection at `app.py:389`) racing an mpv-thread reader (`_on_file_loaded`'s read of it),
+  QueuedConnection in `app.py`) racing an mpv-thread reader (`_on_file_loaded`'s read of it),
   exposed whenever ANY ~100ms+ synchronous main-thread op starves the Qt queue in that window. Today
   the only such op is theme-apply (fixed narrowly by RANK-1), but the pattern re-opens for the next
   heavy sync op anyone adds later (a heavier chapter populate, a sync DB migration, etc.). Feasibility
