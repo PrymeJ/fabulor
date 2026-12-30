@@ -13,6 +13,7 @@ pytestmark = pytest.mark.skipif(ctypes.util.find_library("mpv") is None,
                                 reason="libmpv not installed")
 
 TEXT = "Can't read this file."
+PASSED = "There was a file that couldn't be read."
 DAMAGED = ["unreadable_zeros_single_wait", "unreadable_empty_single_wait",
            "unreadable_tail_single_play", "unreadable_zeros_last_play",
            "unreadable_empty_last_wait", "unreadable_zeros_playing_play",
@@ -121,7 +122,7 @@ def test_playback_carries_on_after_a_skip_past_the_bad_file(runs, scenario):
     assert r["stopped"]["file"] == 1 and r["after"]["file"] == 2
     assert not r["after"]["paused"] and r["advanced"] > 0.5
     assert r["after"]["counting"] and not r["after"]["icon_play"]
-    assert r["after"]["banner"] == TEXT, "it stays until it is dismissed"
+    assert r["after"]["banner"] == PASSED, "it stays until it is dismissed"
 
 
 def test_the_banner_stays_until_dismissed_and_comes_back_after_another(runs):
@@ -169,6 +170,7 @@ def test_skipping_around_files_that_do_not_open(runs, scenario):
     assert r["events"] == []
     steps = r["log"]
     assert len(steps) == len(WALKS[scenario])
+    seen = False
     for (step, s), (file, pos, state) in zip(steps, WALKS[scenario]):
         where = f"{step}: {s}"
         assert s["file"] == file and not s["seeking"], where
@@ -180,6 +182,11 @@ def test_skipping_around_files_that_do_not_open(runs, scenario):
         assert s["paused"] is (state != "plays") and s["counting"] is (state == "plays"), where
         if state == "plays" and "advanced" in s:
             assert s["advanced"] > 0.4, where
+        seen = seen or state == "stopped"
+        assert s["banner"] == (TEXT if state == "stopped" else PASSED if seen else None), where
+        if seen and "fits" in s:
+            assert s["fits"] and s["close"], where
         if state == "stopped":
-            assert s["banner"] == TEXT, where
             assert s["chapter"] == f"{int((s['pos'] + 0.5) // 99.8) + 1:02}", where
+    at_open = WALKS[scenario][0][2] == "stopped"         # up before the slides were counted
+    assert r["slides"] == int(seen and not at_open), "one slide-in: the text changes in place"

@@ -3110,7 +3110,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
     def unreadable_banner_up(self):
         return (self.unreadable_file.due and self.status_banner.isVisible()
                 and not self._banner_sliding_out
-                and self.status_label.text() == unreadable_file.TEXT)
+                and self.status_label.text() in unreadable_file.TEXTS)
 
     def unreadable_show_banner(self, text):
         self._update_status_banner_ui(text=text, show_banner=True, show_cancel=False)
@@ -3118,9 +3118,14 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         self.eof_close_btn.setEnabled(True)
         self.eof_close_btn.show()
 
+    def unreadable_change_banner(self, text):
+        """The banner is up: only its text changes, with no slide and the ✕ left as it is."""
+        if self.status_label.text() != text:
+            self.status_label.setText(text)
+
     def unreadable_hide_banner(self):
         if (self.status_banner.isVisible() and not self._banner_sliding_out
-                and self.status_label.text() == unreadable_file.TEXT):    # not another message
+                and self.status_label.text() in unreadable_file.TEXTS):    # not another message
             self._unreadable_banner_ending = True
             try:
                 self._dismiss_status_banner()

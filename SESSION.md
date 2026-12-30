@@ -10,6 +10,8 @@ open, until one opens. NOTES.md, 2026-12-30.
 - **Also needed:** Next and Previous count from the file that failed, or two bad files in a row could never be
   passed. A bad first file no longer keeps a book from opening whose position is in another file.
 - **Undo into a bad file** shows the banner and leaves the position where it was before the Undo.
+- **The banner's text** (after Pryme's live test): "Can't read this file." only while stopped at it. Past it, the text
+  changes in place to "There was a file that couldn't be read."; there is no room for the file's name.
 - **Healthy books:** the same walks (Next, Previous, list, progress bar, skips over file boundaries, Undo; playing and
   paused) on the code before and after gave the same files and chapters, positions within 0.1 s while playing.
 - **Tests:** `tests/test_vt_failed_file.py`, and twelve walks in `tests/test_realapp_unreadable.py`. On the code

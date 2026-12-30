@@ -3340,6 +3340,9 @@ def main():
             wait_until(still, 8)
             settle(1.2)
 
+        slides = []
+        real_slide = mw._slide_banner_in
+        mw._slide_banner_in = lambda: (slides.append(1), real_slide())
         rest()
         log = [["open", state()]]
         if how == "play":
@@ -3379,10 +3382,14 @@ def main():
             rest()
             s = state()
             s["advanced"] = moving()
+            label = mw.status_label
+            s["fits"] = (label.fontMetrics().horizontalAdvance(label.text()) <= label.width()
+                         and label.height() < 2 * label.fontMetrics().height())
+            s["close"] = mw.eof_close_btn.isVisible()
             log.append([step, s])
         with db._get_conn() as conn:
             out["events"] = [r[0] for r in conn.execute("SELECT event_type FROM book_events")]
-        out["log"] = log
+        out["log"], out["slides"] = log, len(slides)
         mw.close()
 
     print("RESULT " + json.dumps(out), flush=True)

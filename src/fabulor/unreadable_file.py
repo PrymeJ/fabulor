@@ -13,7 +13,9 @@ import logging
 
 logger = logging.getLogger(__name__)
 
-TEXT = "Can't read this file."
+TEXT = "Can't read this file."                              # while stopped at it
+TEXT_PASSED = "There was a file that couldn't be read."     # once past it: "this" would be wrong
+TEXTS = (TEXT, TEXT_PASSED)
 
 # mpv's own words (mpv_error_string) for a file it can't open or play.
 MPV_REASONS = ("unrecognized file format", "no audio or video data played", "loading failed")
@@ -30,6 +32,8 @@ class UnreadableFileNotice:
         self._due = False            # the banner is wanted, on screen or waiting for its turn
         self._stopped_at = None      # (file index, position): carry on once a seek leaves it
         self._dead = False           # the file didn't open: mpv has none
+        self._bad = (None, 0.0)      # (file index, position) of the last stop
+        self._passed = False         # playback is somewhere else since, or the file opens again
         self._ticks = 0
         self._question = None        # "is mpv at an end?", asked and not answered yet
 
@@ -76,10 +80,24 @@ class UnreadableFileNotice:
             self._look_for_a_stop()
         else:
             self._ticks, self._question = 0, None
-        if self._due and not self._host.unreadable_banner_up() \
-                and self._host.audio_banner_blocked_by() is None \
+        if not self._due:
+            return
+        self._look_if_passed()
+        text = TEXT_PASSED if self._passed else TEXT
+        if self._host.unreadable_banner_up():
+            self._host.unreadable_change_banner(text)
+        elif self._host.audio_banner_blocked_by() is None \
                 and self._host.audio_banner_text() is None:
-            self._host.unreadable_show_banner(TEXT)
+            self._host.unreadable_show_banner(text)
+
+    def _look_if_passed(self):
+        p = self._player
+        if self._passed or not (p.settled and p.position_known
+                                and self._host.unreadable_may_judge()):
+            return
+        index, pos = self._bad
+        self._passed = (self._dead or p._current_vt_index != index
+                        or abs((p.time_pos or 0.0) - pos) > _MOVED_S)
 
     def _forget(self):
         self._book_id = self._stopped_at = None
@@ -92,7 +110,9 @@ class UnreadableFileNotice:
         self._ticks, self._question = 0, None
         self._book_id = self._host._current_book_id()
         self._due = True
-        self._stopped_at = (p._current_vt_index, p.time_pos or 0.0) if playing else None
+        self._bad = (p._current_vt_index, p.time_pos or 0.0)
+        self._passed = False
+        self._stopped_at = self._bad if playing else None
         logger.warning(f"[UNREADABLE] book_id={self._book_id} file={p._current_vt_index} "
                        f"pos={p.time_pos}: {why}")
         self._host.unreadable_stopped()
@@ -111,6 +131,7 @@ class UnreadableFileNotice:
         if at_end is not None:
             self._ticks = self._ticks + 1 if at_end else 0
         if self._ticks >= _STOPPED_TICKS:
+            self._dead = False
             self._stop("mpv stopped before the file's end", True)
 
     def _mpv_at_end(self):
