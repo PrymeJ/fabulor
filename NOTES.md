@@ -1,3 +1,35 @@
+## 2026-12-30 — Sound recovery: the banner that stopped showing, and a dead stream taken for sound
+
+Pryme's live test of `b733f34`. Three faults, all from that session's log.
+
+**1. The banner never showed again after a few cancelled Full scans.** Reproduced in the real window
+(`sound_banner_scans` in `tests/realapp_driver.py`). A cancelled Full scan reloads the cover. With a panel
+open (Settings, where the scan is started) `_apply_main_cover` doesn't apply its theme but leaves it in
+`_pending_cover_pixmap`, and only a Library close or a book switch picks it up. The banner's check
+counted that as "a theme fade is coming", so it was held back until then: here, until the restart.
+Fix: it isn't a reason any more. In a book switch, the case it was meant for, the switch's own state
+covers the same time. The cover theme itself still waits for the next Library close, as before.
+
+**2. "Sound is back" from a dead stream.** Any change of mpv's position counted as movement, three in a
+row as playback. A dead stream isn't still: it takes one buffer in one tick (up to 0.65 s), then trembles by
+less than 0.002 s, with a rare step of 0.04 s. Three trembles upwards came at 06:03:33, 06:04:33
+and 06:04:40, and each reset the count of tries, so it could have gone on for ever. The same trembling
+delayed noticing a freeze (up to 8 s instead of 2). `FreezeDetector` now measures from the last position that was at
+least 0.05 s away, and needs five moving ticks. Replayed over the whole log: every real return is still
+recognised, 0.4 s later, and none of the false ones. The sequences are in the tests.
+
+**3. "The seek hasn't landed: again" every 3 s after GAVE UP.** mpv was stuck opening its output, so
+nothing landed until it dropped the book 18 s later. Asking again exists for a file mpv loaded twice, where one more
+seek is enough. Now twice per seek, then one line saying so.
+
+**Logged now:** the banner shown, hidden (why), and what holds a due one back; and every media
+command from outside (`[MEDIA]`), which the log lacked when a pause had to be explained.
+
+**The pause after a service restart with Bluetooth earbuds isn't Fabulor's.** The recovery had started
+playback and nothing in Fabulor pauses after it. The earbuds lost their connection each time
+(bluetoothd and the kernel log show them reconnecting), and WirePlumber pauses the media players of an output that
+disappears (`linking/mpris-pause.lua`, on here). Not proven for those two pauses, since the command wasn't logged.
+
 ## 2026-12-30 — No sound output: the book stays open on mpv's silent output
 
 Second version of the sound recovery (first: the 2026-12-29 entry below, whose root causes still
@@ -41,12 +73,12 @@ repeat; its cause is unknown. Seeks on a multi-file book, an M4B and an MP3, dro
 and paused, with Undo, all landed where they were asked to.
 
 **Found on the way**
-- An output that went away while the book was paused took 4.4 s to notice after Play, because mpv's
-  position jitters before it stands still. Every Play now runs one check of its own. If the
+- An output that went away while the book was paused took 4.4 s to notice after Play, because the
+  position's jitter counted as movement (fixed, entry above). Every Play now runs one check of its own. If the
   output is back by then (a quick restart), the check can't tell, and the standing position still has to
   show it.
 - mpv can load a reopened file twice, when its first load was already queued as the output failed. The
-  second one starts at 0 and the seek is lost: `retry_seek` asks again after 3 s.
+  second one starts at 0 and the seek is lost: `retry_seek` asks again after 3 s, twice at most.
 - Right after WirePlumber starts, the first return to pulse can fail. The second try works.
 
 **Limits**

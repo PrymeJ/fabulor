@@ -965,6 +965,7 @@ isolation.
 - [2026-12-25] Mini player: fold the window to a small strip — feature, low priority, not started
 
 ### Misc UI polish
+- [2026-12-30] Cancelling a scan: the banner's animation isn't smooth (`main` too)
 - [2026-07-30] In-app help section — the home for all reference material, incl. search operators
 - [2026-11-02] README screenshots from a legal demo library (LibriVox / public-domain covers)
 - [2026-07-03] Excluding the currently-playing book behaves differently for M4B vs VT — design decision
@@ -978,6 +979,17 @@ isolation.
 - [2026-07-14] App-start flow-animation baseline roughness (Regime A) — standalone ~70ms hitch
 
 ## Pending
+
+- **[2026-12-30] Cancelling a scan: the banner's animation isn't smooth.** Reported by Pryme while
+  testing the sound recovery; `main` (`ef78b99`) does the same, measured on both with a Full scan of
+  400 small books cancelled 4 times (offscreen, so the times read high). Two causes:
+  - `_on_cancel_scan_clicked` shows "Scan cancelled." with `show_banner=True`, so `_slide_banner_in`
+    throws a banner that is already up below the window's edge and slides it up again.
+  - While it slides, the cancelled scan's finish work (`_on_scan_finished`: library, stats, tags,
+    cover) blocks the main thread: one or two stalls of 40-80 ms in a 220 ms slide, the banner
+    standing about 14 px up and then jumping.
+  A likely fix, not tried: change only the text when the banner is already up. Not part of the sound
+  recovery's branch.
 
 - **[2026-12-25] Mini player — feature, low priority, not started.** Pryme's idea: the full window
   isn't always needed. Fold it to a strip with the transport controls, the time and a small

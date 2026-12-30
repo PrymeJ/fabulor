@@ -3037,20 +3037,32 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             return text if text in audio_recovery.TEXTS else None
         return None
 
-    def audio_can_show_banner(self):
-        """Never over a flow animation, a theme fade or a sliding panel, nor in place of
-        another message."""
+    def audio_banner_blocked_by(self):
+        """What keeps the recovery's banner away just now, or None: never over a flow
+        animation, a theme fade or a sliding panel, nor in place of another message.
+
+        A cover theme waiting for a panel to close isn't on this list. Only a Library close
+        applies it, so one left by a cancelled Full scan blocked every later banner
+        (2026-12-30). In a book switch the checks below cover the same time."""
         if self.audio_banner_text() is not None:
-            return True                          # only its text changes
+            return None                          # only its text changes
         running = QAbstractAnimation.State.Running
         fade = getattr(self.theme_manager, "_fade_anim", None)
-        return not (self.status_banner.isVisible() or self._reveal_pending
-                    or self._switch.is_active or self._switch.file_ready_deferred
-                    or getattr(self, "_pending_cover_pixmap", None) is not None
-                    or self.progress_slider._flow_anim.state() == running
-                    or self.chapter_progress_slider._flow_anim.state() == running
-                    or (fade is not None and fade.state() == running)
-                    or self.panel_manager._any_panel_animating())
+        if self.status_banner.isVisible():
+            return f"another message ({self.status_label.text()!r})"
+        if self._reveal_pending:
+            return "the window not being shown yet"
+        if (self._switch.is_active or self._switch.file_ready_deferred
+                or self._switch.chaps_deferred):
+            return "a book switch"
+        if (self.progress_slider._flow_anim.state() == running
+                or self.chapter_progress_slider._flow_anim.state() == running):
+            return "a flow animation"
+        if fade is not None and fade.state() == running:
+            return "a theme fade"
+        if self.panel_manager._any_panel_animating():
+            return "a sliding panel"
+        return None
 
     def audio_show_banner(self, text):
         up = self.audio_banner_text() is not None
@@ -5854,6 +5866,8 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
     def _on_media_command(self, command):
         """An earbud tap or media key. The same methods as the buttons, except that an open panel
         stays open: the listener isn't necessarily looking at the window."""
+        logger.info(f"[MEDIA] {command!r}: playing={self._is_playing_for_media_controls()} "
+                    f"book={bool(self.current_file)}")
         if not self.current_file:
             return
         if command in ("next", "previous"):

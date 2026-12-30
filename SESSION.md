@@ -1,3 +1,18 @@
+## Session Summary — 2026-12-30 Session 2 — the sound banner shows again, and silence isn't taken for sound
+
+Branch `fix/audio-output-recovery`; **not live-tested yet, not merged**. From Pryme's live test and its log.
+
+- **Banner:** a Full scan cancelled in Settings kept every later sound banner away, until a Library
+  close. Reproduced in the real window and fixed.
+- **"Sound is back":** a dead stream's trembling position counted as playback and reset the count of
+  tries. It needs a full second of real movement now, and three failed tries really end it.
+- **Seeks:** one that doesn't land is asked again twice, not every 3 s for ever.
+- **Log:** each banner shown, hidden or held back, with the reason, and each media command from outside.
+- **Bluetooth:** the pause after a service restart comes from the earbuds disconnecting (WirePlumber pauses
+  the player), not from Fabulor. TESTING.md.
+- **Left for later:** the scan-cancel animation, the same on `main` (TODO.md).
+- Details: NOTES.md 2026-12-30.
+
 ## Session Summary — 2026-12-30 Session 1 — no sound output: no stall, and seeks count
 
 Branch `fix/audio-output-recovery`; **not live-tested yet, not merged**. Pryme's live test of the first

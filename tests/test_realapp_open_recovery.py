@@ -767,3 +767,13 @@ def test_the_sound_banner_stays_until_the_sound_is_back(tmp_path_factory):
     assert r["stayed"] == waiting and r["slides"] == ["in"], "Pause, Play, a pick, a quiet scan"
     assert r["other_message"] == "Scan cancelled." and r["returned"] and r["still"] == waiting
     assert r["gone"] and r["paused"] and not r["silent"]
+
+
+def test_the_sound_banner_shows_after_full_scans_were_cancelled(tmp_path_factory):
+    """Pryme, 2026-12-30: each cancelled Full scan left a cover theme waiting for a Library
+    close, and that kept every later banner away."""
+    r = _run("sound_banner_scans", tmp_path_factory)
+    assert r["first"] and r["cancelled"] == 3
+    assert r["cover_waits"], "the scenario no longer reproduces what blocked it"
+    assert r["returned"] and r["back"] and r["gone"]
+    assert r["again"] and r["paused"]

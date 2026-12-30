@@ -176,6 +176,13 @@ def test_with_no_sound_output_the_wish_decides(command, wanted, toggles):
     assert mw.calls == ([("toggle", False)] if toggles else [])
 
 
+def test_every_command_is_logged(caplog):
+    """So a pause that came from outside can be told from one of Fabulor's own."""
+    with caplog.at_level("INFO"):
+        _Window(pause=False)._on_media_command("pause")
+    assert "[MEDIA] 'pause': playing=True book=True" in caplog.messages
+
+
 def test_pause_at_the_end_of_a_book_does_not_restart_it():
     mw = _Window(pause=False)
     mw.player.eof_reached = True

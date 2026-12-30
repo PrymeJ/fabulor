@@ -4,8 +4,8 @@ Replaces the list of 2026-12-29: that version failed Pryme's live test on two po
 things at a load with no output, and a lost seek). Turn the **cover-art theme on** for all of it.
 
 Log: `grep AUDIO-RECOVERY ~/.local/state/fabulor/log/fabulor.log`. Every detection has a line with
-the position, `current-ao` and the action, and so has every seek made during a wait. **In normal use
-there should be none.**
+the position, `current-ao` and the action, and so has every seek made during a wait. Each banner that
+shows, hides or is due but held back has one too, with the reason. **In normal use there should be none.**
 
 "No output" below: `systemctl --user stop wireplumber`. "Back": `systemctl --user start wireplumber`.
 
@@ -26,6 +26,9 @@ there should be none.**
 - [ ] No output, press Play and at once Pause, before the banner is up: it doesn't show.
 - [ ] Banner up, then another message in its place (cancel a Rescan): the sound banner comes back once
       that message is gone. The same with the book paused.
+
+- [ ] No output while playing, banner up. In Settings start a Full scan and cancel it, three times. Close
+      Settings, Back: it plays. No output again: **the banner shows** (it didn't, 2026-12-30).
 
 **A seek during the wait wins** (each: playing and paused; single-file and multi-file book)
 - [ ] Playing, No output, wait for the banner, then seek with the progress bar, the chapter bar,
@@ -50,6 +53,16 @@ there should be none.**
       The timer itself runs on (left like that on purpose).
 - [ ] Suspend and resume, playing and paused.
 - [ ] Bluetooth headphones connected and disconnected while playing.
+      **With Bluetooth earbuds a service restart can leave the book paused. By all the log shows,
+      that is the earbuds disconnecting, not Fabulor.** The restart drops their connection a few seconds later, and
+      WirePlumber pauses a player whose output disappears (`linking.pause-playback`, on by default).
+      Press Play once they are back. In the log of 2026-12-30 the recovery played on both times, and the
+      pause came 2-9 s later, within 20 s of the earbuds reconnecting. That log couldn't show who asked for
+      it; now `grep MEDIA` does: `[MEDIA] 'pause'` came from outside, no such line means it didn't
+      (needs `FABULOR_LOG_LEVEL` at INFO or DEBUG).
+      Restarting PipeWire with the earbuds connected can also silence every app: YouTube too, with
+      Fabulor closed (Pryme, 2026-12-30). Disconnecting them brings the sound back. So use the wired
+      output or the speakers for the checks above.
 - [ ] Wired headphones unplugged and plugged in while playing.
 - [ ] An ordinary evening of listening, with seeks and book switches: no `[AUDIO-RECOVERY]` line.
 

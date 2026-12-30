@@ -229,6 +229,55 @@ def main():
         out["gone"] = wait_until(lambda: text() is None, 15)
         out["paused"], out["silent"] = bool(mw.player.pause), mw.player.silent
 
+    elif scenario == "sound_banner_scans":
+        # Full scans cancelled in the Settings panel during a wait; the sound comes back, then
+        # goes again while playing. Nothing here opens a real output.
+        from fabulor import audio_recovery as ar
+        from fabulor.player import Player
+        audio_output.check_output = lambda: audio_output.NO_OUTPUT
+        back, stands = [], []
+        Player.open_sound = lambda self: back.append(1)
+        Player.sound_open = property(lambda self: bool(back))
+        real_raw = Player.raw_position
+        Player.raw_position = property(lambda self: stands[0] if stands else real_raw.fget(self))
+        book = make_book("A - Book", 1, 400)
+        for i in range(60):
+            write_mp3(os.path.join(make_book(f"C - Filler {i:03}", 0, 0), "01.mp3"), 5)
+        ScannerWorker(str(db.db_path)).run_scan()
+        save_position(book, 30.0)
+        mw = start()
+        wait_until(lambda: mw._load_pos_known and mw.player.settled, 10)
+        settle(1)
+        text = lambda: mw.status_label.text() if mw.status_banner.isVisible() else None
+        mw.toggle_play_pause()
+        out["first"] = wait_until(lambda: text() == ar.TEXT_WAITING, 10)
+        mw.panel_manager._open_settings_flow()
+        settle(1.5)
+        ctl = mw.library_controller
+        out["cancelled"] = 0
+        for _ in range(3):
+            ctl.start_full_scan()
+            wait_until(lambda: mw.scanner.is_full_scan_running(), 5)
+            settle(0.05)
+            ctl._on_cancel_scan_clicked()
+            out["cancelled"] += text() == "Scan cancelled."
+            wait_until(lambda: not mw.scanner.is_full_scan_running(), 10)
+            settle(0.6)
+        out["cover_waits"] = mw._pending_cover_pixmap is not None
+        out["returned"] = wait_until(lambda: text() == ar.TEXT_WAITING, 8)
+        mw.panel_manager.hide_all_panels()
+        settle(1)
+        audio_output.check_output = lambda: audio_output.READY
+        out["back"] = wait_until(lambda: not mw.player.pause and not mw.player.silent
+                                 and mw.audio_recovery.state == ar.IDLE, 15)
+        out["gone"] = wait_until(lambda: text() is None, 5)
+        settle(1)
+        back.clear()
+        audio_output.check_output = lambda: audio_output.NO_OUTPUT
+        stands.append(mw.player.raw_position)
+        out["again"] = wait_until(lambda: text() == ar.TEXT_WAITING, 10)
+        out["paused"] = bool(mw.player.pause)
+
     elif scenario == "mp3_long_seek":
         book = make_book("A - Single", 1, 240)
         ScannerWorker(str(db.db_path)).run_scan()

@@ -24,6 +24,7 @@ through Pause: its going away has to mean that and nothing else (Pryme, 2026-12-
 Driven by MainWindow's 200 ms tick. Every step logs one [AUDIO-RECOVERY] line.
 """
 import logging
+import re
 import threading
 import time
 from datetime import datetime
@@ -44,10 +45,16 @@ TEXTS = (TEXT_WAITING, TEXT_NO_SOUND)
 
 
 class FreezeDetector:
-    """Counts UI ticks, not seconds, so a suspend (or a blocked main thread) isn't a freeze."""
+    """Counts UI ticks, not seconds, so a suspend (or a blocked main thread) isn't a freeze.
 
-    FREEZE_TICKS = 10            # 2 s. In healthy playback the raw position never repeated once.
-    MOVING_TICKS = 3
+    A dead stream's position isn't perfectly still: it takes one buffer (up to 0.65 s, in one
+    tick), then jitters by under 0.002 s, with a rare step of 0.04. So each position is compared
+    with the last one that was clearly further on, and only several such ticks in a row are
+    playback (a tick at 0.5x is 0.1 s). Measured 2026-12-30, NOTES.md."""
+
+    FREEZE_TICKS = 10            # 2 s
+    MOVING_TICKS = 5             # 1 s; one still tick in between is let pass
+    _MIN_STEP_S = 0.05
     _MAX_STEP_S = 5.0            # further than 200 ms of playback at any speed: a seek
 
     def __init__(self):
@@ -60,15 +67,16 @@ class FreezeDetector:
         self.moved_at = None     # datetime of the last movement (or of the first look)
 
     def feed(self, raw):
-        if self._raw is None or raw != self._raw:
-            step = None if self._raw is None else raw - self._raw
-            self._moved = self._moved + 1 if step is not None and 0 < step < self._MAX_STEP_S else 0
-            self._still = 0
-            self.moved_at = datetime.now()
-            self._raw = raw
-        else:
-            self._still += 1
-            self._moved = 0
+        step = None if self._raw is None else raw - self._raw
+        if step is not None and abs(step) < self._MIN_STEP_S:
+            self._still += 1                 # measured from the same spot: slow drift adds up
+            if self._still > 1:
+                self._moved = 0
+            return
+        self._moved = self._moved + 1 if step is not None and 0 < step < self._MAX_STEP_S else 0
+        self._still = 0
+        self.moved_at = datetime.now()
+        self._raw = raw
 
     @property
     def frozen(self):
@@ -88,6 +96,7 @@ class AudioRecovery(QObject):
     SWITCH_S = 15.0              # for the real output to open
     UNSETTLED_S = 10.0           # a seek that takes longer than this no longer holds it up
     RESEEK_TICKS = 15            # 3 s: longer than an exact seek in a long VBR file takes
+    MAX_RESEEKS = 2              # an mpv that is stuck gets nothing out of more
     QUIET_TICKS = 2              # the theme fade starts just after the flow ends
 
     _checked = Signal(int, str)
@@ -104,6 +113,7 @@ class AudioRecovery(QObject):
         self._tries = self._checks = 0
         self._due = 0.0
         self._unsettled = 0          # ticks the seek under way has taken
+        self._reseeks = 0            # and how often it was asked again
         self._ready_at = None        # an output was found, but a seek or load is under way
         self._asked = False          # Play after giving up: try even if it can't be checked
         self._on_play = False        # the running check is Play's own, not a wait's
@@ -113,6 +123,7 @@ class AudioRecovery(QObject):
         self._banner_due = False     # and whether anyone is waiting to hear something
         self._shown = False          # it has been up in this wait: only _finish takes it down
         self._quiet = 0
+        self._blocked = None         # what keeps a due banner away, as last logged
         self._checked.connect(self._on_checked)
 
     # --- What the window tells it -----------------------------------------------------------
@@ -126,13 +137,14 @@ class AudioRecovery(QObject):
         self._player.load_undecided = True   # load_book is queued: a tick may come first
 
     def book_removed(self):
-        self._finish()
+        self._finish("the book was removed")
 
     def book_dropped(self, playing):
         """mpv unloaded the book because its output failed; it is being reopened silently."""
         self._log(f"DETECTED dropped book (playing={playing})")
         self._banner_due = self._banner_due or playing
         self._pause_session()
+        self._unsettled = self._reseeks = 0  # reopening it seeks afresh
         self.kind = SILENT
         if self.state in (SWITCHING, REOPENING):
             self._failed_try()               # the output went away again: that try is spent
@@ -149,12 +161,14 @@ class AudioRecovery(QObject):
             self._start_check()
         elif self.state == IDLE and not self._player.silent:
             # The output may have gone while the book was paused, which nothing reports. The
-            # position alone would take over 4 s to show it (mpv's jitters first).
+            # position alone would take over 2 s to show it.
             self._on_play = True
             self._start_check()
 
     def pause_pressed(self):
         """Paused before the banner came up: it doesn't need to. One already shown stays."""
+        if self._banner_due and self._text and not self._shown:
+            self._log("banner no longer due: paused before it came up")
         self._banner_due = self._shown
 
     # --- The tick ---------------------------------------------------------------------------
@@ -174,10 +188,17 @@ class AudioRecovery(QObject):
             self._begin_silent()
             return
         p = self._player
-        self._unsettled = 0 if p.settled else self._unsettled + 1
-        if self._unsettled >= self.RESEEK_TICKS:
-            self._unsettled = 0
-            p.retry_seek()
+        if p.settled:
+            self._unsettled = self._reseeks = 0
+        elif self._reseeks <= self.MAX_RESEEKS:
+            self._unsettled += 1
+            if self._unsettled >= self.RESEEK_TICKS:
+                self._unsettled = 0
+                self._reseeks += 1
+                if self._reseeks <= self.MAX_RESEEKS:
+                    p.retry_seek()
+                else:
+                    self._log("the seek still hasn't landed: not asked again")
         if self.state == WAITING and self._clock() >= self._due:
             self._start_check()
         elif self.state == SWITCHING:
@@ -190,7 +211,7 @@ class AudioRecovery(QObject):
         self._player.end_silence()
         if not self._host.audio_wants_playing():
             self._log("sound output is back; the book stays paused")
-            self._finish()
+            self._finish("the sound output is back")
             return
         self._log("sound output is back: playing")
         self.kind, self.state, self._due = FROZEN, REOPENING, self._clock() + self.VERIFY_S
@@ -204,24 +225,24 @@ class AudioRecovery(QObject):
                 and (self._player.sound_open or not self._shown)):
             # A load found an output, or nothing was wrong in the first place. A banner that is
             # up waits until that output is really open.
-            self._finish()
+            self._finish("there is a sound output")
             return
         if not self._host.audio_should_be_moving():
             # Paused, loading, seeking, at the end... An output being reopened is let finish.
             self._detector.reset()
             if self.kind == FROZEN and self._host.audio_paused() and self.state != REOPENING:
                 if not self._shown:
-                    self._finish()           # the next Play detects it again
+                    self._finish("paused")   # the next Play detects it again
                 elif self.state == WAITING and self._clock() >= self._due:
                     self._start_check()      # the banner is up: find out if the sound is back
             elif self.state == REOPENING and self._clock() >= self._due:
-                self._finish()
+                self._finish("the output was reopened; nothing plays")
             return
         self._detector.feed(self._player.raw_position)
         if self._detector.moving:
             if self.kind == FROZEN:
                 self._log("sound is back")
-                self._finish()
+                self._finish("the sound is back")
         elif self.state == IDLE and self._detector.frozen:
             self._on_frozen()
         elif self.state == WAITING and self._clock() >= self._due:
@@ -252,11 +273,18 @@ class AudioRecovery(QObject):
     def _tick_banner(self):
         wanted = self._text if self._banner_due else None
         if wanted is None or self._host.audio_banner_text() == wanted:
-            self._quiet = 0
+            self._quiet, self._blocked = 0, None
             return
-        self._quiet = self._quiet + 1 if self._host.audio_can_show_banner() else 0
+        blocked = self._host.audio_banner_blocked_by()
+        key = blocked and re.sub(r"\d+", "", blocked)      # a scan's counter isn't news
+        if key != self._blocked:
+            self._blocked = key
+            if blocked:
+                self._log(f"banner due, held back by {blocked}")
+        self._quiet = 0 if blocked else self._quiet + 1
         if self._quiet >= self.QUIET_TICKS:
             self._quiet = 0
+            self._log(f"banner shown: {wanted!r}")
             self._shown = True
             self._host.audio_show_banner(wanted)
 
@@ -354,11 +382,16 @@ class AudioRecovery(QObject):
         self._asked = self._on_play = self._session_paused = False
         self._detector.reset()
 
-    def _finish(self):
+    def _finish(self, why):
         """Over: the sound is back, or there is no book."""
+        if self._host.audio_banner_text() is not None:
+            self._log(f"banner hidden: {why}")
+        elif self._shown:
+            self._log(f"banner over while another message was up: {why}")
         resume = self._session_paused and self._detector.moving
         self._stop()
         self._text, self._banner_due, self._shown = None, False, False
+        self._quiet, self._blocked = 0, None
         self._host.audio_hide_banner()
         if resume:
             self._host.audio_resume_session()

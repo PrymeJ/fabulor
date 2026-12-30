@@ -157,9 +157,46 @@ def test_a_seek_in_a_frozen_book_is_not_movement():
     for raw in (10.0, 400.0, 20.0, 900.0, 1200.0):
         d.feed(raw)
     assert not d.moving
-    for raw in (1200.2, 1200.4, 1200.6):
+    for raw in (1200.2, 1200.4, 1200.6, 1200.8, 1201.0):
+        assert not d.moving
         d.feed(raw)
     assert d.moving
+
+
+# Steps of the position per 200 ms tick, in ms, right after a reopen, from Pryme's log of
+# 2026-12-30 (at 1.5x). The dead ones are silent streams the old test (any change is movement,
+# three in a row) called "sound is back".
+DEAD = {
+    "06:01:36": "0 -.1 0 0 0 .1 -.1 .1 0 -.2 .1 -.1 .1 0 0 -.1 0 .1 -.1 0 0 0 0 0 0",
+    "06:03:31": ".1 0 -.1 .1 .01 .01 0 .01 0 .1 -.1 0 0 .1 0 0 0 -.1 .2 -.1 0 0 0 0 0 0",
+    "06:03:38": "0 0 0 0 0 0 0 0 .1 0 36.1 0 0 0 0 0 0 0 -.1 -.1 .1 0 0 0 38.5",
+    "06:04:27": "40 -.2 0 .1 0 -.1 1.5 -1.4 0 0 .1 -.1 -.1 .01 .01 .01 .1 -.1 0 .1 -.1 .1 -.1",
+    "one buffer": "650 -.3 .1 .01 .01 .01 -.1 0 .1 0 0 .01 .01 .01 0 0"}
+ALIVE = {
+    "05:59:24": "372.8 448 298.6 298.6 448 298.6 373.4 298.7",
+    "06:03:07": "224.1 373.5 298.5 373.4 298.7 373.3 373.3 298.8",
+    "0.5x": "100 75 125 100 100 100",
+    "a late start and one empty tick": "0 0 75 300 0 300 300 300"}
+
+
+def _replay(steps):
+    d, raw, seen = FreezeDetector(), 2272.8, set()
+    d.feed(raw)
+    for step in steps.split():
+        raw += float(step) / 1000
+        d.feed(raw)
+        seen |= {name for name in ("moving", "frozen") if getattr(d, name)}
+    return seen
+
+
+@pytest.mark.parametrize("when", DEAD)
+def test_a_dead_streams_jitter_is_a_freeze_and_not_playback(when):
+    assert _replay(DEAD[when]) == {"frozen"}
+
+
+@pytest.mark.parametrize("when", ALIVE)
+def test_real_playback_is_recognised(when):
+    assert _replay(ALIVE[when]) == {"moving"}
 
 
 # --- AudioRecovery ----------------------------------------------------------------------------
@@ -177,6 +214,8 @@ class Rig:
         self.opens = True                    # does going back to the real output work?
         self.reopened, self.switched, self.reseeks, self.did = 0, 0, 0, []
         self.banner, self.shown, self.free, self.session = None, [], True, playing
+        self.jitter = False                  # a dead stream's position trembles
+        self.blocker = "a flow animation"    # while not free
         self.rec = AudioRecovery(self, self, check=self._answer, clock=lambda: self.t)
 
     def _answer(self, token, done):
@@ -217,7 +256,7 @@ class Rig:
     def audio_resume_session(self): self.session = True
     def audio_gave_up(self): self.wants = False
     def audio_banner_text(self): return self.banner
-    def audio_can_show_banner(self): return self.free
+    def audio_banner_blocked_by(self): return None if self.free else self.blocker
     def audio_show_banner(self, text): self.banner = text; self.shown.append(text)
     def audio_hide_banner(self): self.banner = None
 
@@ -226,6 +265,8 @@ class Rig:
             self.t += 0.2
             if self.moving and not self.paused:
                 self.raw += self.step
+            elif self.jitter and not self.paused:
+                self.raw += 0.0004 if round(self.t * 5) % 7 else -0.0024
             self.rec.tick()
             assert self.paused or self.ao != "null", "unpaused on the silent output"
             assert not (self.session and self.silent), "listening to silence"
@@ -503,6 +544,73 @@ def test_frozen_three_times_gives_up_in_silence():
     r.run(120)
     assert r.reopened == 3 and r.rec.state == ar.GAVE_UP
     assert r.silent and r.banner == ar.TEXT_NO_SOUND
+
+
+def test_a_trembling_dead_stream_uses_the_tries_up_too():
+    """It counted as "sound is back" each time, so the count started again: no end to it."""
+    r = Rig()
+    r.on_reopen, r.jitter = lambda: None, True
+    r.freeze()
+    r.run(120)
+    assert r.reopened == 3 and r.rec.state == ar.GAVE_UP and r.banner == ar.TEXT_NO_SOUND
+    assert not r.session
+
+
+def test_a_seek_that_never_lands_isnt_asked_again_for_ever(caplog):
+    r = Rig(NO_OUTPUT)
+    r.freeze()
+    r.run(5)
+    r.settled, r.rec.state = False, ar.GAVE_UP
+    r.run(60)
+    assert r.reseeks == AudioRecovery.MAX_RESEEKS == 2
+    assert sum("not asked again" in m for m in caplog.messages) == 1
+    r.settled = True
+    r.run(1)
+    r.settled = False                        # another seek gets its own two
+    r.run(60)
+    assert r.reseeks == 4
+    r.drop()                                 # and so does a book that is opened again
+    r.run(60)
+    assert r.reseeks == 6
+
+
+def _banner_lines(caplog):
+    return [m.split("| ")[1] for m in caplog.messages if "banner" in m]
+
+
+def test_the_banner_and_what_holds_it_back_are_logged_once_each(caplog):
+    r = Rig(NO_OUTPUT)
+    r.free = False
+    r.freeze()
+    r.run(5)
+    r.blocker = "another message ('Loading library... (1/62)')"
+    r.run(1)
+    r.blocker = "another message ('Loading library... (9/62)')"
+    r.run(1)
+    r.free = True
+    r.run(5)
+    r.answers = [READY]
+    r.run(7)
+    assert _banner_lines(caplog) == [
+        "banner due, held back by a flow animation",
+        "banner due, held back by another message ('Loading library... (1/62)')",
+        f"banner shown: {ar.TEXT_WAITING!r}",
+        "banner hidden: the sound is back"]
+
+
+def test_a_banner_that_isnt_needed_any_more_is_logged_too(caplog):
+    r = Rig(NO_OUTPUT)
+    r.free = False
+    r.freeze()
+    r.run(5)
+    r.press_pause()
+    assert _banner_lines(caplog)[-1] == "banner no longer due: paused before it came up"
+    r.play()
+    r.free = True
+    r.run(2)
+    r.banner, r.free, r.answers = None, False, [READY]   # another message has its place
+    r.run(7)
+    assert _banner_lines(caplog)[-1].startswith("banner over while another message was up")
 
 
 def test_without_pactl_only_play_opens_an_output():
@@ -984,23 +1092,26 @@ def test_the_real_play_starts_when_the_sound_is_back():
     mw.session_recorder.open.assert_called_once()
 
 
-@pytest.mark.parametrize("busy", [None, "flow", "chapter", "fade", "pending", "switch", "panel",
-                                  "another message"])
-def test_the_banner_never_covers_an_animation_or_another_message(busy):
+@pytest.mark.parametrize("busy, named", [
+    (None, None), ("flow", "a flow animation"), ("chapter", "a flow animation"),
+    ("fade", "a theme fade"), ("switch", "a book switch"), ("drain", "a book switch"),
+    ("panel", "a sliding panel"), ("another message", "another message ('Marked as finished.')"),
+    ("pending", None)])      # a cancelled Full scan leaves this until the next Library close
+def test_what_the_banner_never_covers(busy, named):
     from PySide6.QtCore import QAbstractAnimation
     anim = lambda on: SimpleNamespace(state=lambda: (
         QAbstractAnimation.State.Running if on else QAbstractAnimation.State.Stopped))
-    mw = window("audio_can_show_banner", "audio_banner_text")
+    mw = window("audio_banner_blocked_by", "audio_banner_text")
     mw.status_banner.isVisible.return_value = busy == "another message"
     mw.status_label.text.return_value, mw._banner_sliding_out = "Marked as finished.", False
     mw._reveal_pending = mw._switch.file_ready_deferred = False
-    mw._switch.is_active = busy == "switch"
+    mw._switch.is_active, mw._switch.chaps_deferred = busy == "switch", busy == "drain"
     mw._pending_cover_pixmap = object() if busy == "pending" else None
     mw.progress_slider._flow_anim = anim(busy == "flow")
     mw.chapter_progress_slider._flow_anim = anim(busy == "chapter")
     mw.theme_manager._fade_anim = anim(busy == "fade")
     mw.panel_manager._any_panel_animating.return_value = busy == "panel"
-    assert mw.audio_can_show_banner() is (busy is None)
+    assert mw.audio_banner_blocked_by() == named
 
 
 @pytest.mark.parametrize("change, left, sliding", [
