@@ -578,6 +578,13 @@ See SEEK_CONSTANTS.md for the full interaction map between seek-related constant
 ### DO NOT let a VT cross-file seek reach `os.path.getsize` for a target file that may not exist — check `os.path.exists` first, never a try/except
 `seek_async`'s VT same-file branch calls `os.path.getsize(target_file['file_path'])` as part of the MP3-stop-and-load size-threshold test, AFTER `is_seeking`/`_seek_target`/`_logical_pos` are already set. If the VT file is missing from disk (deleted/moved/renamed), `os.path.getsize` raises `FileNotFoundError` mid-seek, stranding those three fields with no settle ever able to arrive — Qt's own default uncaught-exception handling for Python slots prevents a full crash, but nothing recovers the stranded state (found live 2026-07-14, immediately after the Part 1 guard above landed — Part 1's guard removed what used to be an ACCIDENTAL self-healing path for this exact strand, since the pre-guard unconditional `_on_vt_file_switched` clear used to mask it). Fixed via `os.path.exists(target_file['file_path'])` checked BEFORE `os.path.getsize` is ever reached — a pre-check, not a try/except; a try/except would still let the exception get raised and unwind, just caught one frame closer, which is strictly weaker than never raising it at all. On a missing file, `Player._abandon_seek_missing_file()` resets `_is_seeking`/`_seek_target`/`_logical_pos`/`_last_raw_global`/`_just_settled` (the exact same field set the `_on_end_file` ERROR-path reset above uses — mirror that shape, don't reinvent it), emits `self.load_failed.emit("File missing.")`, and `seek_async` returns without issuing any seek command. `_on_load_failed` (`app.py`) routes `"File missing."` through the same `_mark_book_missing(self.current_file)` call the `"no audio files in folder"` reason already used — **this uses `is_missing`, NOT `is_excluded`** (a literal-but-wrong instruction during this fix's planning named `is_excluded`; using it would reintroduce the "ping-pong bug" the "Soft-delete flags" section documents — see that section for why `is_missing` is the only correct flag for a confirmed-gone file). `_mark_book_missing` → `_on_book_removed` was reused entirely as-is; neither was modified. Live-confirmed by the user against the real repro (deleted VT file, Doctor Zhivago): banner shows, book unloads, a manual rescan correctly revives the book with the still-missing files excluded. A second missing-file scenario the user tried produced a sequence they weren't fully certain of — flagged as open, not a confirmed bug; do not change this behavior without a clearer repro from the user. A richer design (a sticky banner offering "remove from library" vs. "rebuild/resync the VT timeline around the gap and keep playing") was explicitly deferred — see TODO.md. Full detail in NOTES.md ("VT missing-file exception strands seek state — FIXED and live-verified", 2026-07-14).
 
+### `Player._vt_failed_at` is set only by a file that failed to open; healthy playback must never see it
+From a multi-file book's file failing to open until one opens (added 2026-12-30). While it is set the position is
+fixed, late samples are dropped, a seek into that file opens it, and Next/Previous count from it. Any new code
+on the VT seek path that reads it must do exactly what it did before when it is None. New code that seeks within the
+current VT file must check it: that file isn't open. Pinned by `tests/test_vt_failed_file.py` and the
+`skip_*` walks in `tests/test_realapp_unreadable.py` (two of them healthy books).
+
 ### DO NOT let `_advance_or_finish`'s unpause clear a pause it didn't set
 `_advance_or_finish` (player.py, called only from `_on_pause_test`'s near-EOF probe and
 `_on_end_file`'s `reason_int == 0` EOF branch — confirmed no other caller, no UI/user-driven path
@@ -705,6 +712,7 @@ edit to break it, not with its topic.**
 - DO NOT swap `get_book_count()` and `get_visible_book_count()` — they serve different purposes
 - Metadata-preservation guards in `upsert_book`/`upsert_books_batch`/`reparse_library` — one shared fact, three consequences
 - Never leave an unsettled or skipped book to "the next pass"
+- A file that couldn't be read says nothing about a known book: keep what is stored of it
 
 **`.claude/rules/stats-data.md`**: Stats queries, streaks and the streak grid cache. Loads with `db.py`, `ui/stats_panel.py`.
 
@@ -881,6 +889,7 @@ src/fabulor/
 ├── session_recorder.py       # SessionRecorder — session open/pause/resume/close, checkpoint, furthest-pos tracking
 ├── audio_output.py           # Is there a real sound output (pactl)? OutputCheck: the same on a thread. StuckWatch: frees mpv when opening an output hangs it. Never calls mpv
 ├── audio_recovery.py         # AudioRecovery: keeps the book on the silent output while there is none, and brings the sound back
+├── unreadable_file.py        # UnreadableFileNotice: playback stopped at a file that can't be read; its banner, and carrying on after a skip
 ├── sprint_ledger.py          # HeardLedger — audio heard before and during a Listening Sprint, for backward-seek compensation (pure, no Qt)
 ├── book_switch.py            # BookSwitchState — single authority for the book-switch transition lifecycle (phase, deadzone, pre-switch captures, deferred flags)
 ├── media_controls.py         # MediaControls: earbud gestures and media keys over MPRIS (QtDBus); started from main.py only

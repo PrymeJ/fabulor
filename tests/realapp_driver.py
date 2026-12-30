@@ -3137,6 +3137,286 @@ def main():
             out["advanced"] = (mw.player.time_pos or 0) - (first or 0)
         mw.close()
 
+    elif scenario.startswith("unreadable_"):
+        # unreadable_<how>_<where>_<action>: a file is damaged while the book plays.
+        #   how: zeros, tail (the last 45% zeroed), empty, none (a healthy control)
+        #   where: single, last (of 2), next (2 of 4, not open yet), playing (2 of 4, open)
+        _, how, where, action = scenario.split("_")
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        parts, bad, pos = {"single": (1, 1, 20.0), "last": (2, 2, 52.0), "next": (4, 2, 54.0),
+                           "playing": (4, 2, 65.0)}[where]
+        if how in ("tail", "none"):
+            pos = 24.0 if how == "tail" else 52.0
+        book = make_book("A - Book", parts, 60)
+        ScannerWorker(str(db.db_path)).run_scan()
+        length = db.get_book(book).duration
+        path = os.path.join(book, f"{bad:02}.mp3")
+        with open(path, "rb") as fh:
+            healthy = fh.read()
+        book_id = save_position(book, pos)
+        mw = start()
+        wait_until(lambda: mw._load_pos_known and mw.player.settled, 8)
+        QTest.mouseClick(mw.play_pause_button, Qt.LeftButton)
+        wait_playing(mw)
+        settle(1)
+        # Written in place, as a failing drive or a broken copy does: mpv has the file open.
+        with open(path, "r+b") as fh:
+            if how == "zeros":
+                fh.write(bytes(len(healthy)))
+            elif how == "tail":
+                fh.seek(len(healthy) * 55 // 100)
+                fh.write(bytes(len(healthy) - len(healthy) * 55 // 100))
+            elif how == "empty":
+                fh.truncate(0)
+
+        def banner():
+            up = mw.status_banner.isVisible() and not mw._banner_sliding_out
+            return mw.status_label.text() if up else None
+
+        def events():
+            with db._get_conn() as conn:
+                return [r[0] for r in conn.execute("SELECT event_type FROM book_events")]
+
+        def state():
+            p = mw.player
+            return {"pos": p.time_pos, "file": p._current_vt_index, "paused": bool(p.pause),
+                    "banner": banner(), "close": mw.eof_close_btn.isVisible(),
+                    "counting": mw.session_recorder._session_segment_start is not None,
+                    "wants": mw._wants_playing, "stored": stored(book_id),
+                    "seeking": p.is_seeking,
+                    "icon_play": mw.play_pause_button.icon().cacheKey() == mw._icon_play.cacheKey()}
+
+        if how == "none":
+            wait_until(lambda: "finished" in events(), 20)
+        else:
+            wait_until(lambda: banner() is not None, 30)
+            settle(3)                                   # nor is it finished a moment later
+        out["length"], out["stopped"], out["events"] = length, state(), events()
+        label = mw.status_label
+        out["fits"] = (label.fontMetrics().horizontalAdvance(label.text()) <= label.width()
+                       and label.height() < 2 * label.fontMetrics().height())
+
+        if action == "next":
+            QTest.mouseClick(mw.next_button, Qt.LeftButton)
+        elif action == "chapters":
+            mw._show_chapter_dropdown()
+            settle(0.6)
+            rows = mw.chapter_list_widget
+            rows._activate_item(rows.item(2))
+        elif action == "slider":
+            bar = mw.progress_slider
+            QTest.mouseClick(bar, Qt.LeftButton, Qt.NoModifier,
+                             bar.rect().center() + (bar.rect().topRight() - bar.rect().center()) / 3)
+        elif action == "back":
+            mw.handle_rewind()
+        elif action == "play":
+            mw.unreadable_file.dismissed()
+            settle(0.6)
+            out["dismissed"] = banner()
+            QTest.mouseClick(mw.play_pause_button, Qt.LeftButton)
+            wait_until(lambda: banner() is not None, 15)
+        elif action == "repair":
+            with open(path, "r+b") as fh:
+                fh.write(healthy)
+            if where == "next":
+                QTest.mouseClick(mw.play_pause_button, Qt.LeftButton)
+            else:
+                mw.handle_rewind()          # mpv has the file open: a seek reads it again
+            settle(5)
+        elif action == "banner":
+            settle(9)
+            out["after 9 s"] = banner()                 # no timeout
+            mw._dismiss_status_banner()                 # meant for some other message
+            settle(0.5)
+            out["after a stray dismissal"] = banner()
+            mw._update_status_banner_ui(text="Another message", show_banner=True, auto_hide=True)
+            settle(0.5)
+            out["taken over"] = [banner(), mw.eof_close_btn.isVisible()]
+            wait_until(lambda: banner() == "Can't read this file.", 8)
+            settle(0.4)
+            out["came back"] = [banner(), mw.eof_close_btn.isVisible()]
+            QTest.mouseClick(mw.eof_close_btn, Qt.LeftButton)
+            settle(4)
+            out["after the x"] = banner()
+        elif action == "switch":
+            mw._on_book_selected_from_library(other)
+            settle(2)
+        settle(2.5)
+        out["after"] = state()
+        settle(1)
+        out["advanced"] = (mw.player.time_pos or 0) - (out["after"]["pos"] or 0)
+        out["events_after"] = events()
+        mw.close()
+
+    elif scenario.startswith("loaded_"):
+        # The open, paused book, and what the app's own re-read makes of a damaged file.
+        #   zeros: 02 of 3 unreadable; short: a single file cut in half, the position past the
+        #   cut; shortmid: the same in 02 of 3. The cut counts as 10 minutes old.
+        how = scenario.split("_")[1]
+        ScannerWorker.UNREADABLE_QUIET_S = 0.0
+        parts, bad, pos = {"zeros": (3, 2, 90.0), "short": (1, 1, 50.0),
+                           "shortmid": (3, 2, 110.0)}[how]
+        book = make_book("A - Book", parts, 60)
+        ScannerWorker(str(db.db_path)).run_scan()
+        path = os.path.join(book, f"{bad:02}.mp3")
+        with open(path, "rb") as fh:
+            healthy = fh.read()
+        book_id = save_position(book, pos)
+        mw = start()
+        wait_until(lambda: mw._load_pos_known and mw.player.settled, 8)
+
+        def look():
+            with db._get_conn() as conn:
+                events = [r[0] for r in conn.execute("SELECT event_type FROM book_events")]
+            return {"pos": mw.player.time_pos, "stored": stored(book_id), "events": events,
+                    "length": db.get_book_by_id(book_id).duration,
+                    "loaded": mw.current_file == book}
+
+        def write_and_reread(data):
+            read = []
+            slot = lambda result: read.extend(result.get("reread", []))
+            mw.scanner.small_scan_result.connect(slot)
+            with open(path, "wb") as fh:
+                fh.write(data)
+            mw.change_check.reread_now([book])
+            wait_until(lambda: book in read, 20)
+            mw.scanner.small_scan_result.disconnect(slot)
+            settle(4)
+            return look()
+
+        out["before"] = look()
+        out["damaged"] = write_and_reread(bytes(len(healthy)) if how == "zeros"
+                                          else healthy[:len(healthy) // 2])
+        out["repaired"] = write_and_reread(healthy)
+        mw.close()
+        out["closed"] = stored(book_id)
+
+    elif scenario.startswith("skip_"):
+        # skip_<bad files>_<start>_<state>_<steps>: a book of four 100 s files, some of which
+        # don't open. start: seconds; state: play or pause; steps, each run once the one before
+        # has come to rest: next, prev, list3 (the chapter list's third row), bar250 (a click on the
+        # progress bar), undo, play, fwd, back, stop (wait until playback stops at a bad file),
+        # nn (Next twice at once), mend (the bad files are whole again), fix (mend, and the app has
+        # read the book again). Bad files "none": all are healthy; "late": healthy too, and a late sample
+        # of the file before comes just ahead of each file that opens.
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+        _, bad, pos, how, *steps = scenario.split("_")
+        book = make_book("A - Book", 4, 100)
+        ScannerWorker(str(db.db_path)).run_scan()
+        length = db.get_book(book).duration
+        whole = {}
+        if bad == "late":
+            from fabulor.player import Player
+            file_loaded = Player._on_file_loaded
+
+            def after_a_late_sample(self, event):
+                if self._pending_local_pos is not None:
+                    self._on_time_pos_change("time-pos", 0.2)
+                file_loaded(self, event)
+            Player._on_file_loaded = after_a_late_sample
+        for n in bad.replace("none", "").replace("late", ""):
+            path = os.path.join(book, f"0{n}.mp3")
+            with open(path, "rb") as fh:
+                whole[path] = fh.read()
+            size = len(whole[path])
+            with open(path, "wb") as fh:
+                fh.write(bytes(size))
+        book_id = save_position(book, float(pos))
+        mw = start()
+        config.set_undo_duration(10)
+        p = mw.player
+
+        def banner():
+            up = mw.status_banner.isVisible() and not mw._banner_sliding_out
+            return mw.status_label.text() if up else None
+
+        def moving(seconds=0.6):
+            first = p.time_pos
+            settle(seconds)
+            return (p.time_pos or 0) - (first or 0)
+
+        def state():
+            return {"pos": p.time_pos, "file": p._current_vt_index + 1, "open": p._file_open,
+                    "paused": bool(p.pause), "wants": mw._wants_playing, "banner": banner(),
+                    "seeking": p.is_seeking, "target": p._seek_target,
+                    "chapter": mw.current_chapter_label.text(),
+                    "bar": mw.progress_slider.value() / 1000 * length,
+                    "undo": mw.undo_overlay.isVisible(), "stored": stored(book_id),
+                    "counting": mw.session_recorder._session_segment_start is not None}
+
+        def rest():
+            def still():
+                waiting = mw._waiting_state_for(book_id) is not None or p.is_seeking
+                return not waiting and (p.settled or (not p._file_open
+                                                      and mw.unreadable_file.dead))
+            settle(0.3)
+            wait_until(still, 8)
+            settle(1.2)
+
+        slides = []
+        real_slide = mw._slide_banner_in
+        mw._slide_banner_in = lambda: (slides.append(1), real_slide())
+        rest()
+        log = [["open", state()]]
+        if how == "play":
+            QTest.mouseClick(mw.play_pause_button, Qt.LeftButton)
+            rest()
+            log.append(["started", state()])
+        for step in steps:
+            if step == "next":
+                QTest.mouseClick(mw.next_button, Qt.LeftButton)
+            elif step == "nn":
+                mw.handle_next()
+                settle(0.05)
+                mw.handle_next()
+            elif step == "prev":
+                QTest.mouseClick(mw.prev_button, Qt.LeftButton)
+            elif step.startswith("list"):
+                mw._show_chapter_dropdown()
+                settle(0.5)
+                rows = mw.chapter_list_widget
+                rows._activate_item(rows.item(int(step[4:]) - 1))
+            elif step.startswith("bar"):
+                bar = mw.progress_slider
+                x = round(bar.width() * float(step[3:]) / length)
+                QTest.mouseClick(bar, Qt.LeftButton, Qt.NoModifier, QPoint(x, bar.height() // 2))
+            elif step == "undo":
+                mw._perform_undo()
+            elif step == "play":
+                QTest.mouseClick(mw.play_pause_button, Qt.LeftButton)
+            elif step == "fwd":
+                mw.handle_forward()
+            elif step == "back":
+                mw.handle_rewind()
+            elif step in ("mend", "fix"):
+                for path, data in whole.items():
+                    with open(path, "wb") as fh:
+                        fh.write(data)
+                if step == "fix":
+                    read = []
+                    mw.scanner.small_scan_result.connect(
+                        lambda result: read.extend(result.get("reread", [])))
+                    mw.change_check.reread_now([book])
+                    wait_until(lambda: book in read, 20)
+            elif step == "stop":
+                wait_until(lambda: banner() is not None, 20)
+            else:
+                raise SystemExit(f"no such step: {step}")
+            rest()
+            s = state()
+            s["advanced"] = moving()
+            label = mw.status_label
+            s["fits"] = (label.fontMetrics().horizontalAdvance(label.text()) <= label.width()
+                         and label.height() < 2 * label.fontMetrics().height())
+            s["close"] = mw.eof_close_btn.isVisible()
+            log.append([step, s])
+        with db._get_conn() as conn:
+            out["events"] = [r[0] for r in conn.execute("SELECT event_type FROM book_events")]
+        out["log"], out["slides"] = log, len(slides)
+        mw.close()
+
     print("RESULT " + json.dumps(out), flush=True)
     os._exit(0)
 

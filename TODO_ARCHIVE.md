@@ -5,6 +5,46 @@ list scannable. Kept, not deleted, per the project's normal practice of not thro
 that isn't fully duplicated in NOTES.md/SESSION.md/a commit message. Order is the same relative
 order these entries had in TODO.md before the split (2026-07-30).
 
+- [2026-12-31, DONE 2026-12-31] **A seek target left over after a skip into another file.** Fixed as proposed, with
+  Pryme's OK, on `fix/unreadable-file-keeps-position`. It also happened when a book opened at a place in a file's
+  first second. The entry as it stood:
+
+  - **[2026-12-31] A seek target left over after a skip into another file. Waiting for Pryme's OK, because it is seek
+    code.** Older than the unreadable-file work. A skip to the first second of another file, made while the open
+    file is in its own first second (Next twice, for example): one more position sample of the old file, read with
+    the new file's offset, is within 1 s of the target, so the seek counts as landed before the file has opened.
+    `_on_file_loaded` then sets `_seek_target` again, but `is_seeking` is already False, and only a running seek
+    clears a target. `Player.settled` stays False until the next seek: a file that goes bad while it plays isn't
+    noticed, and the sound recovery waits. Playback and position are right. 4 of 212 changes of file in Pryme's
+    log. Idea: where `_on_file_loaded` sets the target, set `is_seeking` too, as it already does after a failed
+    file. It is True there already in every other case.
+
+- [2026-12-30, DONE 2026-12-30] **Skipping past a file that doesn't open, in a multi-file book.** Built with
+  Pryme's OK on `fix/unreadable-file-keeps-position`; NOTES.md, 2026-12-30. The entry as it stood:
+
+  - **[2026-12-30] Skipping past a file that doesn't open, in a multi-file book. Waiting for Pryme's OK, because it
+    is seek and multi-file code.** Everything else about "Can't read this file." is done. Skipping works when the
+    file went bad while it was open. When it doesn't open at all (measured in the real window, 02 of 4 bad):
+    - After the failure the believed position is sometimes a whole file too far (119.8 instead of 59.8), so
+      Next goes to 04 and skips 03. After a Play that failed again it is empty, and Next goes back to 02.
+    - A click on the progress bar does nothing (`Player.can_seek` is False with no file open).
+    - A seek inside the bad file never settles: `is_seeking` stays True until the next skip.
+
+    *Plan, all in `player.py`:* (1) a file that fails to open leaves the believed position where that
+    file starts, or, for a failed seek, where the book was; (2) `seek_async` treats a target in the current file as
+    a change of file when that file isn't open, so it is opened, or fails with the banner again; (3) `can_seek`
+    is also True for a multi-file book stopped this way. Then VT and Undo are checked first, as the rule says.
+
+- [2026-12-29, DONE 2026-12-30] **A book whose file can't be read for a moment loses its position.** Fixed on
+  `fix/unreadable-file-keeps-position`; NOTES.md, 2026-12-30. Two follow-ups are in TODO.md under "Worth
+  fixing". The entry as it stood:
+
+  - **[2026-12-29] A book whose file can't be read for a moment loses its position.** Found while
+    testing the above, and not part of it: the playing book's only file was overwritten with zeros, the
+    folder check re-read it with length 0, and `[FILES-CHANGED]` moved the saved position from 152.0 to
+    0.0. A file that is half copied when it is read might do the same (not tested). Idea: don't convert the
+    position when the new total length is 0 or unknown.
+
 - [2026-07-21, CLOSED 2026-12-30] **Chapter list highlight jumping on click.** Closed by Pryme: not seen since well
   before 2026-09-17. Probably fixed by `787bfaa`; the cause was never confirmed. The entry as it stood:
 

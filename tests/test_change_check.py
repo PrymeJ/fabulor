@@ -51,6 +51,7 @@ class Checker:
 class Scanner(QObject):
     small_scan_result = Signal(dict)
     small_scan_finished = Signal(int, bool)
+    recheck_later = Signal(dict)
 
     def __init__(self):
         super().__init__()
@@ -656,3 +657,21 @@ def test_building_a_pass_of_5000_books_takes_short_steps(app, tmp_path, monkeypa
     assert all(s["rows"] <= (int(per_step) + 1) * cc_mod.BUILD_PAGE for s in steps), steps
     assert len(steps) > 20, len(steps)
     cc.stop()
+
+
+def test_a_book_with_a_shorter_file_is_read_again_when_it_has_held_still(app, monkeypatch):
+    """scanner.recheck_later: its files may never change again, so no check would find it."""
+    timers = []
+    monkeypatch.setattr(cc_mod.QTimer, "singleShot",
+                        lambda ms, *a: timers.append((ms, a[-1])))
+    cc, _db, scanner, *_ = _cc([_row("a")])
+    timers.clear()
+    scanner.recheck_later.emit({f"{LOC}/a": 500.0})
+    scanner.recheck_later.emit({f"{LOC}/a": 600.0})      # changed again: a later time
+    assert [ms for ms, _ in timers] == [501_000, 601_000]
+    timers[0][1]()
+    cc._tick()
+    assert scanner.calls == [], "the earlier time no longer counts"
+    timers[1][1]()
+    cc._tick()
+    assert [list(c["reread"]) for c in scanner.calls] == [[f"{LOC}/a"]]

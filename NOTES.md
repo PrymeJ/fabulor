@@ -1,3 +1,44 @@
+## 2026-12-30 — A file that can't be read for a moment cost the book its position and details
+
+**Cause.** Two things read as facts what were only failures. A file mutagen couldn't read counted as length 0
+(single file) or as gone (multi-file), so the position was converted into files that weren't what was on the
+disk; and the title and author fell back to the folder name and the cover was cleared. A half-copied plain MP3
+is worse: it reads as a valid, shorter file, so nothing says that it is damaged.
+
+**mpv at a damaged file** (real window, `ao=null`):
+- Zeros, or cut to nothing, while the file is open: mpv plays what it has buffered, then `eof-reached` turns
+  true and `keep_open='always'` pauses it, well before the file's length. `_on_pause_test` only advances within
+  1.5 s of the end, so the book just stood there with the Pause icon, and the listening session went on counting.
+  Nothing is reported. `UnreadableFileNotice` finds it: paused, wanted, at rest, and mpv says eof-reached.
+- The file no longer opens: end-file with an error, "unrecognized file format".
+- A plain MP3 cut in half: mpv takes the shorter length as the real one. A normal end, so "finished"
+  (TODO.md). One with a Xing header, or an M4B with its index in front, still knows its length and stops.
+
+**Asking mpv without waiting.** `eof-reached` is asked with `command_async('expand-text', …)`. A direct read
+would wait for mpv, which may be stuck opening its sound output after a change of file; leaving the question
+out during that watch delayed carrying on after a skip by 4 s.
+
+**The loaded book needs the kept place too.** The scan leaves a position beyond a cut single file alone, but the
+player can only stand at the cut file's end. When the file was whole again the window converted the player's 29.9
+and wrote it over the stored 50. So the place stays known until the files change once more. Found only in the
+real window (`loaded_short` in `tests/realapp_driver.py`).
+
+**A file of a multi-file book that doesn't open** (`Player._file_failed`). `_advance_or_finish` changes the index and
+`_file_offset` before mpv has opened the file. Until the failure arrives, samples of the old file are read with the
+new offset: a position a whole file too far (119.8 for 59.8), so Next skipped a good file. `_vt_failed_at` holds the
+start of the failed file until one opens. While it is set:
+- the position is fixed (the file's start, or `_seek_from`, where the failed seek began), late samples are ignored,
+  and the chapter is announced again, since a sample may have named the next one;
+- a seek into that file goes the way of a change of file: it isn't open, so there is nothing to seek in, and the
+  seek never settled;
+- Next and Previous count from it, not from the position. After a failed seek the position is in front of the bad
+  file, so counting from there tries the same file for ever.
+
+A multi-file book always opens its first file and then goes to the saved position, so a bad `01` kept the whole book
+from opening. `_on_first_file_failed` goes on to the saved position if that is in another file. Only for a file
+that is there: one that is gone must still be reported, or a moved or deleted book is never noticed. It runs on the main
+thread, because the restore's request may not have been made yet when mpv reports the failure.
+
 ## 2026-12-30 — Sound recovery: the banner that stopped showing, and a dead stream taken for sound
 
 Pryme's live test of `b733f34`. Three faults, all from that session's log.

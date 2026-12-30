@@ -130,6 +130,8 @@ class ChangeCheck(QObject):
         self._return_timer.setInterval(RETURN_CHECK_MS)
         self._return_timer.timeout.connect(self._return_tick)
         self.watcher = None              # the BookWatcher, paused with the checker
+        scanner.recheck_later.connect(self._reread_later)
+        self._reread_due = {}            # path -> when a shorter file is to be read again
         scanner.small_scan_result.connect(self._on_scan_result)
         scanner.small_scan_finished.connect(self._on_scan_finished)
 
@@ -398,6 +400,22 @@ class ChangeCheck(QObject):
         due = self._clock() + seconds
         self._retry_due[path] = min(due, self._retry_due.get(path, due))
         self._arm_retry()
+
+    def _reread_later(self, later):
+        """Books with a file that had just got shorter ({path: seconds}): read them again
+        then. Straight to the scanner, not through a check: their files may not change again,
+        and if one did, the scanner asks for another wait."""
+        for path, seconds in later.items():
+            due = self._clock() + seconds + 1.0
+            self._reread_due[path] = due
+            QTimer.singleShot(int((seconds + 1.0) * 1000), self,
+                              lambda p=path, d=due: self._reread_shorter(p, d))
+
+    def _reread_shorter(self, path, due):
+        if self._stopped or self._reread_due.get(path) != due:
+            return                       # quitting, or a later read set another time
+        del self._reread_due[path]
+        self.reread_now([path])
 
     def _arm_retry(self):
         if self._stopped or not self._retry_due:

@@ -23,6 +23,7 @@ from fabulor.player import Player
 from test_scanner_relink import _write_mp3
 
 REAL = [
+    "_show_failed_open",
     "_position_trusted", "_set_wants_playing", "_on_vt_file_switched",
     "_open_state_init", "_guard_on_for", "_set_open_guard", "_write_position",
     "_release_open_guard", "_end_failed_open", "_playing_at_failure", "_stored_position",
@@ -50,6 +51,9 @@ class Config:
 
     def get_last_position(self, book_id):
         return self.positions.get(book_id, 0.0)
+
+    def get_kept_position(self, book_id):
+        return None
 
     def set_last_book_id(self, value):
         if value is None:
@@ -143,6 +147,8 @@ def _mw(db, book, monkeypatch, playing=True):
     nothing = lambda *a: None
     mw.audio_recovery = SimpleNamespace(book_picked=nothing, book_removed=nothing,
                                         play_pressed=nothing, pause_pressed=nothing)
+    mw.unreadable_file = SimpleNamespace(failed_to_open=lambda reason, playing: False,
+                                         play_pressed=lambda: False)
     mw.current_file = str(book)
     mw._current_book = db.get_book(str(book))
     mw._player_book = str(book)

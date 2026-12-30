@@ -1,3 +1,79 @@
+## A file that can't be read — the whole branch, 2026-12-30 Sessions 7 and 8
+
+One list for `fix/unreadable-file-keeps-position`. Seven test books by "Test", four files of 4 minutes each (five in
+the first), in `/mnt/DriveD/Audiobooks from Fabulator`; one book per step. Books 2, 3, 5 and 6 are already damaged.
+Only 4 and 7 have to be damaged while you watch: `source ~/fabulor-test/commands.sh`, then `damage 4`,
+`repair 4`, `state`.
+
+A test book must be scanned whole before it is damaged: a new book's unreadable file is left out, so
+there would be nothing to test. For the same reason, don't remove and add the scan location in between.
+
+**Test 1 - Healthy: seeking and Undo work as always**
+Pryme, 2026-12-30 and 31. What was not reported passed.
+- [x] Playing, in the second file: a click on the progress bar in another file, a chapter from the list, Next,
+      Previous. Each lands where it should and plays on. Undo after each big jump goes back.
+- [x] Playing, a few seconds before the end of a file: skip forward into the next file and back again.
+- [x] The same two, paused: it moves and stays paused.
+- [x] Let one file play into the next: no stop. Let the last one end: "Marked as finished." as always.
+
+**Test 1 again, after the change to seeking of 2026-12-31**
+Load the book "Test 1 - Healthy". In each step the bars and times must keep moving while it plays.
+All passed, Pryme, 2026-12-31.
+- [x] Press Play and click the second chapter in the list. Let it play for about 15 seconds, then click Next
+      twice, quickly: 04 plays.
+- [x] Click Undo while it shows: back in 02, where you were before the two clicks, and it plays on.
+- [x] Click Pause. Click the progress bar near its end, then click Undo: back in 02, still paused.
+- [x] Press Play, click Next, and close Fabulor right away, within a second. Start it again and press Play: 03 plays
+      from its start.
+
+**Test 2 - Second file bad**
+- [x] 16 minutes, title, author and cover are there, in the player and in the Library.
+- [x] Go near the end of the first file and let it play on. It stops where the second file starts: "Can't read this
+      file." on one line with a ✕, the button shows Play, the chapter is the second one.
+- [x] Leave it for a while: it stays. Start a Rescan: its message shows, then the banner comes back.
+- [x] Click the ✕, then Play: the banner is back.
+- [x] Next: the third file plays on by itself, and the banner's text changes where it is, with no slide, to "There
+      was a file that couldn't be read." It stays until its ✕ is clicked. The same with Previous past 02. (Was
+      "Can't read this file." all the time: which file?)
+- [x] Undo right after that Next: it can't go back into the second file, so the banner shows and the position
+      stays in the third. Play goes on from there.
+- [x] From the first file, playing: go into the second with Next, with the chapter list, and with a click on
+      the progress bar. Each time it stops with the banner and the position stays in the first file. Play goes on
+      from there.
+- [x] Paused in the first file, Next twice: the third file, still paused. (Stopped at 02 already, by a click on the progress bar
+      for example, the first Next goes to the third file and the second to the fourth.)
+
+**Test 3 - Two bad in a row (the second and third)**
+- [x] Playing in the first file: Next three times. The banner after the first two, then the fourth file plays.
+- [x] Paused in the fourth file: Previous until the first file. It gets there, past both.
+
+**Test 5 - First file bad**
+- [x] Pick it: the banner, at 0:00. Next: the second file plays.
+- [x] Now pick another book and then this one: it opens in the second file, no banner, and plays.
+- [x] Go to the first file with Previous or the progress bar: the banner, and the position stays.
+
+**Test 6 - Last file bad**
+- [x] Play into it from the third file: the banner, not marked finished. Previous plays on.
+- [x] Pick another book while the banner is up: it goes.
+
+**Test 4 - Bad while playing**
+- [x] Play in the second file and run `damage 4`. It may well play on to the end from what is already read (Pryme,
+      2026-12-30: it did, 4 minutes are short). Then Previous, back into the second file: the banner. If it does
+      stop by itself, the book is not marked finished, and Next plays the third file.
+- [x] With the banner up, `repair 4` and wait about 5 s: the banner goes by itself. Play or Previous: the second file
+      plays, no banner.
+- [x] The same, but press Play right after `repair 4`: it plays, and the banner goes.
+
+**Test 7 - Half copy (takes 10 minutes)**
+- [x] Pause in the second file, past 2:05. Run `damage 7`, which cuts that file to 2:05, then leave the book alone.
+      For 10 minutes nothing changes: the book stays 16:00 long, because the file could still be being copied.
+- [x] After about 10 minutes, by itself: the book is 14:05 long, and stands paused at the start of 03, since your
+      place no longer exists. Don't move it.
+- [x] `repair 7`, wait about 5 seconds: 16:00 again, and back at your place in 02.
+
+When done: remove the scan location, then delete `~/fabulor-test` and the seven folders. Their listening time
+stays in Stats unless you delete it in Book Detail > History.
+
 ## Clicks on blank space in the player — 2026-12-30 Session 6
 
 Ticked: both changes (the clicks on blank space, the hand on the times) tested and working live, Pryme, 2026-12-30.

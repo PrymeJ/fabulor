@@ -977,6 +977,8 @@ def window(*names, **player):
     mw._current_book_id = lambda: 7
     mw._in_stored_layout = lambda pos: pos
     mw._switch.in_deadzone = False
+    mw.unreadable_banner_up = lambda: False
+    mw.unreadable_file.play_pressed = lambda: False
     return mw
 
 

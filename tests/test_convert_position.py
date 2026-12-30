@@ -34,9 +34,11 @@ def test_a_longer_file_shifts_what_follows():
 
 
 def test_a_shorter_file_clamps_the_offset():
-    """Clamped to the file's end, which is the next file's start."""
+    """Clamped to the file's end, which is the next file's start. The last file has none after
+    it, so there the position stays, past the end (Pryme, 2026-12-30: a copy that fails
+    partway must not cost the place in the book)."""
     assert convert_position([A, B], [("01.mp3", 20.0), B], 50.0) == pytest.approx(20.05)
-    assert convert_position([B, C], [B, ("03.mp3", 20.0)], 110.0) == pytest.approx(80.0)
+    assert convert_position([B, C], [B, ("03.mp3", 20.0)], 110.0) == pytest.approx(110.0)
 
 
 def test_past_the_old_end_is_the_start_of_the_next_file():
@@ -65,8 +67,8 @@ def test_no_unique_length_match_keeps_the_position_and_logs():
     assert logged
 
 
-def test_single_file_to_single_file_clamps():
-    assert convert_position([(None, 100.0)], [("a.m4b", 80.0)], 90.0) == 80.0
+def test_a_single_file_that_got_shorter_keeps_the_position():
+    assert convert_position([(None, 100.0)], [("a.m4b", 80.0)], 90.0) == 90.0
 
 
 def test_layout_from_rows():

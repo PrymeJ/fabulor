@@ -374,15 +374,55 @@ def convert_position(old, new, pos, log=None):
     """See _convert_position; the result is kept off the last NEAR_FILE_END_S of a file
     that has a next one (Pryme, 2026-12-23: 60/60/30 s files at 119 opened at 60.0, and
     the end-of-book reload at the old end, 120.0, played on from 60)."""
-    result = _convert_position(old, new, pos, log)
-    if not result or result <= 0 or not new:
-        return result
-    return _off_file_end(new, result)
+    return convert_kept(old, new, pos, None, log)[0]
+
+
+# A position this close to where a cut file ends is where the cut left it.
+KEPT_NEAR_S = 2.0
+
+
+def kept_place(new, kept):
+    """Where ``kept`` is in the files ``new``, or None: its file is gone or still too short."""
+    start = 0.0
+    for name, length in new:
+        if name == kept["file"] or len(new) == 1:
+            return start + kept["offset"] if length >= kept["offset"] else None
+        start += length
+    return None
+
+
+def convert_kept(old, new, pos, kept, log=None):
+    """convert_position, remembering a position its file got too short for (Pryme,
+    2026-12-30: a copy that fails partway must not cost the place in the book).
+    Returns (position, kept).
+
+    Past the end of the last file the position simply stays. In an earlier file it can't
+    (those seconds are the next file's), and the player saves the book's end once a book
+    opens past it, so ``kept`` = {"file", "offset", "end"} says where in its file the
+    position was and where that file now ends. When the files change again and that file is
+    long enough, a position still at that end goes back; one the listener has moved since
+    is converted as usual, and ``kept`` is dropped."""
+    if not pos or pos <= 0 or not old or not new:
+        return pos, None
+    if kept and abs(pos - kept["end"]) < KEPT_NEAR_S:
+        start = 0.0
+        for name, length in new:
+            if name == kept["file"] or len(new) == 1:
+                if length >= kept["offset"]:
+                    return _off_file_end(new, start + kept["offset"]), None
+                kept = {**kept, "end": start + length}
+                break
+            start += length
+        return _off_file_end(new, _convert_position(old, new, pos, log)[0]), kept
+    result, kept = _convert_position(old, new, pos, log)
+    return (_off_file_end(new, result) if result > 0 else result), kept
 
 
 def _convert_position(old, new, pos, log=None):
     """``pos`` (seconds into the book under the ``old`` layout) under the ``new`` layout: the
-    same file, found by name, at the same offset, clamped to its new length.
+    same file, found by name, at the same offset. Returns (position, kept): if the file is
+    now too short for it, the position is that file's end (the last file: it stays, past the
+    end) and ``kept`` is convert_kept's; else ``kept`` is None.
 
     - Past the old end: the last file, at its offset.
     - The old file's name isn't in the new layout, in this order (Pryme, 2026-12-23: files
@@ -398,8 +438,6 @@ def _convert_position(old, new, pos, log=None):
       new file whose length matches the old book's, within DURATION_TOLERANCE_S. None, or
       more than one: the position is kept (clamped to the new end) and ``log`` is told.
     A position of 0 or less stays as it is: an unstarted book must not look started."""
-    if not pos or pos <= 0 or not old or not new:
-        return pos
     start, index = 0.0, len(old) - 1
     for i, (_, length) in enumerate(old):
         if pos < start + length or i == len(old) - 1:
@@ -427,7 +465,7 @@ def _convert_position(old, new, pos, log=None):
             if log is not None:
                 log(f"no single new file matches the old length {old_len:.1f}s "
                     f"({len(hits)} do); position {pos:.1f} kept")
-            return min(pos, new_total)
+            return min(pos, new_total), None
     else:
         names = [n for n, _ in new]
         old_total = sum(length for _, length in old)
@@ -444,10 +482,20 @@ def _convert_position(old, new, pos, log=None):
                     log(f"{name!r} not in the new files, which "
                         f"{'share no names' if not shared else 'have the same total'}; "
                         f"position {pos:.1f} kept")
-                return min(pos, new_total)
+                return min(pos, new_total), None
             else:
                 key = file_order_key(name)
                 later = [j for j, n in enumerate(names)
                          if n is not None and file_order_key(n) > key]
-                return starts[later[0]] if later else starts[-1]
-    return starts[target] + min(offset, new[target][1])
+                return (starts[later[0]] if later else starts[-1]), None
+    length = new[target][1]
+    end = starts[target] + length
+    kept = None
+    if length < offset <= old_len:
+        kept = {"file": new[target][0], "offset": offset, "end": end}
+        if log is not None:
+            log(f"{new[target][0]!r} is now {length:.1f}s, too short for the position at "
+                f"{offset:.1f}; remembered in case it grows back")
+    if target == len(new) - 1:
+        return starts[target] + offset, kept
+    return starts[target] + min(offset, length), kept

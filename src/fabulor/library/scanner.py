@@ -56,6 +56,10 @@ _IMAGE_EXTS = {'.jpg', '.jpeg', '.png'}
 # A stored fingerprint starting with this mark means "the files were these, and some couldn't
 # be read" (change-aware Rescan plan, section 3). Not a readable fingerprint: is_readable_sig.
 UNREADABLE_MARK = relink.UNREADABLE_MARK   # "!"
+# After UNREADABLE_MARK: "a file had just got shorter and may still be being copied; its old
+# length was kept" (ScannerWorker._keep_stored). Such a book is read again once its folder
+# has been unchanged for UNREADABLE_QUIET_S (freshness.check_folder).
+SHORTENED_MARK = UNREADABLE_MARK + "~"
 # content_shape keeps mtimes modulo 15 minutes, so a FAT/exFAT time-zone or DST shift (a whole
 # number of quarter hours) leaves it unchanged (plan, section 4).
 SHAPE_MODULO_NS = 900 * 10 ** 9
@@ -150,9 +154,31 @@ def fingerprint_unchanged(stored, current):
     marked or not. An empty or missing stored value never matches (read it once)."""
     if not stored or not current:
         return False
-    if stored.startswith(UNREADABLE_MARK):
-        return stored[len(UNREADABLE_MARK):] == current
-    return stored == current
+    return bare_sig(stored) == current
+
+
+def sig_mark(stored):
+    """The mark a stored fingerprint starts with: SHORTENED_MARK, UNREADABLE_MARK or ""."""
+    for mark in (SHORTENED_MARK, UNREADABLE_MARK):
+        if stored and stored.startswith(mark):
+            return mark
+    return ""
+
+
+def bare_sig(stored):
+    return stored[len(sig_mark(stored)):]
+
+
+def quiet_in(folder, quiet_s):
+    """Seconds until ``folder`` has been unchanged for ``quiet_s`` (last_change), 0.0 if it
+    already has. A change dated in the future (a wrong clock) doesn't count, or it would
+    never be quiet."""
+    import time
+    changed = last_change(folder)
+    if changed is None:
+        return 0.0
+    age = time.time() - changed
+    return max(0.0, quiet_s - age) if age > -60.0 else 0.0
 
 
 # Temporary names a copy writes under before renaming a file into place (folder-watch spec
@@ -307,6 +333,9 @@ class ScannerWorker(QObject):
     # were converted in the DB and config (folder-watch spec 5.3, correction 1). The main
     # thread reloads the loaded book if it is one of them.
     files_changed = Signal(list)
+    # {path: seconds} for books whose shorter file wasn't believed yet (_keep_stored): read
+    # them again then. After the commit, from full and small scans.
+    recheck_later = Signal(dict)
     # The full scan's inserted books, {path: snapshot taken before its files were read},
     # emitted before finished: the watcher starts their re-check (spec 5.3, correction 3).
     inserted_books = Signal(dict)
@@ -1049,6 +1078,8 @@ class ScannerWorker(QObject):
                     snap = folder_snapshot(book_dir, self.AUDIO_EXTS)
                     read_snapshot = snap[1] if snap is not None else None
                 metadata = self._extract_metadata(book_dir, self.AUDIO_EXTS, db)
+                if metadata is not None and book_path in known_paths:
+                    self._keep_stored(db, metadata)
                 if metadata is not None:
                     metadata["read_snapshot"] = read_snapshot
                 if metadata is None:
@@ -1065,6 +1096,80 @@ class ScannerWorker(QObject):
             self.progress.emit(processed, total)
 
         return pending, processed, not self._running.is_set()
+
+    def _keep_stored(self, db, meta):
+        """A known book's file that couldn't be read says nothing about the book, so what was
+        stored of it stays (2026-12-30: a file unreadable for a moment cost the position,
+        length, title, author and cover, and dropped it from a multi-file book).
+
+        - An unreadable file keeps its stored length and its place in the file list, so the
+          layout doesn't change and no position is converted. One never read before is left
+          out, as for a new book.
+        - A file that got shorter while the folder changed within UNREADABLE_QUIET_S may be
+          half copied (a plain MP3 reads as a valid shorter file): its stored length is kept,
+          the fingerprint gets SHORTENED_MARK, and the book is read again after that time.
+        - The title, author and cover stay if the file they come from couldn't be read
+          (narrator and year already do, in the upsert)."""
+        files = meta["audio_read"]
+        stored = db.get_layout_sources([meta["path"]]).get(meta["path"])
+        if stored is None:
+            return
+        stored_duration, rows = stored
+        known = {os.path.basename(r["file_path"]): (r["duration_ms"] or 0) / 1000.0 for r in rows}
+        if not rows and stored_duration:
+            # A single-file book's row doesn't name its file: the only one there is now, or,
+            # with others added, the only unreadable one if none of the rest is that long.
+            unread = [af for af, length in files if length is None]
+            if len(files) == 1:
+                known[files[0][0].name] = float(stored_duration)
+            elif len(unread) == 1 and not any(
+                    length is not None and relink.durations_match(length, stored_duration)
+                    for _, length in files):
+                known[unread[0].name] = float(stored_duration)
+
+        wait = None
+        lengths = []
+        for af, length in files:
+            old = known.get(af.name) or None
+            if length is None:
+                length = old
+            elif old is not None and old - length > SHORTER_BY_S:
+                if wait is None:
+                    wait = quiet_in(meta["path"], self.UNREADABLE_QUIET_S)
+                if wait > 0:
+                    logger.warning(f"[SCAN-SHORTER] {str(af)!r}: {old:.1f} -> {length:.1f}s, "
+                                   f"changed just now; old length kept, read again in "
+                                   f"{wait:.0f}s")
+                    length = old
+            lengths.append((af, length))
+
+        if [length for _, length in lengths] != [length for _, length in files]:
+            meta["duration"] = sum(length for _, length in lengths if length is not None)
+            if len(files) > 1:
+                meta["book_files"] = _file_rows(lengths) or None
+        if wait:
+            meta["recheck_in"] = wait
+            sig = meta["content_sig"]
+            meta["content_sig"] = SHORTENED_MARK + bare_sig(sig) if sig else sig
+
+        if any(length is None for _, length in files):
+            logger.warning(f"[SCAN-UNREAD] {meta['path']!r}: "
+                           f"{sum(length is None for _, length in files)} of {len(files)} "
+                           f"audio file(s) couldn't be read; what was stored of them is kept")
+        book = db.get_book(meta["path"])
+        if meta["title_unread"]:
+            meta["title"] = book.title
+        if meta["first_unread"]:
+            meta["author"] = book.author
+            # No tags were read, so the stored file_* values keep their own rules version.
+            meta["file_rules"] = db.get_file_rules(meta["path"])
+        if meta["cover_unread"] and book.cover_path:
+            meta["cover_path"] = book.cover_path
+
+    def _emit_rechecks(self, metas):
+        later = {m["path"]: m["recheck_in"] for m in metas if m.get("recheck_in")}
+        if later:
+            self.recheck_later.emit(later)
 
     def _gone_rows(self, db):
         """books rows (any flags) whose folder is gone and whose parent is reachable
@@ -1119,9 +1224,10 @@ class ScannerWorker(QObject):
                               if m["path"] not in known_paths}
             changes = self._layout_changes(db, [(m, m["path"]) for m in writes
                                                 if m["path"] in known_paths])
-            db.apply_scan_writes(writes, [], [], convert=self._converters(changes))
+            db.apply_scan_writes(writes, [], [], convert=self._converters(db, changes))
             self._emit_reread_covers(db, writes, known_paths)
             self._after_layout_changes(db, changes)
+            self._emit_rechecks(writes)
             return []
 
         pairs, candidates = relink.match(new_folders, gone)
@@ -1136,7 +1242,7 @@ class ScannerWorker(QObject):
             writes,
             pairs,
             [(meta["path"], row["id"], reason) for meta, row, reason in candidates],
-            convert=self._converters(changes),
+            convert=self._converters(db, changes),
         )
         for path in orphaned:
             try:
@@ -1151,6 +1257,7 @@ class ScannerWorker(QObject):
             self.covers_changed.emit(cover_changes)
         self._emit_reread_covers(db, writes, known_paths)
         self._after_layout_changes(db, changes)
+        self._emit_rechecks(writes)
         return [(row["id"], row["path"], meta["path"]) for meta, row in pairs]
 
     @staticmethod
@@ -1181,11 +1288,20 @@ class ScannerWorker(QObject):
         return changes
 
     @staticmethod
-    def _converters(changes):
+    def _converters(db, changes):
+        """``changes`` paths are the new ones; a relinked book's row still has its old path
+        here, so it has no kept position to go back to (its files were just read whole)."""
+        if not changes:
+            return {}
+        from ..config import Config
+        config = Config()
+
         def make(path, old, new):
             def log(msg):
                 logger.warning(f"[FILES-CHANGED] {path!r}: {msg}")
-            return lambda pos: relink.convert_position(old, new, pos, log)
+            book_id = db.get_book_id(path)
+            kept = config.get_kept_position(book_id) if book_id is not None else None
+            return lambda pos: relink.convert_kept(old, new, pos, kept, log)[0]
         return {path: make(path, old, new) for path, old, new in changes}
 
     def _after_layout_changes(self, db, changes):
@@ -1202,12 +1318,21 @@ class ScannerWorker(QObject):
             if book_id is None:
                 continue
             pos = config.get_last_position(book_id)
+            kept = config.get_kept_position(book_id)
             if pos and pos > 0:
-                converted = relink.convert_position(
-                    old, new, pos, lambda m: logger.warning(f"[FILES-CHANGED] {path!r}: {m}"))
+                converted, now_kept = relink.convert_kept(
+                    old, new, pos, kept,
+                    lambda m: logger.warning(f"[FILES-CHANGED] {path!r}: {m}"))
                 config.set_last_position(book_id, converted)
             else:
-                converted = pos
+                converted, now_kept = pos, None
+            # A place the position is at again stays until the next change: if the book is
+            # loaded, its live position may still be at the cut file's end, and goes back
+            # too (MainWindow._adopt_new_files).
+            place = relink.kept_place(new, kept) if kept is not None else None
+            back = (now_kept is None and place is not None
+                    and abs(converted - place) < 0.5)
+            config.set_kept_position(book_id, kept if back else now_kept)
             config.settings.sync()
             logger.warning(f"[FILES-CHANGED] book_id={book_id} {path!r}: {len(old)} -> "
                            f"{len(new)} files; saved position {pos:.1f} -> {converted:.1f}")
@@ -1299,8 +1424,7 @@ class ScannerWorker(QObject):
                 logger.warning("[SCAN-SKIP] %r: an audio file name isn't valid UTF-8; "
                                "book skipped", str(book_dir))
                 return None
-        book_files = []
-        cumulative_start_ms = 0
+        lengths = [None] * len(audio_files)     # seconds; None: the file couldn't be read
         stopped = False
         # Every file's title and album tags, for a multi-file book's title (None: no tag),
         # and whether the file could be read at all: one that couldn't has no say (round H).
@@ -1330,15 +1454,7 @@ class ScannerWorker(QObject):
                 # mutagen recognizes but truly has no parseable stream info).
                 if m is not None and m.info:
                     duration += m.info.length
-                    file_duration_ms = int(m.info.length * 1000)
-                    book_files.append({
-                        'file_path': str(af),
-                        'sort_order': idx,
-                        'duration_ms': file_duration_ms,
-                        'cumulative_start_ms': cumulative_start_ms,
-                        'title': af.stem,
-                    })
-                    cumulative_start_ms += file_duration_ms
+                    lengths[idx] = m.info.length
                 else:
                     all_read = False
                     # Genuinely rare now that the `if m` truthiness bug above is fixed (see that
@@ -1439,13 +1555,14 @@ class ScannerWorker(QObject):
         # writing leaves the old rows with the old position. A book down to one file loses
         # its rows ([]), else the player kept playing the old list. None: leave the rows
         # (several audio files, none readable).
+        audio_read = list(zip(audio_files, lengths))
         if len(audio_files) > 1:
-            files_for_db = book_files or None
+            files_for_db = _file_rows(audio_read) or None
         else:
             files_for_db = []
 
         # Thumbnail Caching
-        cover_changed = False
+        cover_changed = cover_made = False
         if cover_path:
             try:
                 cache_dir = Path(platformdirs.user_cache_dir("fabulor", "fabulor")) / "thumbnails_v2"
@@ -1506,6 +1623,7 @@ class ScannerWorker(QObject):
                             fh.write(data)
                         cover_changed = True
                     cover_path = str(thumb_path)
+                    cover_made = True
             except Exception:
                 pass
 
@@ -1569,7 +1687,31 @@ class ScannerWorker(QObject):
             "single_file": audio_files[0].name if len(audio_files) == 1 else None,
             # The thumbnail's bytes changed (or it is new): cached pictures must be reloaded.
             "cover_changed": cover_changed,
+            # For _keep_stored: each audio file with its length (None: unreadable), and
+            # which details came from a file that couldn't be read.
+            "audio_read": audio_read,
+            "first_unread": bool(file_read) and not file_read[0],
+            "title_unread": bool(file_read) and not (
+                file_read[0] if len(file_read) == 1 else any(file_read)),
+            "cover_unread": not cover_made and (
+                bool(cover_path) or (bool(file_read) and not file_read[0])),
         }
+
+SHORTER_BY_S = 0.5    # a file this much shorter than stored got shorter (relink.layout_changed)
+
+
+def _file_rows(lengths):
+    """book_files rows for [(Path, seconds or None)] in play order; None is left out."""
+    rows, start_ms = [], 0
+    for idx, (af, length) in enumerate(lengths):
+        if length is None:
+            continue
+        ms = int(round(length * 1000, 3))
+        rows.append({'file_path': str(af), 'sort_order': idx, 'duration_ms': ms,
+                     'cumulative_start_ms': start_ms, 'title': af.stem})
+        start_ms += ms
+    return rows
+
 
 TAG_YEAR_MIN, TAG_YEAR_MAX = 1000, 2100      # a year read from a tag (_parse_year)
 
@@ -1617,6 +1759,7 @@ class LibraryScanner(QObject):
     books_relinked = Signal(list)  # relayed from ScannerWorker; arrives before finished
     covers_changed = Signal(list)  # relayed from ScannerWorker; after books_relinked
     files_changed = Signal(list)   # relayed from ScannerWorker; after covers_changed
+    recheck_later = Signal(dict)   # relayed from ScannerWorker (full and small scans)
     inserted_books = Signal(dict)  # relayed from ScannerWorker (full scans); before finished
     failed = Signal(str)           # relayed from ScannerWorker; arrives before finished
     small_scan_result = Signal(dict)         # arrives before small_scan_finished
@@ -1720,6 +1863,7 @@ class LibraryScanner(QObject):
         self.worker.books_relinked.connect(self.books_relinked.emit)
         self.worker.covers_changed.connect(self.covers_changed.emit)
         self.worker.files_changed.connect(self.files_changed.emit)
+        self.worker.recheck_later.connect(self.recheck_later.emit)
         self.worker.inserted_books.connect(self.inserted_books.emit)
         if mode == "full":
             self._worker_thread.started.connect(self.worker.run_scan)
