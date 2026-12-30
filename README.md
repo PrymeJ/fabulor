@@ -101,7 +101,7 @@ python main.py
 
 On Linux, also install `pactl` (package `pulseaudio-utils` on most distributions). Fabulor uses it to
 bring the sound back after the system's audio server restarts. Without it Fabulor still runs, but
-after some of those restarts you have to restart Fabulor to get the sound back.
+after some of those restarts you have to press Play again to get the sound back.
 
 On first launch, add the folder that holds your audiobooks. Fabulor expects one folder per book,
 named `Author - Title` by default (`Title - Author` is also supported).

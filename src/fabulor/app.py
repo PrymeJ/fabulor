@@ -3031,6 +3031,9 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         self._start_listening()
 
     def audio_gave_up(self):
+        waiting = self._waiting_state_for(self._current_book_id())
+        if waiting is not None:              # a reload still under way would set Pause again
+            waiting["playing"] = False
         self._set_wants_playing(False, pressed=False)    # the button offers Play, which tries again
         self.library_panel.set_is_playing(False)
 

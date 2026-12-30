@@ -796,3 +796,16 @@ def test_the_sound_banner_shows_after_full_scans_were_cancelled(tmp_path_factory
     assert r["cover_waits"], "the scenario no longer reproduces what blocked it"
     assert r["returned"] and r["back"] and r["gone"]
     assert r["again"] and r["paused"]
+
+
+def test_press_play_to_retry_is_true_however_it_gave_up(tmp_path_factory):
+    r = _run("sound_gave_up", tmp_path_factory, stall_s=170)
+    waiting = "Waiting for the sound output…"
+    assert len(r["ways"]) == 5
+    for name, w in r["ways"].items():
+        assert w["played"] and w["gave_up"] and w["state"] == "gave up", (name, w)
+        assert w["button"] == w["button_again"] == "play", (name, w)
+        assert w["retried"] and w["while_retrying"] == ["pause", waiting], (name, w)
+        assert w["fails_again"], name
+    fits = r["fits"]
+    assert fits["one_row"] and fits["text_w"] <= fits["label_w"] < fits["banner_w"] - 20, fits

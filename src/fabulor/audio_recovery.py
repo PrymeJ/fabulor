@@ -40,7 +40,7 @@ IDLE, CHECKING, WAITING, REOPENING, SWITCHING, GAVE_UP = (
 FROZEN, SILENT = "frozen", "silent"
 
 TEXT_WAITING = "Waiting for the sound output…"
-TEXT_NO_SOUND = "No sound. Restart Fabulor."
+TEXT_NO_SOUND = "No sound. Press Play to retry."
 TEXTS = (TEXT_WAITING, TEXT_NO_SOUND)
 
 
@@ -154,6 +154,8 @@ class AudioRecovery(QObject):
     def play_pressed(self):
         """Play is wanted. Healthy playback clears this again at the next tick."""
         self._banner_due = True
+        if self._text == TEXT_NO_SOUND:
+            self._text = TEXT_WAITING        # it asks for the Play that was just pressed
         if self.state == GAVE_UP:
             self._log("Play pressed after giving up: trying again")
             self._tries = self._checks = 0

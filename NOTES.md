@@ -56,7 +56,8 @@ reload used the position held at the drop.
   `_seek_in_place`.
 - **Never unpaused while silent.** The pause setter refuses it, and the class's own unpauses ask `_silent`. A Play
   is only `MainWindow._wants_playing`. `_start_listening` opens no session there, so no time counts.
-- After three failed tries: "No sound. Restart Fabulor."; Play then tries again.
+- After three failed tries: "No sound. Press Play to retry." (first "Restart Fabulor."); the button shows Play, and
+  pressing it tries again, with the waiting text meanwhile.
 - "Can't check" (`UNKNOWN`, no pactl) is not "no output": a load goes to pulse as before. A late
   answer on a working system: the book starts silent and goes to the real output by itself, no banner.
 - The banner belongs to the wait, not to a book. It shows only if something was playing when the sound
@@ -143,7 +144,7 @@ core for 30 s, and every ordinary mpv call blocks behind it, `terminate()` inclu
 - Then: check the output; none → banner "Waiting for the sound output…" and check again; found →
   `ao-reload` (frozen), or the existing `_reload_current` at the exact position (dropped), after the
   shared `open_check`, so a file that is gone takes the usual missing-file path. Three tries, then
-  "No sound. Restart Fabulor.". Without `pactl` both kinds go straight to that banner: the reload opens
+  "No sound. Restart Fabulor." (now "Press Play to retry."). Without `pactl` both kinds go straight to that banner: the reload opens
   an output too.
 - Every book mpv drops with the output failure is taken, whether or not its output had ever opened. At
   first only books that had one were, so after a launch with no output, or a second pick during the

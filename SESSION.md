@@ -1,3 +1,14 @@
+## Session Summary — 2026-12-30 Session 4 — the give-up banner says "No sound. Press Play to retry."
+
+Branch `fix/audio-output-recovery`; **not live-tested yet, not merged**.
+
+- **Text:** was "No sound. Restart Fabulor.", which isn't needed: Play retries. Checked in the real window for
+  a frozen and a dropped book, each with no `pactl` and after three failed tries. 151 of the banner's 300 px.
+- **Two cases where it wasn't true, fixed:** while a retry ran the banner still asked for Play with the
+  button on Pause (it says "Waiting for the sound output…" now). And an output that failed during a
+  book's reload, without `pactl`, left the button on Pause, so the first press only paused.
+- **Test:** `sound_gave_up` in `tests/realapp_driver.py`.
+
 ## Session Summary — 2026-12-30 Session 3 — no raw HTML when the Rescan result is dismissed
 
 Branch `fix/audio-output-recovery`; **not live-tested yet, not merged**. On `main` since the Rescan link came
@@ -58,7 +69,8 @@ Branch `fix/audio-output-recovery`; **not live-tested yet, not merged**.
   output) now waits and comes back too, paused unless Play was pressed.
 - **Also:** a position is never saved without an open file of known length, and frozen time isn't
   counted as listening.
-- **New dependency:** `pactl` (README). Without it the "Restart Fabulor" banner shows instead.
+- **New dependency:** `pactl` (README). Without it the give-up banner shows instead (then "Restart Fabulor", now "Press Play to
+  retry").
 - **Open:** the chapter slider pinned at full (not reproduced), and a file that can't be read for a
   moment resetting its book's position to 0 (found on the way). Both in TODO.md.
 - **Tests:** `tests/test_audio_recovery.py`.

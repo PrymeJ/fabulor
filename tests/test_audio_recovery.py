@@ -516,6 +516,31 @@ def test_three_tries_then_the_banner_and_play_tries_again():
     assert (r.ao, r.paused, r.silent, r.banner) == ("pulse", False, False, None)
 
 
+def test_the_give_up_text_asks_for_play_only_while_play_is_what_it_takes():
+    assert ar.TEXT_NO_SOUND == "No sound. Press Play to retry."
+    r = Rig(UNKNOWN)
+    r.freeze()
+    r.run(5)
+    r.opens = False
+    r.play()
+    r.run(1)
+    assert r.switched == 1 and r.banner == ar.TEXT_WAITING
+    r.run(30)
+    assert r.banner == ar.TEXT_NO_SOUND and not r.wants
+    r.play()                                 # and every time again
+    r.run(1)
+    assert r.switched == 2
+
+
+def test_giving_up_during_a_reload_leaves_the_button_on_play():
+    mw = window("audio_gave_up", "_set_wants_playing")
+    waiting = {"playing": True}
+    mw._waiting_state_for = lambda book_id: waiting
+    mw.audio_gave_up()
+    assert waiting == {"playing": False} and mw._wants_playing is False
+    mw.audio_recovery.pause_pressed.assert_not_called()
+
+
 def test_a_pick_after_giving_up_starts_afresh():
     r = Rig()
     r.opens = False

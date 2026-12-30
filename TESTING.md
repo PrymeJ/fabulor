@@ -35,6 +35,10 @@ shows, hides or is due but held back has one too, with the reason. **In normal u
       Settings, Back: it plays. No output again: **the banner shows** (it didn't, 2026-12-30).
       Passed, Pryme, 2026-12-30.
 
+- [ ] After three failed tries, or without `pactl`: "No sound. Press Play to retry." and the button shows
+      Play. Press it: the waiting text shows during the retry, then it plays or the text comes back.
+      (Hard to bring about by hand; the real-window test `sound_gave_up` covers it.)
+
 **A seek during the wait wins** (each: playing and paused; single-file and multi-file book)
 - [ ] Playing, No output, wait for the banner, then seek with the progress bar, the chapter bar,
       Next/Prev, a chapter from the list, the skip buttons and long skip. Back: it is at the last seek.

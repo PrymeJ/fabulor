@@ -229,6 +229,92 @@ def main():
         out["gone"] = wait_until(lambda: text() is None, 15)
         out["paused"], out["silent"] = bool(mw.player.pause), mw.player.silent
 
+    elif scenario == "sound_gave_up":
+        # Each way of giving up: the banner, the button, and what a click on Play does.
+        # Nothing here opens a real output.
+        from PySide6.QtGui import QFont, QFontDatabase, QFontMetrics
+        from fabulor import audio_recovery as ar
+        from fabulor.player import Player
+        fonts = os.path.join(ROOT, "src", "fabulor", "assets", "fonts")
+        fid = QFontDatabase.addApplicationFont(os.path.join(fonts,
+                                                            "OpenSans-CondensedRegular.ttf"))
+        app.setFont(QFont(next(f for f in QFontDatabase.applicationFontFamilies(fid)
+                               if "Condensed" in f), 11))            # as main.py sets it
+        ar.AudioRecovery.SWITCH_S = ar.AudioRecovery.VERIFY_S = 1.5
+        opened, works, stands = [], [], []
+        Player.open_sound = lambda self: opened.append(1)
+        Player.reload_output = lambda self: None
+        Player.sound_open = property(lambda self: bool(works))
+        real_raw = Player.raw_position
+        Player.raw_position = property(lambda self: stands[0] if stands else real_raw.fget(self))
+        book = make_book("A - Book", 1, 400)
+        ScannerWorker(str(db.db_path)).run_scan()
+        save_position(book, 30.0)
+        mw = start()
+        wait_until(lambda: mw._load_pos_known and mw.player.settled, 10)
+        settle(1)
+        rec, button = mw.audio_recovery, mw.play_pause_button
+        text = lambda: mw.status_label.text() if mw.status_banner.isVisible() else None
+
+        def icon():
+            key = button.icon().cacheKey()
+            return next((n for n in ("play", "pause", "restart")
+                         if getattr(mw, f"_icon_{n}").cacheKey() == key), None)
+
+        def freeze():
+            stands.append(mw.player.raw_position)
+
+        def drop():
+            mw._take_dropped_book(Player.AUDIO_OUTPUT_FAILED, mw._current_book_id())
+
+        def drop_in_a_reload():
+            # A failed open's reload, its file not open yet, when the output fails too.
+            mw._reload_pending = {"book_id": mw._current_book_id(), "playing": True,
+                                  "seek_target": None}
+            drop()
+            wait_until(lambda: rec.state == ar.GAVE_UP, 5)
+            settle(0.5)
+            if mw._reload_pending is not None:
+                mw._reload_succeeded()
+        ways = {"no pactl, frozen": (audio_output.UNKNOWN, freeze),
+                "no pactl, dropped": (audio_output.UNKNOWN, drop),
+                "no pactl, dropped in a reload": (audio_output.UNKNOWN, drop_in_a_reload),
+                "three tries, frozen": (audio_output.READY, freeze),
+                "three tries, dropped": (audio_output.READY, drop)}
+        out["ways"] = {}
+        for name, (answer, lose) in ways.items():
+            works.append(1)
+            audio_output.check_output = lambda: audio_output.READY
+            if not mw._wants_playing:
+                button.click()
+            ok = wait_until(lambda: not mw.player.pause and not mw.player.silent
+                            and rec.state == ar.IDLE and text() is None, 15)
+            settle(0.5)
+            works.clear()
+            audio_output.check_output = lambda answer=answer: answer
+            lose()
+            w = out["ways"][name] = {"played": ok}
+            w["gave_up"] = wait_until(lambda: text() == ar.TEXT_NO_SOUND, 20)
+            settle(0.5)
+            w["button"], w["state"] = icon(), rec.state
+            if "fits" not in out:
+                label = mw.status_label
+                fm = QFontMetrics(label.font())
+                out["fits"] = {"font": [label.font().family(), label.font().pixelSize()],
+                               "text_w": fm.horizontalAdvance(ar.TEXT_NO_SOUND),
+                               "label_w": label.width(), "banner_w": mw.status_banner.width(),
+                               "label_x": label.x(), "one_row": label.height() < 2 * fm.height()}
+            tried = len(opened)
+            button.click()
+            w["retried"] = wait_until(lambda: len(opened) > tried, 5)
+            settle(0.6)
+            w["while_retrying"] = [icon(), text()]
+            stands.clear()
+            w["fails_again"] = wait_until(
+                lambda: rec.state == ar.GAVE_UP and text() == ar.TEXT_NO_SOUND, 15)
+            settle(0.3)
+            w["button_again"] = icon()
+
     elif scenario == "sound_banner_scans":
         # Full scans cancelled in the Settings panel during a wait; the sound comes back, then
         # goes again while playing. Nothing here opens a real output.
