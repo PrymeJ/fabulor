@@ -1839,7 +1839,9 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         return path
 
     def _update_status_banner_ui(self, text=None, show_banner=None, show_cancel=None, auto_hide=False,
-                                 auto_hide_ms=3000, retire_eof_prompt=True):
+                                 auto_hide_ms=3000, retire_eof_prompt=True, in_place=False):
+        """``in_place`` (with show_banner=True): a banner already up only changes its text,
+        where show_banner=True alone slides it in again from below the window."""
         if (show_banner is not True and text not in audio_recovery.TEXTS
                 and not self._audio_banner_ending and self.audio_banner_text() is not None):
             # An update or a dismissal meant for a message that isn't up any more: the sound
@@ -1861,7 +1863,9 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
                 app_tooltip.raise_overlay(self.status_banner)
 
         if show_banner is True:
-            self._slide_banner_in()
+            if not (in_place and self.status_banner.isVisible()
+                    and not self._banner_sliding_out):
+                self._slide_banner_in()
         elif show_banner is False:
             self._slide_banner_out()
 

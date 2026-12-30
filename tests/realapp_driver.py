@@ -364,6 +364,64 @@ def main():
         out["again"] = wait_until(lambda: text() == ar.TEXT_WAITING, 10)
         out["paused"] = bool(mw.player.pause)
 
+    elif scenario == "scan_cancel_banner":
+        # Where the banner stands from each "Scan cancelled." on, with real scans made slow.
+        from PySide6.QtCore import QEvent, QObject
+        for i in range(30):
+            write_mp3(os.path.join(make_book(f"C - Filler {i:02}", 0, 0), "01.mp3"), 5)
+        ScannerWorker(str(db.db_path)).run_scan()
+        mw = start()
+        mw.change_check._launch_done = True
+        settle(1)
+        real_read, real_small = ScannerWorker._extract_metadata, ScannerWorker._run_small_scan
+        ScannerWorker._extract_metadata = lambda *a, **k: (time.sleep(0.1), real_read(*a, **k))[1]
+        ScannerWorker._run_small_scan = lambda self: (time.sleep(1.2), real_small(self))[1]
+        ctl, places = mw.library_controller, []
+
+        class Places(QObject):
+            def eventFilter(self, obj, event):
+                if event.type() in (QEvent.Type.Move, QEvent.Type.Hide, QEvent.Type.Show):
+                    places.append(event.type().name if event.type() != QEvent.Type.Move
+                                  else mw.height() - obj.y())
+                return False
+        watch = Places()
+        mw.status_banner.installEventFilter(watch)
+
+        def hidden():
+            mw._dismiss_status_banner()
+            wait_until(lambda: not mw.status_banner.isVisible(), 3)
+
+        def sliding_out():
+            mw._dismiss_status_banner()
+            settle(0.08)
+        # name: (what starts the scan, how long the banner gets, just before, what cancels)
+        cancel = ctl._on_cancel_scan_clicked
+        ways = {"full": (ctl.start_full_scan, 0.4, None, cancel),
+                "rescan": (ctl.start_rescan, 0.4, None, cancel),
+                "rescan stopped by something else": (
+                    ctl.start_rescan, 0.4, None, lambda: ctl._end_rescan("cancelled")),
+                "sliding in": (ctl.start_full_scan, 0.07, None, cancel),
+                "hidden": (ctl.start_full_scan, 0.4, hidden, cancel),
+                "sliding out": (ctl.start_full_scan, 0.4, sliding_out, cancel)}
+        out["ways"] = {}
+        for name, (begin, wait_s, before, stop) in ways.items():
+            begin()
+            settle(wait_s)
+            before and before()
+            was, running = mw.status_label.text(), mw.scanner.is_running()
+            at = mw.height() - mw.status_banner.y()
+            places.clear()
+            stop()
+            said = wait_until(lambda: mw.status_label.text() == "Scan cancelled.", 5)
+            settle(0.5)
+            out["ways"][name] = {
+                "was": was, "running": running, "at": at, "said": said,
+                "places": list(places), "text": mw.status_label.text(),
+                "up": mw.height() - mw.status_banner.y(), "visible": mw.status_banner.isVisible(),
+                "cancel_button": mw.cancel_scan_btn.isVisible(),
+                "gone": wait_until(lambda: not mw.status_banner.isVisible(), 5)}
+            wait_until(lambda: not mw.scanner.is_running(), 10)
+
     elif scenario == "mp3_long_seek":
         book = make_book("A - Single", 1, 240)
         ScannerWorker(str(db.db_path)).run_scan()

@@ -1,3 +1,15 @@
+## Session Summary — 2026-12-30 Session 5 — "Scan cancelled." stays in the scan's banner
+
+Branch `fix/scan-banner-in-place`; not live-tested yet, not merged.
+
+- **Cancelling:** the text changes in place, with no hide and slide-up. A banner that is hidden or sliding out
+  still slides in; one still sliding in just goes on.
+- **Starting:** the uneven slide is measured, not fixed. The cause is a repeated, identical
+  `setStyleSheet` in `_set_bg_suppressed`. The proposed fix and the other messages that re-slide a banner
+  are in TODO.md, waiting for Pryme's OK.
+- **Test:** `scan_cancel_banner` in `tests/realapp_driver.py`: every move, hide and show of the banner from
+  the cancel on, for six cases. It fails on the old code.
+
 ## Session Summary — 2026-12-30 Session 4 — the give-up banner says "No sound. Press Play to retry."
 
 Branch `fix/audio-output-recovery`; merged to `main` 2026-12-30 (what is still untested live: TODO.md).

@@ -1,3 +1,9 @@
+## "Scan cancelled." in the scan's banner — 2026-12-30 Session 5
+
+- [ ] Start a Full scan (right-click Rescan), cancel it: the text changes to "Scan cancelled." where it is, no
+      hide and slide-up. It slides out by itself after 3 s.
+- [ ] The same with a Rescan (left click), and with the ✕ clicked while the banner is still sliding in.
+
 ## The Rescan result sliding out — 2026-12-30 Session 3
 
 - [x] Rescan, then the ✕: the message slides out as it is, no raw HTML and no sideways jump. (No raw HTML:
