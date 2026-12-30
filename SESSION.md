@@ -1,3 +1,20 @@
+## Session Summary — 2026-12-31 Session 1 — no seek target is left behind
+
+Same branch, `fix/unreadable-file-keeps-position`, not merged. Pryme tested the seven test books (TESTING.md).
+
+- **A seek target could stay behind** after a multi-file book opened, or skipped to, a place in a file's first second.
+  A late sample of the file before, read with the new file's offset, was within 1 s of the target, so the seek
+  counted as landed before the file had opened; `_on_file_loaded` then set the target again without `is_seeking`,
+  and only a running seek clears it. `Player.settled` stayed False until the next seek, so a file going bad while
+  it played wasn't noticed, and the sound recovery waited. Older than this branch.
+- **Fix, with Pryme's OK:** `_on_file_loaded` sets `is_seeking` whenever it sets the target. Before, it did so only
+  after a failed file.
+- **Tests:** one in `tests/test_vt_failed_file.py`, two `skip_late_*` walks in `tests/test_realapp_unreadable.py`, which
+  put such a sample ahead of every file that opens. All three failed before the fix. Every walk now also checks
+  that no target is left.
+- **Test 4's "Play does nothing after a repair"** was an unfinished version: `entr` had missed the save that
+  completed it. The committed code was right; a walk with those steps was added.
+
 ## Session Summary — 2026-12-30 Session 8 — getting past a file that doesn't open
 
 Same branch, `fix/unreadable-file-keeps-position`, not merged. Three changes in `player.py`, with Pryme's OK.
@@ -13,7 +30,7 @@ open, until one opens. NOTES.md, 2026-12-30.
 - **The banner's text** (after Pryme's live test): "Can't read this file." only while stopped at it. Past it, the text
   changes in place to "There was a file that couldn't be read."; there is no room for the file's name.
 - **The banner goes by itself** once the file is fixed: it opens again, or the book's re-read could read every
-  file (Pryme's idea). In Test 4 its text had stayed, because a seek target was left over: TODO.md.
+  file (Pryme's idea). In Test 4 its text had stayed, because a seek target was left over: fixed in 2026-12-31 Session 1.
 - **Healthy books:** the same walks (Next, Previous, list, progress bar, skips over file boundaries, Undo; playing and
   paused) on the code before and after gave the same files and chapters, positions within 0.1 s while playing.
 - **Tests:** `tests/test_vt_failed_file.py`, and twelve walks in `tests/test_realapp_unreadable.py`. On the code

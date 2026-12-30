@@ -16,6 +16,16 @@ Pryme, 2026-12-30 and 31. What was not reported passed.
 - [x] The same two, paused: it moves and stays paused.
 - [x] Let one file play into the next: no stop. Let the last one end: "Marked as finished." as always.
 
+**Test 1 again, after the change to seeking of 2026-12-31**
+Load the book "Test 1 - Healthy". In each step the bars and times must keep moving while it plays.
+All passed, Pryme, 2026-12-31.
+- [x] Press Play and click the second chapter in the list. Let it play for about 15 seconds, then click Next
+      twice, quickly: 04 plays.
+- [x] Click Undo while it shows: back in 02, where you were before the two clicks, and it plays on.
+- [x] Click Pause. Click the progress bar near its end, then click Undo: back in 02, still paused.
+- [x] Press Play, click Next, and close Fabulor right away, within a second. Start it again and press Play: 03 plays
+      from its start.
+
 **Test 2 - Second file bad**
 - [x] 16 minutes, title, author and cover are there, in the player and in the Library.
 - [x] Go near the end of the first file and let it play on. It stops where the second file starts: "Can't read this

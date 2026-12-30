@@ -63,6 +63,20 @@ def test_nothing_changes_while_every_file_opens(player):
     assert player._vt_failed_at is None and player.failures == []
 
 
+def test_a_late_sample_of_the_file_before_leaves_no_seek_target_behind(player):
+    """Next twice, the second in the new file's first second: a last sample of that file, read
+    with the next one's offset, is within a second of the target (Pryme's log, 2026-12-31)."""
+    at(player, 100.4)
+    player.next_chapter()
+    player._on_time_pos_change("time-pos", 0.4)      # file 1's: the seek counts as landed
+    opens(player)
+    assert player.is_seeking and player.time_pos == player._seek_target
+    player._on_time_pos_change("time-pos", 0.0)
+    player._file_open = True
+    assert not player.is_seeking and player._seek_target is None
+    assert player.time_pos == pytest.approx(200.35)
+
+
 def test_a_seek_within_an_open_file_opens_nothing(player, tmp_path):
     f = tmp_path / "1.mp3"
     f.write_bytes(bytes(1000))

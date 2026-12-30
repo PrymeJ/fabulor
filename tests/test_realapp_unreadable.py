@@ -37,6 +37,14 @@ WALKS = {
         (2, 192, "rests"), (2, 197, "rests"), (2, 192, "rests"), (3, 200, "rests"),
         (2, 192, "rests"), (2, 100, "rests"), (1, 0, "rests"), (3, 250, "rests"),
         (2, 192, "rests"), (4, 300, "rests"), (1, 50, "rests")],
+    # Healthy, and each file that opens is preceded by a late sample of the one before, as in
+    # Pryme's log (2026-12-31): near a file's start it passes for the seek's landing.
+    "skip_late_200.4_play_next_prev_list2_undo": [
+        (3, 200, "rests"), (3, 200, "plays"), (4, 300, "plays"), (4, 300, "plays"),
+        (2, 100, "plays"), (3, 202, "plays")],      # Undo: to where the jumps began
+    "skip_late_200.4_pause_next_prev_list1_undo": [
+        (3, 200, "rests"), (4, 300, "rests"), (3, 200, "rests"), (1, 0, "rests"),
+        (3, 200, "rests")],
     # The second file: played into, skipped, Undo, Play.
     "skip_2_97_play_stop_next_undo_play": [
         (1, 97, "rests"), (1, 97, "plays"), (2, 100, "stopped"), (3, 200, "plays"),
@@ -182,7 +190,7 @@ def test_skipping_around_files_that_do_not_open(runs, scenario):
     seen = False
     for (step, s), (file, pos, state) in zip(steps, WALKS[scenario]):
         where = f"{step}: {s}"
-        assert s["file"] == file and not s["seeking"], where
+        assert s["file"] == file and not s["seeking"] and s["target"] is None, where
         # Playing: a step takes 1.5 s, and each one before it added as much.
         assert -0.9 <= s["pos"] - pos <= (6.5 if state != "rests" else 0.6), where
         assert s["bar"] == pytest.approx(s["pos"], abs=1.0), where

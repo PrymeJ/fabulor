@@ -5,6 +5,20 @@ list scannable. Kept, not deleted, per the project's normal practice of not thro
 that isn't fully duplicated in NOTES.md/SESSION.md/a commit message. Order is the same relative
 order these entries had in TODO.md before the split (2026-07-30).
 
+- [2026-12-31, DONE 2026-12-31] **A seek target left over after a skip into another file.** Fixed as proposed, with
+  Pryme's OK, on `fix/unreadable-file-keeps-position`. It also happened when a book opened at a place in a file's
+  first second. The entry as it stood:
+
+  - **[2026-12-31] A seek target left over after a skip into another file. Waiting for Pryme's OK, because it is seek
+    code.** Older than the unreadable-file work. A skip to the first second of another file, made while the open
+    file is in its own first second (Next twice, for example): one more position sample of the old file, read with
+    the new file's offset, is within 1 s of the target, so the seek counts as landed before the file has opened.
+    `_on_file_loaded` then sets `_seek_target` again, but `is_seeking` is already False, and only a running seek
+    clears a target. `Player.settled` stays False until the next seek: a file that goes bad while it plays isn't
+    noticed, and the sound recovery waits. Playback and position are right. 4 of 212 changes of file in Pryme's
+    log. Idea: where `_on_file_loaded` sets the target, set `is_seeking` too, as it already does after a failed
+    file. It is True there already in every other case.
+
 - [2026-12-30, DONE 2026-12-30] **Skipping past a file that doesn't open, in a multi-file book.** Built with
   Pryme's OK on `fix/unreadable-file-keeps-position`; NOTES.md, 2026-12-30. The entry as it stood:
 

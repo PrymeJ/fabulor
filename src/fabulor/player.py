@@ -1104,7 +1104,7 @@ class Player(QObject):
         except Exception:
             _loaded_path = "<unreadable>"
         self._seek_state_trace(f"_on_file_loaded_ENTRY(loaded={_loaded_path!r})")
-        failed_before, self._vt_failed_at = self._vt_failed_at, None
+        self._vt_failed_at = None
         with self._reopen_lock:
             reopened, self._reopening = self._reopening, False
             reopen_pos, self._reopen_pos = self._reopen_pos, None
@@ -1136,10 +1136,10 @@ class Player(QObject):
         if self._pending_local_pos is not None:
             pending = self._pending_local_pos
             self._pending_local_pos = None
-            if failed_before is not None:
-                # A seek made just as another file failed: that failure ended the seek state
-                # (_on_end_file), which this one still needs to settle.
-                self._is_seeking = True
+            # Set with the target below, since only a running seek settles. It can have ended
+            # early: the file before failed (_on_end_file), or a late sample of it, read with
+            # this file's offset, was within 1 s of the target.
+            self._is_seeking = True
             # Defensive EOF guard: mpv hangs silently if seeked within ~2s of a
             # file's duration. `pending` is a local offset into the just-switched
             # VT file; a cross-file seek normally lands near that file's start so
@@ -1189,10 +1189,7 @@ class Player(QObject):
                           f"path={os.path.basename(target_file['file_path'])} — VT load no longer serialized!", flush=True)
                 self._seek_target = pending + target_offset
                 self._logical_pos = pending + target_offset  # GLOBAL, same as _seek_target
-                # NOTE (Bug 2 trace): this branch re-sets _seek_target but does NOT touch
-                # _is_seeking — it relies on seek_async having left it True. If the trace shows
-                # _is_seeking already False here, that's the gap.
-                self._seek_state_trace("_on_file_loaded_ISSUING_crossfile_seek(_is_seeking_NOT_reset_here)")
+                self._seek_state_trace("_on_file_loaded_ISSUING_crossfile_seek")
                 self.instance.command_async('seek', pending, 'absolute+exact')
         self._file_open = self._was_loaded = True
         if self._real_output_open:

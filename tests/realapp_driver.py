@@ -3298,7 +3298,8 @@ def main():
         # has come to rest: next, prev, list3 (the chapter list's third row), bar250 (a click on the
         # progress bar), undo, play, fwd, back, stop (wait until playback stops at a bad file),
         # nn (Next twice at once), mend (the bad files are whole again), fix (mend, and the app has
-        # read the book again).
+        # read the book again). Bad files "none": all are healthy; "late": healthy too, and a late sample
+        # of the file before comes just ahead of each file that opens.
         from PySide6.QtCore import QPoint, Qt
         from PySide6.QtTest import QTest
         _, bad, pos, how, *steps = scenario.split("_")
@@ -3306,7 +3307,16 @@ def main():
         ScannerWorker(str(db.db_path)).run_scan()
         length = db.get_book(book).duration
         whole = {}
-        for n in bad.replace("none", ""):
+        if bad == "late":
+            from fabulor.player import Player
+            file_loaded = Player._on_file_loaded
+
+            def after_a_late_sample(self, event):
+                if self._pending_local_pos is not None:
+                    self._on_time_pos_change("time-pos", 0.2)
+                file_loaded(self, event)
+            Player._on_file_loaded = after_a_late_sample
+        for n in bad.replace("none", "").replace("late", ""):
             path = os.path.join(book, f"0{n}.mp3")
             with open(path, "rb") as fh:
                 whole[path] = fh.read()
@@ -3330,7 +3340,8 @@ def main():
         def state():
             return {"pos": p.time_pos, "file": p._current_vt_index + 1, "open": p._file_open,
                     "paused": bool(p.pause), "wants": mw._wants_playing, "banner": banner(),
-                    "seeking": p.is_seeking, "chapter": mw.current_chapter_label.text(),
+                    "seeking": p.is_seeking, "target": p._seek_target,
+                    "chapter": mw.current_chapter_label.text(),
                     "bar": mw.progress_slider.value() / 1000 * length,
                     "undo": mw.undo_overlay.isVisible(), "stored": stored(book_id),
                     "counting": mw.session_recorder._session_segment_start is not None}

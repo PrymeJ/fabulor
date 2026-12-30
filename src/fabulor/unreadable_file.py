@@ -115,7 +115,7 @@ class UnreadableFileNotice:
 
     def _look_if_passed(self):
         p = self._player
-        # Not p.settled: a seek target can be left over in a file that plays (TODO.md, 2026-12-31).
+        # Not p.settled: a target left behind by a seek once kept the text for good (2026-12-31).
         if (p.is_seeking or p._is_vt_file_switch or p._pending_local_pos is not None
                 or p._vt_restore_pending is not None or not p.position_known
                 or not self._host.unreadable_may_judge()):
