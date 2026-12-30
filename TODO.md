@@ -972,7 +972,8 @@ isolation.
 - [2026-12-25] Mini player: fold the window to a small strip — feature, low priority, not started
 
 ### Misc UI polish
-- [2026-12-30] The scan banner's slides aren't smooth (cancelling fixed, not live-tested; starting measured)
+- [2026-12-30] The scan banner's slides (fixed, not live-tested)
+- [2026-12-30] The cursor flickers between hand and arrow near the scan's cancel button (cause found)
 - [2026-07-30] In-app help section — the home for all reference material, incl. search operators
 - [2026-11-02] README screenshots from a legal demo library (LibriVox / public-domain covers)
 - [2026-07-03] Excluding the currently-playing book behaves differently for M4B vs VT — design decision
@@ -987,25 +988,33 @@ isolation.
 
 ## Pending
 
-- **[2026-12-30] The scan banner's slides aren't smooth.** Reported by Pryme while testing the sound
-  recovery. Branch `fix/scan-banner-in-place`.
-  - **Cancelling: fixed, waiting for the live test.** "Scan cancelled." replaces the text of a banner
-    already up (`in_place` in `_update_status_banner_ui`); it was thrown below the window and slid up
-    again. The finish work's stalls (40-80 ms, `_on_scan_finished`) no longer fall into a slide.
-  - **Starting: measured, fix waiting for Pryme's OK.** With a Full scan of 400 books the slide mostly
-    painted 4-8 of its ten steps, with one gap of 50-130 ms (offscreen, about the same on Xvfb). Cause: the
-    first book's progress message runs `_check_library_status` in the middle of the slide, and
-    `_set_bg_suppressed` sets `content_container`'s stylesheet again although it is the same text; Qt
-    restyles, lays out and repaints the whole player for it. The same call just before the slide delays
-    it by 15-30 ms. Proposed: skip the `setStyleSheet` when the text is the same. In the measurements all
-    calls were such repeats; without them all ten steps were painted, the worst gap 30-36 ms. With
-    Frosty on, one of three runs still had a 76 ms gap, cause not known.
-  - **Not changed, need Pryme's OK: other messages that slide a banner already up in again.** The Rescan
-    result over "Rescanning…" (every Rescan; with 400 books it came right after the first slide);
-    "Scan failed."; a scan started while an earlier message is up (by the result's Full scan link too);
-    "Looking for the moved book…" on each Play or Pause during that wait; "Error: File missing!" after
-    it; "Failed to load" after "Reading the book's files…"; and any load error, cover error or "Marked as
-    finished." that arrives while another message is up.
+- **[2026-12-30] The scan banner's slides.** Reported by Pryme while testing the sound recovery. Branch
+  `fix/scan-banner-in-place`; all three fixes wait for the live test.
+  - **Cancelling:** "Scan cancelled." replaces the text of a banner already up; it was thrown below the
+    window and slid up again.
+  - **A Rescan's result** does the same over "Rescanning…".
+  - **Starting a Full scan:** the slide stalled 50-130 ms, because `_set_bg_suppressed` set the same
+    stylesheet again when the first book was read. Skipped now when the text is the same. Not explained: with Frosty on,
+    one of three runs still had a 76 ms gap.
+  - **Left as they are (Pryme, 2026-12-30): other messages that slide a banner already up in again.**
+    "Scan failed."; a scan started while an earlier message is up; "Looking for the moved book…" on each
+    Play or Pause during that wait; "Error: File missing!" after it; "Failed to load" after "Reading the
+    book's files…"; and any load error, cover error or "Marked as finished." over another message.
+
+- **[2026-12-30] The cursor flickers between hand and arrow near the scan's cancel button (Blur on).**
+  Reported by Pryme; `main` (`4b3b966`) does the same. The fix waits for Pryme's OK.
+  - **Reproduced** in the real window on a private X display, watching the cursor the X server shows: pointer
+    at rest on the remaining-time label (`total_time_label`) where Settings doesn't cover it, a Full scan
+    started, the banner slides in under the pointer. 5 of 5 places on `main`, none with Blur off.
+  - **Not reproduced as reported:** moving the pointer to below the button once the banner is up. Any real
+    move stops it there. Pryme's desktop is Wayland; that wasn't tested.
+  - **Cause:** the banner arrives without a mouse move, so Qt keeps showing the label's hand. Each blur grab
+    (about 12 a second) sets an override cursor from the widget now under the pointer (the banner: arrow)
+    and removes it again (`_grab_and_blur`). The label doesn't show through.
+  - **Proposed:** the grab keeps the cursor the window is showing (`main_window.windowHandle().cursor()`),
+    not the one of `widgetAt()`; and once the banner has slid in, Qt gets one mouse-move event at the
+    pointer's place, so the arrow comes at once. Each alone stopped the flicker in all 5 places; with
+    only the first, the hand stays until the pointer moves.
 
 - **[2026-12-25] Mini player — feature, low priority, not started.** Pryme's idea: the full window
   isn't always needed. Fold it to a strip with the transport controls, the time and a small

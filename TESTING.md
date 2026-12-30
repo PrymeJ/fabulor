@@ -1,7 +1,11 @@
-## "Scan cancelled." in the scan's banner — 2026-12-30 Session 5
+## The scan's banner — 2026-12-30 Session 5
 
 - [ ] Start a Full scan (right-click Rescan), cancel it: the text changes to "Scan cancelled." where it is, no
       hide and slide-up. It slides out by itself after 3 s.
+- [ ] A Rescan (left click): "Rescanning…" turns into its result where it is, link and ✕ included.
+- [ ] Start a Full scan with a book playing, a few times: the banner slides up evenly.
+- [ ] The Overlook theme: the background image is there with a book loaded, gone without one, and right again
+      after a theme change in either state.
 - [ ] The same with a Rescan (left click), and with the ✕ clicked while the banner is still sliding in.
 
 ## The Rescan result sliding out — 2026-12-30 Session 3

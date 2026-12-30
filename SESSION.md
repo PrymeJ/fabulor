@@ -1,14 +1,17 @@
-## Session Summary — 2026-12-30 Session 5 — "Scan cancelled." stays in the scan's banner
+## Session Summary — 2026-12-30 Session 5 — the scan's banner keeps its place
 
 Branch `fix/scan-banner-in-place`; not live-tested yet, not merged.
 
 - **Cancelling:** the text changes in place, with no hide and slide-up. A banner that is hidden or sliding out
   still slides in; one still sliding in just goes on.
-- **Starting:** the uneven slide is measured, not fixed. The cause is a repeated, identical
-  `setStyleSheet` in `_set_bg_suppressed`. The proposed fix and the other messages that re-slide a banner
-  are in TODO.md, waiting for Pryme's OK.
-- **Test:** `scan_cancel_banner` in `tests/realapp_driver.py`: every move, hide and show of the banner from
-  the cancel on, for six cases. It fails on the old code.
+- **A Rescan's result** replaces "Rescanning…" in place too. Other messages still slide in again (TODO.md).
+- **Starting:** the slide stalled because `_set_bg_suppressed` set the same stylesheet again. Skipped when the
+  text is the same, with the background fill, which a restyle turns off again.
+- **Cursor flicker near the cancel button:** reproduced, on `main` too; cause and proposed fix in TODO.md,
+  waiting for Pryme's OK.
+- **Which tests to run when** is a rule in CLAUDE.md now.
+- **Tests:** `bg_suppressed_repeat`, `rescan_in_place` and `scan_cancel_banner` in
+  `tests/realapp_driver.py`. Each fails on the old code.
 
 ## Session Summary — 2026-12-30 Session 4 — the give-up banner says "No sound. Press Play to retry."
 
