@@ -5,7 +5,7 @@ a temp directory. Prints one line: RESULT <json>.
 "map <state>": a press on every third pixel (every twelfth over the cover), with everything it could close or start replaced by a
 recorder, so that nothing moves meanwhile. Returned: the presses that reached nothing, by widget.
 "closes ...": real panels and popups, really closed. "keeps": the visible text, the icon and the
-volume bar with the sidebar open.
+volume bar with the sidebar open. "times": where the two times show a hand, and where they toggle.
 
 Not collected by pytest (no test_ prefix).
 """
@@ -26,7 +26,7 @@ STEP, COVER_STEP = 3, 12
 THINGS = {"closes a": ("sidebar", "chapter list", "excluded books"),
           "closes b": ("library", "settings", "speed", "sleep"),
           "closes c": ("sprint", "stats", "tags", "book_detail")}
-GROUPS = (*STATES, *THINGS, "closes empty", "keeps")
+GROUPS = (*STATES, *THINGS, "closes empty", "keeps", "times")
 
 
 def main():
@@ -257,6 +257,55 @@ def main():
             out["sidebar without books"] = pm.sidebar_expanded
         elif mw.player.instance:
             out["playback touched"] = bool(mw.player.pause) != bool(paused)
+    elif group == "times":
+        from PySide6.QtGui import QCursor
+
+        def hand():
+            return mw.windowHandle().cursor().shape() == Qt.CursorShape.PointingHandCursor
+
+        def point_at(p):
+            QCursor.setPos(mw.mapToGlobal(p))
+            app.processEvents()
+
+        def show(remaining):
+            mw.show_remaining_time = remaining
+            mw._update_ui_sync()
+        for key in ("chap_duration_label", "total_time_label"):
+            lbl = getattr(mw, key)
+            o = out[key] = {"differ": [], "hands": 0, "points": 0}
+            corner = lbl.mapTo(mw, QPoint(0, 0))
+            for remaining in (False, True):
+                for y in range(0, lbl.height(), 2):
+                    for x in range(0, lbl.width(), 2):
+                        show(remaining)
+                        p = corner + QPoint(x, y)
+                        point_at(p)
+                        shown = hand()
+                        press(p)
+                        toggled = mw.show_remaining_time != remaining
+                        o["points"] += 1
+                        o["hands"] += shown
+                        if shown != toggled:
+                            o["differ"].append([remaining, x, y, shown, toggled])
+            # A still pointer on the "-" of the remaining time: a click takes it away.
+            show(True)
+            long_w = lbl.fontMetrics().horizontalAdvance(lbl.text())
+            still = corner + QPoint(max(0, lbl.width() - long_w) + 1, 12)
+            point_at(corner + QPoint(lbl.width() // 2, -3))
+            point_at(still)
+            o["still"] = [lbl.text(), hand()]
+            press(still)
+            o["still"] += [lbl.text(), hand()]
+            show(True)
+            o["still"].append(hand())
+        # Ghosted under a still pointer, and back.
+        lbl = mw.chap_duration_label
+        point_at(lbl.mapTo(mw, QPoint(lbl.width() - 8, 12)))
+        o = out["ghosted"] = [hand()]
+        mw._set_chapter_ui_active(False)
+        o.append(lbl.cursor().shape() == Qt.CursorShape.PointingHandCursor)
+        mw._set_chapter_ui_active(True)
+        o.append(lbl.cursor().shape() == Qt.CursorShape.PointingHandCursor)
     elif group == "keeps":
         def at_centre(w):
             return w.mapTo(mw, QPoint(w.width() // 2, w.height() // 2))

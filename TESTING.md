@@ -8,6 +8,9 @@ With the sidebar open, a click on each of these closes it, left and right button
 - [ ] A book without chapters: the empty row above the lower slider.
 - [ ] A right click on the title bar; with a panel open too.
 
+- [ ] Both times on the right: the hand shows over the text only, and a click toggles wherever it shows. Click the
+      "-" at the left end and keep the mouse still: the hand goes with it.
+
 What is visible still does its job:
 - [ ] The chapter name opens the chapter list, the times toggle, the sleep text cancels the timer, the muted icon
       unmutes, the volume bar sets the volume.

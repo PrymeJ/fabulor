@@ -20,7 +20,7 @@ from PySide6.QtCore import Qt, QTimer, QPropertyAnimation, QEasingCurve, QSize, 
 from PySide6.QtGui import QPixmap, QFont, QFontMetrics, QColor, QPainter
 
 from .title_bar import TitleBar, RightClickButton, ThemeItem
-from .controls import ClickSlider, ScrollingLabel, HoverButton, FreezableLabel, ShimmerButton, RevertButton
+from .controls import ClickSlider, ScrollingLabel, HoverButton, FreezableLabel, TimeToggleLabel, ShimmerButton, RevertButton
 from .carousel import CAROUSEL_STRIPE_W, CAROUSEL_STRIPE_PAD, CAROUSEL_COVER_W
 from .library import LibraryPanel
 from .stats_panel import StatsPanel
@@ -410,12 +410,11 @@ def build_secondary_controls(mw):
     mw.chap_elapsed_label.setFixedHeight(24)
     mw.chap_elapsed_label.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
 
-    mw.chap_duration_label = FreezableLabel("00:00:00")
+    mw.chap_duration_label = TimeToggleLabel("00:00:00")
     mw.chap_duration_label.setObjectName("chap_duration_label")
     mw.chap_duration_label.setFixedWidth(48)
     mw.chap_duration_label.setFixedHeight(24)
-    mw.chap_duration_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-    mw.chap_duration_label.mousePressEvent = lambda e: mw._toggle_remaining_time(mw.chap_duration_label, e)
+    mw.chap_duration_label.clicked.connect(mw._toggle_remaining_time)
 
     mw.current_chapter_label = ScrollingLabel("")
     mw.current_chapter_label.setObjectName("chapter_selector")
@@ -448,14 +447,11 @@ def build_secondary_controls(mw):
     mw.current_time_label.setFixedHeight(24)
     mw.current_time_label.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
 
-    mw.total_time_label = FreezableLabel("00:00:00")
+    mw.total_time_label = TimeToggleLabel("00:00:00")
     mw.total_time_label.setObjectName("total_time_label")
     mw.total_time_label.setFixedWidth(80)
     mw.total_time_label.setFixedHeight(24)
-    mw.total_time_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-    mw.total_time_label.mousePressEvent = lambda e: mw._toggle_remaining_time(mw.total_time_label, e)
-    mw.total_time_label.setMouseTracking(True)
-    mw.total_time_label.mouseMoveEvent = lambda e: mw._on_remaining_time_label_hover(mw.total_time_label, e)
+    mw.total_time_label.clicked.connect(mw._toggle_remaining_time)
 
     mw.sleep_timer_label = QPushButton("")
     mw.sleep_timer_label.setObjectName("sleep_timer_display")
@@ -511,8 +507,7 @@ def build_secondary_controls(mw):
     # Cursor is set dynamically (mouseMoveEvent), not statically here — the label fills
     # the whole vol_stack page but the icon it centers is much smaller; a static cursor
     # would show the hand over the full page instead of just the icon. Needs
-    # setMouseTracking so mouseMoveEvent fires without a button held (see
-    # total_time_label's identical setup just above).
+    # setMouseTracking so mouseMoveEvent fires without a button held.
     mw.muted_icon_label.setMouseTracking(True)
     mw.muted_icon_label.mousePressEvent = lambda e: mw._on_muted_icon_clicked(e)
     mw.muted_icon_label.mouseMoveEvent = lambda e: mw._on_muted_icon_hover(e)

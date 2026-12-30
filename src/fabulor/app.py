@@ -2379,11 +2379,11 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             slider.update()
             slider.setAttribute(Qt.WA_TransparentForMouseEvents, False)
             slider.setCursor(Qt.PointingHandCursor)
-            self.chap_duration_label.setCursor(Qt.PointingHandCursor)
             for lbl in (self.current_chapter_label, self.chap_elapsed_label,
                         self.chap_duration_label):
                 lbl.setStyleSheet("")
                 lbl.setAttribute(Qt.WA_TransparentForMouseEvents, False)
+            self.chap_duration_label.resync_cursor()
         else:
             # Stop any in-flight bg_color/fill_color animations before setting
             # transparent. If a theme fade started (and animated the slider colors
@@ -2407,7 +2407,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
                 # Invisible, so a press goes to the blank space behind it.
                 lbl.setAttribute(Qt.WA_TransparentForMouseEvents, True)
             self.current_chapter_label.set_clickable(False)
-            self.chap_duration_label.setCursor(Qt.ArrowCursor)
+            self.chap_duration_label.resync_cursor()
             self._chapter_label_clickable = False
 
     def _save_current_progress(self):
@@ -5247,7 +5247,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
 
     def _on_muted_icon_hover(self, event):
         """Hand cursor only over the icon's own small rect, not the whole label —
-        mirrors _on_remaining_time_label_hover's pattern for the same reason."""
+        as on the times (TimeToggleLabel), for the same reason."""
         self._resync_muted_icon_cursor(event.position().toPoint())
 
     def _resync_muted_icon_cursor(self, local_pos=None):
@@ -5277,32 +5277,11 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         if self.undo_overlay.isVisible():
             self._perform_undo()
 
-    @staticmethod
-    def _label_click_in_text(lbl, pos):
-        """True if pos (in lbl's local coords) falls within the label's
-        rendered, right-aligned text rather than its reserved empty space.
-        The box is sized for worst-case hour counts the text rarely reaches."""
-        fm = lbl.fontMetrics()
-        text_width = fm.horizontalAdvance(lbl.text())
-        return QRect(lbl.width() - text_width, (lbl.height() - fm.height()) // 2,
-                     text_width, fm.height()).contains(pos.toPoint())
-
-    def _toggle_remaining_time(self, lbl, event):
-        if not self._label_click_in_text(lbl, event.position()):
-            event.ignore()          # looks blank there: a press on blank space
-            return
-        if event.button() != Qt.LeftButton:
-            return
+    def _toggle_remaining_time(self):
         self.panel_manager.dismiss_sidebar()
         self.show_remaining_time = not self.show_remaining_time
         self.config.set_show_remaining_time(self.show_remaining_time)
         self._update_ui_sync()
-
-    def _on_remaining_time_label_hover(self, lbl, event):
-        if self._label_click_in_text(lbl, event.position()):
-            lbl.setCursor(Qt.PointingHandCursor)
-        else:
-            lbl.unsetCursor()
 
     def _on_speed_right_clicked(self, pos):
         """Right click sets the current playback speed as the default speed."""

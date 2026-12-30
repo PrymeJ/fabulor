@@ -102,3 +102,17 @@ def test_the_visible_text_icon_and_volume_bar_do_what_they_did(results):
     level, sidebar_closed = r["volume"]
     assert abs(level - 80) <= 2 and sidebar_closed
     assert r["above the bar"] == [level, True], "beside the bar: blank, the volume stays"
+
+
+def test_the_times_show_a_hand_exactly_where_a_click_toggles_them(results):
+    """Pryme: the chapter's time showed a hand over its whole box, with dead spots in it."""
+    r = results["times"]
+    assert "error" not in r, r["error"]
+    for key in ("chap_duration_label", "total_time_label"):
+        o = r[key]
+        assert 0 < o["hands"] < o["points"], (key, o)
+        assert o["differ"] == [], (key, "[remaining, x, y, hand, toggled]")
+        # The click drops the "-" the pointer was on; the time coming back brings the hand back.
+        assert o["still"][0].startswith("-") and not o["still"][2].startswith("-"), o
+        assert [o["still"][1], o["still"][3], o["still"][4]] == [True, False, True], (key, o)
+    assert r["ghosted"] == [True, False, True]

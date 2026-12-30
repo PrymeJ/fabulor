@@ -1014,8 +1014,9 @@ isolation.
   - **Other popups and panels:** the panels cover the row the labels are in, so only the last two reached them. The
     chapter list and Excluded Books close or collapse on any click outside, as before.
   - **As before:** a right click on the visible text or icon of those labels does nothing.
-  - **Not changed:** the hand cursor still shows over the whole box of the chapter's time, 48 px, blank part
-    included (the total time's follows its text).
+  - **The hand cursor on the times (Pryme: a bug by itself):** the chapter's time showed it over its whole box,
+    where a click on the blank part didn't toggle. The total time kept it when a click dropped the "-" under a
+    still pointer. Both are a `TimeToggleLabel` now, with one text area for the click and the hand.
 
 - **[2026-12-25] Mini player — feature, low priority, not started.** Pryme's idea: the full window
   isn't always needed. Fold it to a strip with the transport controls, the time and a small

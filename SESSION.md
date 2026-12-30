@@ -4,9 +4,11 @@ Branch `fix/blank-space-clicks`; not live-tested yet, not merged.
 
 - **Bug:** a press that missed a label's text or icon was swallowed, so the sidebar stayed open. An overridden
   `mousePressEvent` that just returns has handled the press as far as Qt is concerned: it needs `event.ignore()`.
-- **Fixed in** `ScrollingLabel`, `_toggle_remaining_time`, `_on_indicator_label_pressed`, `_on_muted_icon_clicked`
+- **Fixed in** `ScrollingLabel`, the two times, `_on_indicator_label_pressed`, `_on_muted_icon_clicked`
   and `TitleBar` (right click). The ghosted chapter row lets the mouse through (`_set_chapter_ui_active`), and
   `_on_drag_area_pressed` closes an open panel in an empty library too.
+- **The hand on the times** shows exactly where a click toggles them (`TimeToggleLabel`); the chapter's time had
+  it over its whole box.
 - **The times** are clickable on the text's own rows now, not on the 1-3 px above and below it.
 - **Tests:** `tests/test_realapp_blank_clicks.py` presses all over the window in eight states, so a new widget
   that swallows a click on blank space fails it.
