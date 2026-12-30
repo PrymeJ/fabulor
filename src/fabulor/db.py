@@ -899,6 +899,12 @@ class LibraryDB:
             ).fetchone()
             return row is not None
 
+    def is_book_finished(self, book_id) -> bool:
+        with self._get_conn() as conn:
+            return conn.execute("SELECT 1 FROM book_events WHERE book_id = ? "
+                                "AND event_type = 'finished' LIMIT 1",
+                                (book_id,)).fetchone() is not None
+
     def has_finished_books(self) -> bool:
         with self._get_conn() as conn:
             row = conn.execute(

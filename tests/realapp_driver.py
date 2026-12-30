@@ -3292,6 +3292,154 @@ def main():
         mw.close()
         out["closed"] = stored(book_id)
 
+    elif scenario.startswith("cut_"):
+        # cut_<how>_<where>_<launch|pick>_<steps>: a book damaged while the app is closed (launch) or
+        # another book plays (pick), then opened at its saved place.
+        #   how: half, near (cut 1 s past the place), old (half, and the quiet time is over), zeros,
+        #        none (healthy), xing (half of a file that states its length), vbr (healthy, 130 s,
+        #        reads as 47 s), edge (healthy, states 0.05 s less than the scanner measures)
+        #   where: single (100 s, saved at 80), long (2 h, 6000), and of 3 x 60 s: second (110),
+        #        last (170), first (saved at 170, the first file is damaged)
+        #   steps before opening: done (finished once), atend (saved at the end), late (mpv's
+        #        length comes 1 s late). After: play, other and back (pick from the Library), bar30 (a
+        #        click at 30%), undo, right (a right click at 90%), sleep (arm the timer), next, mend,
+        #        wait (the quiet time is over), reopen (close and start the app), end (wait for a
+        #        finished mark), close
+        import subprocess
+        import threading
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+        _, how, where, entry, *steps = scenario.split("_")
+        parts, bad, pos = {"single": (1, 1, 80.0), "second": (3, 2, 110.0), "last": (3, 3, 170.0),
+                           "first": (3, 1, 170.0), "long": (1, 1, 6000.0)}[where]
+        length = 7200 if where == "long" else 100 if parts == 1 else 60
+        if how in ("xing", "edge"):
+            book = os.path.join(lib, "A - Book")
+            os.makedirs(book)
+            for i in range(parts):
+                subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                                f"sine=frequency=300:duration={length}", "-q:a", "5",
+                                os.path.join(book, f"{i + 1:02}.mp3")], check=True)
+        else:
+            book = make_book("A - Book", parts, length)
+        if how == "vbr":        # healthy: 130 s, but with no header it reads as 47 s
+            with open(os.path.join(book, "01.mp3"), "wb") as fh:
+                for index, kb, n in ((14, 320, 1000), (5, 64, 4000)):
+                    fh.write((bytes([0xFF, 0xFB, index << 4, 0])
+                              + bytes(int(144 * kb * 1000 / 44100) - 4)) * n)
+        if how == "old":
+            ScannerWorker.UNREADABLE_QUIET_S = 0.0
+        ScannerWorker(str(db.db_path)).run_scan()
+        path = os.path.join(book, f"{bad:02}.mp3")
+        with open(path, "rb") as fh:
+            whole = fh.read()
+        if how == "edge":                       # 2.02 s before the scanner's end, 1.97 before mpv's
+            pos = db.get_book(book).duration - 2.02
+        book_id = save_position(book, pos)
+        local = pos - (bad - 1) * length
+        while steps[0] in ("done", "atend", "late"):
+            first = steps.pop(0)
+            if first == "done":                  # finished before, by the listener
+                db.write_book_event(book, "finished", book_id)
+            elif first == "atend":
+                save_position(book, db.get_book(book).duration)
+            else:                                # mpv's length arrives after the restore
+                from fabulor.player import Player
+                real_length = Player._on_duration_change
+                Player._on_duration_change = lambda self, name, value: threading.Timer(
+                    1.0, lambda: real_length(self, name, value)).start()
+
+        def damage():
+            size = len(whole)
+            data = {"zeros": bytes(size), "none": whole, "vbr": whole, "edge": whole,
+                    "near": whole[:int(size * (local + 1) / length)]}.get(how, whole[:size // 2])
+            with open(path, "wb") as fh:
+                fh.write(data)
+
+        def rows(query):
+            with db._get_conn() as conn:
+                return [list(r) for r in conn.execute(query)]
+
+        def state():
+            p = mw.player
+            up = mw.status_banner.isVisible() and not mw._banner_sliding_out
+            row = db.get_book_by_id(book_id)
+            return {"pos": p.time_pos, "paused": bool(p.pause), "wants": mw._wants_playing,
+                    "held": p.held_place is not None, "stored": stored(book_id),
+                    "loaded": mw.current_file == book, "eof": bool(p.eof_reached),
+                    "counting": mw.session_recorder._session_segment_start is not None,
+                    "bar": mw.progress_slider.value() / 1000 * (p.duration or 0),
+                    "row_length": row.duration, "file": p._current_vt_index + 1,
+                    "banner": mw.status_label.text() if up else None,
+                    "events": [r[0] for r in rows("SELECT event_type FROM book_events")]}
+
+        def pick(which):
+            mw.panel_manager._open_library_flow()
+            wait_until(lambda: mw.library_panel.isVisible()
+                       and not mw.panel_manager._any_panel_animating(), 5)
+            settle(0.5)
+            mw.library_panel.book_selected.emit(which)
+            settle(4)
+
+        if entry == "launch":
+            damage()
+            mw = start()
+        else:
+            config.set_last_book_id(db.get_book_id(other))
+            mw = start()
+            settle(1)
+            damage()
+            pick(book)
+        settle(3)
+        log = [["open", state()]]
+        for step in steps:
+            if step == "play":
+                QTest.mouseClick(mw.play_pause_button, Qt.LeftButton)
+                settle(4)
+            elif step == "next":
+                QTest.mouseClick(mw.next_button, Qt.LeftButton)
+            elif step == "other":
+                pick(other)
+            elif step == "back":
+                pick(book)
+            elif step == "mend":
+                with open(path, "wb") as fh:
+                    fh.write(whole)
+                settle(7)
+            elif step == "end":
+                wait_until(lambda: rows("SELECT 1 FROM book_events"), 60)
+            elif step.startswith("bar"):
+                bar = mw.progress_slider
+                QTest.mouseClick(bar, Qt.LeftButton, Qt.NoModifier,
+                                 QPoint(round(bar.width() * int(step[3:]) / 100), bar.height() // 2))
+            elif step == "undo":
+                mw._perform_undo()
+            elif step == "right":         # a right click on the bar: go there and play
+                mw._on_slider_right_clicked(0.9)
+                settle(2)
+            elif step == "sleep":         # arming the timer starts playback
+                mw.sleep_panel.set_sleep_timer(10)
+                settle(2)
+            elif step == "wait":          # the quiet time is over: the scan takes the new length
+                ScannerWorker.UNREADABLE_QUIET_S = 0.0
+                mw.change_check.reread_now([book])
+                settle(5)
+            elif step == "reopen":        # close Fabulor and start it again
+                mw.close()
+                log.append(["close", {"stored": stored(book_id)}])
+                settle(1)
+                mw = start()
+                settle(3)
+            elif step == "close":
+                mw.close()
+                log.append(["close", {"stored": stored(book_id)}])
+                break
+            settle(1.5)
+            log.append([step, state()])
+        else:
+            mw.close()
+        out["log"] = log
+
     elif scenario.startswith("skip_"):
         # skip_<bad files>_<start>_<state>_<steps>: a book of four 100 s files, some of which
         # don't open. start: seconds; state: play or pause; steps, each run once the one before

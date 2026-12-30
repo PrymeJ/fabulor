@@ -88,6 +88,7 @@ _EMBEDDED_CHAPTER_SEEK_OFFSET = -0.09
 # Embedded M4B only; VT/CUE paused-seek behaviour was not characterised.
 _PAUSED_SEEK_UNDERSHOOT_COMP = 0.37
 _MP3_SEEK_THRESHOLD: float = 60.0  # long seeks on single VBR MP3 use stop-and-load
+_OUT_OF_REACH_S: float = 2.0       # the scanner and mpv measure one file this differently at most
 _VT_MP3_SIZE_THRESHOLD: int = 40 * 1024 * 1024  # 40 MB — VT files above this use stop-and-load
 
 # _logical_pos delta-accumulation: sample-to-sample GLOBAL-position delta above which a
@@ -250,6 +251,11 @@ class Player(QObject):
         self._reopen_lock = threading.Lock()
         self._was_loaded: bool = False             # this book's file has loaded once
         self._kept_duration: float | None = None   # its length, while mpv has no file
+        # (position, length) of a book whose saved place its files don't reach: cut short, or
+        # read as too short. The position stays there, and mpv paused, until a seek that can land
+        # (hold_place). None in every other book.
+        self._held_place: tuple | None = None
+        self.restore_unchecked = None       # the book restored before mpv knew its length
 
     @staticmethod
     def format_time(seconds):
@@ -382,6 +388,7 @@ class Player(QObject):
         # sets self._eof = False as one of its very first assignments — see every seek_async
         # branch above), so normal tracking resumes immediately and unmodified.
         if (value is not None and not self._is_seeking and not self._eof
+                and self._held_place is None
                 and self._vt_failed_at is None):     # else a late sample of the file before
             global_value = value + (self._file_offset or 0)
             if settled_this_call:
@@ -441,7 +448,7 @@ class Player(QObject):
         # VT: use self._chapter_list directly — it holds the virtual timeline chapter
         # data (exact DB times, global positions). self._file_offset translates the
         # local mpv time_pos into the global VT position.
-        if self._eof or self._vt_failed_at is not None:
+        if self._eof or self._vt_failed_at is not None or self._held_place is not None:
             pass
         elif self._virtual_timeline is not None and self._chapter_list and value is not None:
             global_pos = (value or 0.0) + self._file_offset
@@ -692,10 +699,28 @@ class Player(QObject):
         if value is not None:
             self._cached_speed = value
 
+    def _cut_before_the_seek(self):
+        """mpv is at the end of a multi-file book's file because the seek under way points past
+        it: the file was cut short. Not an end: going on would lose the place, or in the last
+        file mark the book finished (2 of 4 runs, 2026-12-31). On mpv's thread."""
+        if (self._virtual_timeline is None or not self._is_seeking or self._seek_target is None
+                or self._pending_local_pos is not None):
+            return False
+        entry = self._virtual_timeline[self._current_vt_index]
+        length = self.instance.duration
+        return bool(length and entry['duration'] - length > _OUT_OF_REACH_S
+                    and length - (self._seek_target - entry['cumulative_start']) < 2.0)
+
     def _advance_or_finish(self):
         """Called when current file/stream reaches its end.
         For VT books: advance to next file or set _eof if last.
         For all other books: set _eof."""
+        if self._held_place is not None or self.restore_unchecked is not None:
+            return                               # a restore past a cut file's end, not the book's
+        if self._cut_before_the_seek():
+            logger.warning(f"[OUT-OF-REACH] file {self._current_vt_index} ends before "
+                           f"{self._seek_target:.2f}: not its real end")
+            return
         if self._virtual_timeline is not None:
             next_idx = self._current_vt_index + 1
             if next_idx < len(self._virtual_timeline):
@@ -719,7 +744,7 @@ class Player(QObject):
 
     def _on_pause_test(self, name, value):
         self._cached_pause = value
-        if value and not self._silent:           # that pause is go_silent's, not a file's end
+        if value and not self._silent and self._held_place is None:   # those aren't a file's end
             if self._is_vt_file_switch:
                 return  # transient pause during file load — ignore
             pos = self.instance.time_pos
@@ -868,7 +893,7 @@ class Player(QObject):
         self.output_was_open = False
         self._reopening, self._reopen_pos = False, None
         self._was_loaded = False
-        self._kept_duration = None
+        self._kept_duration = self._held_place = self.restore_unchecked = None
         # Is there an output? Asked now, off the main thread: the panel's slide-out leaves
         # plenty of time for the answer (5-15 ms).
         self._output_check = OutputCheck()
@@ -926,7 +951,8 @@ class Player(QObject):
             except Exception:
                 pre_book = None
             if pre_book and pre_book.duration and pre_book.progress is not None:
-                if pre_book.duration - pre_book.progress < 2.0:
+                if (pre_book.duration - pre_book.progress < 2.0
+                        and not self.place_out_of_reach(pre_book, loaded=False)):
                     self._eof = True
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", RuntimeWarning)
@@ -1057,7 +1083,7 @@ class Player(QObject):
             self.watch_output_open()
             self._set_mpv('ao', 'pulse')
             self._silent = False
-            if not self._start_paused:
+            if not self._start_paused and self._held_place is None:
                 self._set_mpv('pause', False)
         self.load_undecided = False
         self._play_file(path)
@@ -1368,6 +1394,8 @@ class Player(QObject):
             if self._silent and not value:
                 logger.warning("[AUDIO-RECOVERY] stays paused: there is no sound output")
                 return
+            if self._held_place is not None and not value:
+                return                           # mpv stands elsewhere: Play opens the file again
             self._set_mpv('pause', value)
             if self._output_watch is not None and not self._output_watch.answering:
                 # mpv's own report will come late, and Play/Pause must still toggle. Only
@@ -1497,6 +1525,57 @@ class Player(QObject):
         self._vt_restore_pending = pos
         self._seek_state_trace(f"defer_vt_restore_SET_pending(pos={pos!r})")
 
+    def place_out_of_reach(self, book, loaded=True):
+        """Does the book's saved place lie past what can be read of it (Pryme, 2026-12-31)? A seek
+        there is refused, and the book would open at 0:00, which the next save writes over it.
+        Two ways:
+        - the file reads as shorter than stored, and ends before the place, or less than 2 s
+          after it. It was cut, and the scan hasn't accepted that yet;
+        - the place is past the end of everything: a cut the scan has accepted, or a file whose
+          length reads as too short. A finished book stands at its end, which can read as
+          past it: that one is only held if its files are known to have got shorter.
+        ``loaded`` False: asked before the player has anything of this book."""
+        pos, stored = book.progress or 0.0, book.duration or 0.0
+        if pos <= 0 or not stored:
+            return False
+        reads = stored
+        if loaded:
+            reads = (self._book_duration if self._virtual_timeline is not None
+                     else self._cached_duration) or stored
+        past = pos - max(reads, stored)
+        if past > 0.05:
+            kept = self.config.get_kept_position(book.id)
+            if kept is not None and abs(kept["end"] - stored) < _OUT_OF_REACH_S:
+                return True                      # the scan put it aside, and it is still short
+            if past > _OUT_OF_REACH_S:
+                return not self.db.is_book_finished(book.id)
+        return (stored - reads > _OUT_OF_REACH_S and reads - pos < 2.0
+                and stored - pos >= 2.0)                 # else it stood at its end already
+
+    @property
+    def held_place(self):
+        return self._held_place
+
+    def hold_place(self, pos, length):
+        """Stand at ``pos``, which the book's files don't reach, paused. mpv stays where the file
+        opened. ``length``: what the bars count from."""
+        logger.warning(f"[OUT-OF-REACH] the saved place {pos:.2f} is past what can be read "
+                       f"({self._cached_duration}); held")
+        self._held_place = (pos, max(length or 0.0, pos))
+        self._eof = self._is_seeking = self._just_settled = False
+        self._seek_target = self._last_raw_global = None
+        self._logical_pos = pos
+        if self.instance:
+            self._set_mpv('pause', True)
+
+    def can_reach(self, pos):
+        """False for a seek that would leave a held place for one that can't be read either."""
+        if self._held_place is None:
+            return True
+        length = (self._book_duration if self._virtual_timeline is not None
+                  else self._cached_duration)
+        return bool(length) and length - pos >= 2.0
+
     def _abandon_seek_missing_file(self) -> None:
         """A VT cross-file seek targeted a file that no longer exists on disk. The
         caller has already set is_seeking/_seek_target/_logical_pos for a seek that
@@ -1521,8 +1600,15 @@ class Player(QObject):
         if not self.instance:
             return
         self.user_seek_pending = True
+        self.restore_unchecked = None            # a later seek counts, not the restore
         if self._seeks_held and self._hold_seek(pos):
             return                               # no file: a seek could never settle
+        if self._held_place is not None:
+            if not self.can_reach(pos):
+                self._is_seeking, self._seek_target = False, None    # _hold_seek's, if any
+                self._logical_pos = self._held_place[0]
+                return
+            self._held_place = None
         if self._silent:
             logger.warning(f"[AUDIO-RECOVERY] seek to {pos:.2f} on the silent output")
         # Any real seek supersedes a still-pending VT restore-on-load target — last write
@@ -1725,6 +1811,8 @@ class Player(QObject):
 
     @property
     def duration(self):
+        if self._held_place is not None:
+            return self._held_place[1]
         if self._virtual_timeline is not None:
             return self._book_duration
         if not self._cached_duration and self._seeks_held:

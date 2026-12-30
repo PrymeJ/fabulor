@@ -2420,6 +2420,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
 
     def _save_current_progress(self):
         """Saves the current playback position to both DB and Config."""
+        self._check_late_length()
         if self.current_file and self.player.is_initialized:
             # `_current_book is not None and _current_book.path == self.current_file`
             # (2026-09-22): an eleventh bug in the same EOF/book-switch family, found
@@ -4364,6 +4365,16 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             return book.id
         return self.db.get_book_id(self.current_file)
 
+    def _check_late_length(self):
+        """mpv's length came after the restore had asked for the saved place: is it out of reach?
+        Nothing saves a position while the length is unknown (Player.position_known)."""
+        book = self.player.restore_unchecked if self.player else None
+        if book is None or not self.player.duration:
+            return
+        if self.player.place_out_of_reach(book):
+            self.player.hold_place(book.progress, book.duration)
+        self.player.restore_unchecked = None     # last: until then mpv's end isn't the book's
+
     def _restore_position(self):
         logger.debug(f"[BOOKSWITCH-TRACE] _restore_position: entry current_file={self.current_file!r} "
                      f"_virtual_timeline_set={self.player._virtual_timeline is not None}")
@@ -4377,7 +4388,11 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         # This load's position is now known (spec 5.0: the failed-open guard holds it).
         self._last_saved_pos = book_data.progress if book_data and book_data.progress else 0.0
         self._load_pos_known = True
-        if book_data and book_data.progress > 0:
+        if book_data and self.player.place_out_of_reach(book_data):
+            # Its file was cut, or reads as too short: stand at the saved place, paused, instead
+            # of at 0:00. UnreadableFileNotice says so, and Play opens the file again.
+            self.player.hold_place(book_data.progress, book_data.duration)
+        elif book_data and book_data.progress > 0:
             # Restore to the exact saved position for all book types. This is NOT
             # chapter navigation — there is no boundary to clear — so no epsilon is
             # added. The old non-VT `+ _CHAPTER_BOUNDARY_EPSILON` caused position
@@ -4490,7 +4505,14 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
                 self.player.defer_vt_restore(book_data.progress)
             else:
                 self.player.is_seeking = True
-                self.player.seek_async(book_data.progress)
+                target, length = book_data.progress, self.player.duration
+                if length and length - target < 2.0:
+                    # mpv measures the file a little shorter than the scanner did, and a seek
+                    # into its last 2 s is refused, which opened the book at 0:00.
+                    target = max(0.05, length - 2.05)
+                self.player.seek_async(target)
+                if not length:
+                    self.player.restore_unchecked = book_data
         else:
             # No position to restore — clear the _is_seeking flag set by load_book.
             # Without this, _on_time_pos_change won't auto-clear it (since _seek_target
@@ -4577,6 +4599,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
 
     def _update_ui_sync(self):
         self._sync_media_controls()
+        self._check_late_length()
         self.audio_recovery.tick()
         self.unreadable_file.tick()
         # [SETTINGS-DUMP] probe (2026-08-15, bisect harness) — env-gated,
@@ -5037,6 +5060,9 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             try:
                 old_pos = self.player.time_pos or 0.0
                 new_pos = (self.progress_slider.value() / 1000) * self.player.duration
+                if not self.player.can_reach(new_pos):
+                    self.is_slider_dragging = False
+                    return                       # the bar goes back to the held place
                 self._trigger_undo(old_pos, new_pos)
                 self.player.seek_async(new_pos)
                 self.session_recorder.notify_seek(new_pos)
@@ -5062,6 +5088,9 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             # Calculate new position and add a tiny nudge (0.1s) to ensure
             # we land inside the intended chapter boundary.
             new_pos = min(self.player.duration, (ratio * self.player.duration) + 0.1)
+            if not self.player.can_reach(new_pos):
+                self.unreadable_file.play_pressed()      # this click plays; there it can't
+                return
 
             self._trigger_undo(old_pos, new_pos)
 
