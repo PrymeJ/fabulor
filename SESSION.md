@@ -1,6 +1,6 @@
 ## Session Summary — 2026-12-31 Session 1 — no seek target is left behind
 
-Same branch, `fix/unreadable-file-keeps-position`, not merged. Pryme tested the seven test books (TESTING.md).
+Same branch, `fix/unreadable-file-keeps-position`, merged as `74ec0e3`. Pryme tested the seven test books (TESTING.md).
 
 - **A seek target could stay behind** after a multi-file book opened, or skipped to, a place in a file's first second.
   A late sample of the file before, read with the new file's offset, was within 1 s of the target, so the seek
@@ -17,7 +17,7 @@ Same branch, `fix/unreadable-file-keeps-position`, not merged. Pryme tested the 
 
 ## Session Summary — 2026-12-30 Session 8 — getting past a file that doesn't open
 
-Same branch, `fix/unreadable-file-keeps-position`, not merged. Three changes in `player.py`, with Pryme's OK.
+Same branch, `fix/unreadable-file-keeps-position`, merged as `74ec0e3`. Three changes in `player.py`, with Pryme's OK.
 All of it depends on `Player._vt_failed_at`, which is set only when a file of a multi-file book has failed to
 open, until one opens. NOTES.md, 2026-12-30.
 
@@ -39,7 +39,7 @@ open, until one opens. NOTES.md, 2026-12-30.
 
 ## Session Summary — 2026-12-30 Session 7 — a file that can't be read costs the book nothing
 
-Branch `fix/unreadable-file-keeps-position`, not merged. Tested with made-up books only; the live checks are in
+Branch `fix/unreadable-file-keeps-position`, merged as `74ec0e3`. Tested with made-up books only; the live checks are in
 TESTING.md.
 
 - **An unreadable file of a known book** keeps its stored length and place in the file list, so no position is
