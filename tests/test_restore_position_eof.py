@@ -34,10 +34,17 @@ import types
 
 from fabulor.app import MainWindow
 from fabulor.models.book import Book
+from fabulor.player import Player
 
 
 class _FakePlayer:
-    def __init__(self, virtual_timeline=None):
+    # The real decision: none of these healthy books may be held at its place (2026-12-31).
+    place_out_of_reach = Player.place_out_of_reach
+
+    def __init__(self, book, config, db, virtual_timeline=None):
+        self.config, self.db = config, db
+        self.duration = self._cached_duration = self._book_duration = book.duration
+        self.restore_unchecked = None
         self._virtual_timeline = virtual_timeline
         self._eof = False
         self._logical_pos = None
@@ -76,6 +83,9 @@ class _FakeConfig:
     def get_last_position(self, book_id):
         return 0.0  # no live Config cache to layer on top of the DB value
 
+    def get_kept_position(self, book_id):
+        return None
+
     def get_book_speed(self, book_id):
         return None
 
@@ -91,6 +101,9 @@ class _FakeDB:
     def get_book(self, path):
         return self._book
 
+    def is_book_finished(self, book_id):
+        return False
+
     def update_progress(self, path, pos):
         self.update_progress_calls.append((path, pos))
 
@@ -102,9 +115,9 @@ class _FakeVolumeSlider:
 
 class _FakeMainWindow:
     def __init__(self, book, virtual_timeline=None):
-        self.player = _FakePlayer(virtual_timeline)
         self.config = _FakeConfig()
         self.db = _FakeDB(book)
+        self.player = _FakePlayer(book, self.config, self.db, virtual_timeline)
         self.current_file = book.path
         self.volume_slider = _FakeVolumeSlider()
         self.audio_tab = None
