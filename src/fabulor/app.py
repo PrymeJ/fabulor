@@ -40,6 +40,8 @@ from .ui.sidebar_hotspot import SidebarHotspot
 from .ui import main_window_builders as builders
 from . import audio_recovery
 from .audio_recovery import AudioRecovery
+from .unreadable_file import UnreadableFileNotice
+from . import unreadable_file
 from .db import LibraryDB
 from .library.scanner import LibraryScanner
 from .library import open_check
@@ -521,6 +523,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
                            f"{_converted} converted, {_dropped} dropped (no matching book)")
         self.player = Player(self.db, self.config)
         self.audio_recovery = AudioRecovery(self, self.player)
+        self.unreadable_file = UnreadableFileNotice(self, self.player)
         self._prev_chap_title = ""
         self._next_chap_title = ""
         self.theme_manager = ThemeManager(self)
@@ -1054,6 +1057,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         
         builders.build_status_banner(self)
         self._audio_banner_ending = False        # audio_hide_banner is taking its message down
+        self._unreadable_banner_ending = False   # the same for unreadable_hide_banner
         self._banner_anim = QPropertyAnimation(self.status_banner, b"pos")
         self._banner_anim.setDuration(220)
         self._banner_anim.setEasingCurve(QEasingCurve.OutCubic)
@@ -1851,6 +1855,10 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             # recovery's stays until the sound is back. A new message (True) takes over, and
             # the recovery shows its own again afterwards.
             text, show_banner, auto_hide = None, None, False
+        elif (show_banner is not True and not self._unreadable_banner_ending
+                and self.unreadable_banner_up()):
+            # The same for "Can't read this file.": only its ✕ takes it down.
+            text, show_banner, show_cancel, auto_hide = None, None, None, False
         # Any other message replaces the Rescan result, link included. Only sliding it out
         # leaves it as it is (as the timeout does), so nothing in it changes on the way.
         if text is not None or show_banner:
@@ -3068,7 +3076,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             return None                          # only its text changes
         running = QAbstractAnimation.State.Running
         fade = getattr(self.theme_manager, "_fade_anim", None)
-        if self.status_banner.isVisible():
+        if self.status_banner.isVisible() and not self.unreadable_banner_up():
             return f"another message ({self.status_label.text()!r})"
         if self._reveal_pending:
             return "the window not being shown yet"
@@ -3097,13 +3105,59 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             finally:
                 self._audio_banner_ending = False
 
+    # --- A file that can't be read (unreadable_file.py) ----------------------------------------
+
+    def unreadable_banner_up(self):
+        return (self.unreadable_file.due and self.status_banner.isVisible()
+                and not self._banner_sliding_out
+                and self.status_label.text() == unreadable_file.TEXT)
+
+    def unreadable_show_banner(self, text):
+        self._update_status_banner_ui(text=text, show_banner=True, show_cancel=False)
+        self._set_eof_close_handler(self.unreadable_file.dismissed)
+        self.eof_close_btn.setEnabled(True)
+        self.eof_close_btn.show()
+
+    def unreadable_hide_banner(self):
+        if (self.status_banner.isVisible() and not self._banner_sliding_out
+                and self.status_label.text() == unreadable_file.TEXT):    # not another message
+            self._unreadable_banner_ending = True
+            try:
+                self._dismiss_status_banner()
+            finally:
+                self._unreadable_banner_ending = False
+
+    def unreadable_may_judge(self):
+        return bool(self.current_file and self._load_pos_known and self._position_trusted()
+                    and not self._switch.in_deadzone and self._open_guard is None
+                    and self._waiting_state_for(self._current_book_id()) is None)
+
+    def unreadable_stopped(self):
+        """Playback has stopped by itself: the button offers Play, and the session pauses."""
+        self._save_current_progress()
+        if self.session_recorder.is_active:
+            self.session_recorder.pause()
+        self.player.pause = True
+        self._set_wants_playing(False, pressed=False)
+        self.library_panel.set_is_playing(False)
+
+    def unreadable_try_again(self):
+        book_id = self._current_book_id()
+        self._set_open_guard(book_id)
+        self._reload_current(self.current_file, True, self._open_guard["pos"])
+
+    def _show_failed_open(self, reason, playing):
+        if not self.unreadable_file.failed_to_open(reason, playing):
+            self._update_status_banner_ui(text=f"Failed to load: {reason.rstrip('.')}.",
+                                          show_banner=True, auto_hide=True)
+
     def _reload_failed(self, reason="File missing."):
         """The one reload after a relink failed too: show the error and stop (not flagged:
         the check found the files)."""
+        playing = bool(self._reload_pending and self._reload_pending["playing"])
         self._reload_pending = None
         self._end_failed_open()
-        self._update_status_banner_ui(text=f"Failed to load: {reason.rstrip('.')}.",
-                                      show_banner=True, auto_hide=True)
+        self._show_failed_open(reason, playing)
 
     def _update_chapter_label_clickability(self):
         """Enable the chapter label as a clickable link only when there are 2+ chapters.
@@ -3320,7 +3374,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
     def _adopt_new_files(self, new):
         """Reload the loaded book in the files ``new`` (a layout), at its live position
         converted from the files the player loaded. At most once per file list."""
-        from .library.relink import convert_position, layout_names
+        from .library.relink import convert_kept, convert_position, layout_names
         book_id = self._current_book_id()
         loaded = self._player_layout()
         if book_id is None or loaded is None:
@@ -3346,8 +3400,10 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             pos = self.player.time_pos
         else:
             pos = float(self._last_saved_pos or 0.0)
-        converted = convert_position(
-            loaded, new, pos, lambda m: logger.warning(f"[FILES-CHANGED] loaded book: {m}"))
+        # A place in the book that its files were too short for, and may not be now.
+        converted, _ = convert_kept(
+            loaded, new, pos, self.config.get_kept_position(book_id),
+            lambda m: logger.warning(f"[FILES-CHANGED] loaded book: {m}"))
         playing = self._wants_playing
         logger.warning(f"[FILES-CHANGED] loaded book_id={book_id}: {len(loaded)} -> "
                        f"{len(new)} files; position {pos:.1f} -> {converted:.1f}; reloading "
@@ -3824,8 +3880,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
                                  seek_target=seek_target)
         else:
             self._end_failed_open()
-            self._update_status_banner_ui(text=f"Failed to load: {reason.rstrip('.')}.",
-                                          show_banner=True, auto_hide=True)
+            self._show_failed_open(reason, playing)
 
     # --- A failed open whose rows don't match the folder (open_check.STALE) ---------------
     #
@@ -3894,9 +3949,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         if not ok:
             logger.warning(f"[OPEN-REREAD] book_id={book_id} not re-read (ok={ok})")
             self._end_failed_open()
-            self._update_status_banner_ui(
-                text=f"Failed to load: {intent['reason'].rstrip('.')}.", show_banner=True,
-                auto_hide=True)
+            self._show_failed_open(intent["reason"], intent["playing"])
             return
         if intent["loaded"] and self._open_guard is not None:
             pos = self._open_guard["pos"]            # converted by _adopt_new_files
@@ -4514,6 +4567,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
     def _update_ui_sync(self):
         self._sync_media_controls()
         self.audio_recovery.tick()
+        self.unreadable_file.tick()
         # [SETTINGS-DUMP] probe (2026-08-15, bisect harness) — env-gated,
         # independent of playback state and of the transport-bar blur overlay
         # entirely, so this same probe works unmodified on `main` (needed to
@@ -4535,7 +4589,8 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             # Guard against accessing player before a file is loaded
             mpv_pos = self.player.time_pos if self.current_file else None
             dur = self.player.duration if self.current_file else None
-            is_paused = (self.player.pause if self.current_file else True) and not self.player._is_vt_file_switch
+            is_paused = (self.player.pause if self.current_file else True) and (
+                not self.player._is_vt_file_switch or self.unreadable_file.dead)
             speed = self.player.speed or 1.0
 
             current_time = time.time()
@@ -5908,6 +5963,8 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
              else self.audio_recovery.pause_pressed)()
             if self._open_intent is not None:
                 self._show_looking_banner()
+            return
+        if self.unreadable_file.play_pressed():
             return
         if self.player.eof_reached or self.play_pause_button.text() == "Restart":
             # The shared check, off the main thread, before anything is written: a failed

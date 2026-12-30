@@ -1,3 +1,23 @@
+## Session Summary — 2026-12-30 Session 7 — a file that can't be read costs the book nothing
+
+Branch `fix/unreadable-file-keeps-position`, not merged. Tested with made-up books only; the live checks are in
+TESTING.md.
+
+- **An unreadable file of a known book** keeps its stored length and place in the file list, so no position is
+  converted; title, author, cover and the file details stay too (`ScannerWorker._keep_stored`). Before, a file
+  of zeros cost a single-file book its position, length, title, author and cover.
+- **A file that got shorter** in the last 10 minutes isn't believed yet: old length kept, book read again
+  when the folder has held still (`recheck_later`, and `check_folder` after a restart).
+- **The shorter length accepted:** a position beyond the end of the last file stays. In an earlier file it
+  waits at that file's end and goes back when the file is whole again (`relink.convert_kept`, `keptpos_` in the
+  settings).
+- **"Can't read this file."** (`unreadable_file.py`): a banner that stays until its ✕ is clicked and comes back
+  after other messages. Skipping carries on playing; Play without skipping shows it again. The book is never
+  marked finished.
+- **Open, waiting for Pryme's OK:** skipping past a file that doesn't open at all (seek code), TODO.md.
+- **Tests:** `tests/test_unreadable_files.py` (scans; 48 of its 52 failed on `main`) and
+  `tests/test_realapp_unreadable.py` (real window, real mpv).
+
 ## Session Summary — 2026-12-30 Session 6 — blank space in the player takes clicks again
 
 Branch `fix/blank-space-clicks`; tested and working live (Pryme).

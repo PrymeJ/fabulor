@@ -980,6 +980,12 @@ class LibraryDB:
                 "WHERE path=?", (book_path,)).fetchone()
         return {f: (row[f'file_{f}'] if row else None) for f in FILE_NOTICE_BITS}
 
+    def get_file_rules(self, book_path: str) -> int:
+        """Which reading rules produced the stored file_* values (FILE_RULES; 0: never read)."""
+        with self._get_conn() as conn:
+            r = conn.execute("SELECT file_rules FROM books WHERE path = ?", (book_path,)).fetchone()
+        return (r[0] or 0) if r is not None else 0
+
     def raise_tag_notice_fields(self, book_path: str, fields) -> None:
         """The notice for these fields: Pryme saved his own text in a field whose file value
         changed while he was editing it (round I item 1). His text stays; the file's waits."""

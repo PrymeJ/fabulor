@@ -705,6 +705,7 @@ edit to break it, not with its topic.**
 - DO NOT swap `get_book_count()` and `get_visible_book_count()` — they serve different purposes
 - Metadata-preservation guards in `upsert_book`/`upsert_books_batch`/`reparse_library` — one shared fact, three consequences
 - Never leave an unsettled or skipped book to "the next pass"
+- A file that couldn't be read says nothing about a known book: keep what is stored of it
 
 **`.claude/rules/stats-data.md`**: Stats queries, streaks and the streak grid cache. Loads with `db.py`, `ui/stats_panel.py`.
 
@@ -881,6 +882,7 @@ src/fabulor/
 ├── session_recorder.py       # SessionRecorder — session open/pause/resume/close, checkpoint, furthest-pos tracking
 ├── audio_output.py           # Is there a real sound output (pactl)? OutputCheck: the same on a thread. StuckWatch: frees mpv when opening an output hangs it. Never calls mpv
 ├── audio_recovery.py         # AudioRecovery: keeps the book on the silent output while there is none, and brings the sound back
+├── unreadable_file.py        # UnreadableFileNotice: playback stopped at a file that can't be read; its banner, and carrying on after a skip
 ├── sprint_ledger.py          # HeardLedger — audio heard before and during a Listening Sprint, for backward-seek compensation (pure, no Qt)
 ├── book_switch.py            # BookSwitchState — single authority for the book-switch transition lifecycle (phase, deadzone, pre-switch captures, deferred flags)
 ├── media_controls.py         # MediaControls: earbud gestures and media keys over MPRIS (QtDBus); started from main.py only

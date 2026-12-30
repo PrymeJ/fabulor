@@ -1,3 +1,28 @@
+## 2026-12-30 — A file that can't be read for a moment cost the book its position and details
+
+**Cause.** Two things read as facts what were only failures. A file mutagen couldn't read counted as length 0
+(single file) or as gone (multi-file), so the position was converted into files that weren't what was on the
+disk; and the title and author fell back to the folder name and the cover was cleared. A half-copied plain MP3
+is worse: it reads as a valid, shorter file, so nothing says that it is damaged.
+
+**mpv at a damaged file** (real window, `ao=null`):
+- Zeros, or cut to nothing, while the file is open: mpv plays what it has buffered, then `eof-reached` turns
+  true and `keep_open='always'` pauses it, well before the file's length. `_on_pause_test` only advances within
+  1.5 s of the end, so the book just stood there with the Pause icon, and the listening session went on counting.
+  Nothing is reported. `UnreadableFileNotice` finds it: paused, wanted, at rest, and mpv says eof-reached.
+- The file no longer opens: end-file with an error, "unrecognized file format".
+- A plain MP3 cut in half: mpv takes the shorter length as the real one. A normal end, so "finished"
+  (TODO.md). One with a Xing header, or an M4B with its index in front, still knows its length and stops.
+
+**Asking mpv without waiting.** `eof-reached` is asked with `command_async('expand-text', …)`. A direct read
+would wait for mpv, which may be stuck opening its sound output after a change of file; leaving the question
+out during that watch delayed carrying on after a skip by 4 s.
+
+**The loaded book needs the kept place too.** The scan leaves a position beyond a cut single file alone, but the
+player can only stand at the cut file's end. When the file was whole again the window converted the player's 29.9
+and wrote it over the stored 50. So the place stays known until the files change once more. Found only in the
+real window (`loaded_short` in `tests/realapp_driver.py`).
+
 ## 2026-12-30 — Sound recovery: the banner that stopped showing, and a dead stream taken for sound
 
 Pryme's live test of `b733f34`. Three faults, all from that session's log.

@@ -23,8 +23,8 @@ from collections import deque
 from dataclasses import dataclass
 
 from .open_check import _reachable
-from .scanner import (REREAD_NOW, UNREADABLE_MARK, fingerprint_unchanged, folder_fingerprint,
-                      folder_snapshot, is_readable_sig, last_change)
+from .scanner import (REREAD_NOW, SHORTENED_MARK, ScannerWorker, fingerprint_unchanged,
+                      folder_fingerprint, folder_snapshot, last_change, quiet_in, sig_mark)
 
 logger = logging.getLogger(__name__)
 
@@ -111,9 +111,12 @@ def check_folder(path, stored_sig, stored_shape, audio_exts, stop=None, now=None
         return "unlistable", None
     sig, shape = fp
     if fingerprint_unchanged(stored_sig, sig):
+        if (sig_mark(stored_sig) == SHORTENED_MARK
+                and not quiet_in(path, ScannerWorker.UNREADABLE_QUIET_S)):
+            return "changed", False     # a shorter file has held still: believe it now
         return "unchanged", shape
     if stored_shape and shape == stored_shape and stored_sig:
-        new_sig = sig if is_readable_sig(stored_sig) else UNREADABLE_MARK + sig
+        new_sig = sig_mark(stored_sig) + sig
         return "shifted", (new_sig, shape)
     return "changed", is_copying(path, audio_exts, now=now)
 

@@ -9,6 +9,12 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
 
 ## Summary index
 
+### Worth fixing
+- [2026-12-30] **NEXT:** a half-copied plain MP3 opened at a launch or a pick starts at 0:00 and loses the
+  saved position
+- [2026-12-30] A half-copied plain MP3 is marked finished where the copy ends
+- [2026-12-30] Skipping past a file that doesn't open, in a multi-file book (waiting for Pryme's OK: seek code)
+
 ### Check `TRIPWIRES.txt` now and then (standing reminder — not a task to finish)
 - [2026-10-30] Guards that catch a rare, unreproducible race write one line to
   `TRIPWIRES.txt` in the repo root (`logger_setup.record_tripwire`; outside a source checkout,
@@ -889,7 +895,6 @@ isolation.
 ### Volume / transport UI
 - [2026-11-16] Play silently does nothing after the audio server restarts — fixed and merged; a few live checks left; chapter slider pinned at full still unexplained
 - [2026-12-29] A reloaded single MP3 can stay paused when it should play (rare race)
-- [2026-12-29] A book whose file can't be read for a moment loses its position
 - [2026-12-28] Earbud gestures: done on Linux; a Windows version and two small extras left
 - [2026-12-25] Mini player: fold the window to a small strip — feature, low priority, not started
 
@@ -909,6 +914,33 @@ isolation.
 - [2026-07-14] App-start flow-animation baseline roughness (Regime A) — standalone ~70ms hitch
 
 ## Pending
+
+- **[2026-12-30] NEXT: a half-copied plain MP3 opened at a launch or a pick starts at 0:00 and loses the saved
+  position.** Real window, a made-up 100 s MP3 saved at 80 s and cut in half while the app was closed. The book
+  opens at the start, before any scan; 80 stays stored for the moment (Play goes on from the start with 80
+  still stored), and picking another book writes 0.05 over it. The scan is not the cause: it keeps the old
+  length and the position (`ScannerWorker._keep_stored`). What is known: the restore asks for 80 s, and mpv
+  reads the cut file as 49.9 s long. The step that then stores 0 isn't traced. A header (Xing) or an M4B with
+  its index in front is safe: mpv knows the real length.
+
+- **[2026-12-30] A half-copied plain MP3 is marked finished where the copy ends.** Same made-up file, saved at
+  40 s: it plays to 49.7 s, then "Marked as finished.". A plain MP3 has no length in it, so to mpv this is a
+  healthy shorter file and a real end. Files that are damaged rather than cut are not affected
+  (`tests/test_realapp_unreadable.py`). Idea: at the end, compare with the stored length of a file the scan has
+  marked as just shortened (`scanner.SHORTENED_MARK`).
+
+- **[2026-12-30] Skipping past a file that doesn't open, in a multi-file book. Waiting for Pryme's OK, because it
+  is seek and multi-file code.** Everything else about "Can't read this file." is done. Skipping works when the
+  file went bad while it was open. When it doesn't open at all (measured in the real window, 02 of 4 bad):
+  - After the failure the believed position is sometimes a whole file too far (119.8 instead of 59.8), so
+    Next goes to 04 and skips 03. After a Play that failed again it is empty, and Next goes back to 02.
+  - A click on the progress bar does nothing (`Player.can_seek` is False with no file open).
+  - A seek inside the bad file never settles: `is_seeking` stays True until the next skip.
+
+  *Plan, all in `player.py`:* (1) a file that fails to open leaves the believed position where that
+  file starts, or, for a failed seek, where the book was; (2) `seek_async` treats a target in the current file as
+  a change of file when that file isn't open, so it is opened, or fails with the banner again; (3) `can_seek`
+  is also True for a multi-file book stopped this way. Then VT and Undo are checked first, as the rule says.
 
 - **[2026-12-30] The scan banner: what's left.** The rest is fixed and merged (`1a4bfb7`, TODO_ARCHIVE.md).
   - **Not explained:** with Frosty on, one of three Full scan starts still had a 76 ms gap in the slide.
@@ -989,12 +1021,6 @@ isolation.
   `test_a_single_mp3_restored_past_60s_comes_back_playing_at_the_target`: 2 of 24 runs at `ad049db`,
   3 of 23 at `082ed24`; without the delays none in 15. Pressing Play works around it. Idea: let the
   reload's play state be set in one place, after the stop-and-load has finished.
-
-- **[2026-12-29] A book whose file can't be read for a moment loses its position.** Found while
-  testing the above, and not part of it: the playing book's only file was overwritten with zeros, the
-  folder check re-read it with length 0, and `[FILES-CHANGED]` moved the saved position from 152.0 to
-  0.0. A file that is half copied when it is read might do the same (not tested). Idea: don't convert the
-  position when the new total length is 0 or unknown.
 
 - **[2026-11-02] README screenshots from a legal demo library.** The README (`72106c5`) has no
   screenshots. Pryme won't publish them with his real library, even self-made audiobooks: real

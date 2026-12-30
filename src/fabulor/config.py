@@ -1,3 +1,5 @@
+import json
+
 from PySide6.QtCore import QSettings
 
 class Config:
@@ -178,6 +180,21 @@ class Config:
     def set_last_position(self, book_id, pos):
         """Saves the current timestamp for a specific file."""
         self._set_book_value("pos_", book_id, pos)
+
+    def get_kept_position(self, book_id):
+        """The place in the book its files got too short for (relink.convert_kept), or None."""
+        try:
+            kept = json.loads(self._get_book_value("keptpos_", book_id) or "null")
+            return {"file": kept["file"], "offset": float(kept["offset"]),
+                    "end": float(kept["end"])}
+        except (TypeError, ValueError, KeyError):
+            return None
+
+    def set_kept_position(self, book_id, kept):
+        if kept is not None:
+            self._set_book_value("keptpos_", book_id, json.dumps(kept))
+        elif self._get_book_value("keptpos_", book_id) is not None:
+            self._set_book_value("keptpos_", book_id, "")
 
     def get_last_book_id(self):
         """The book to restore at launch, or None. Keyed by books.id since 2026-11-18

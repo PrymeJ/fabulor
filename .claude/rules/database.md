@@ -58,3 +58,15 @@ Round K (2026-12-26): a folder still changing after its settle is checked again 
 The same holds for a small scan: a folder it decides not to read yet must be in its result (`unsettled`), or the watcher never tracks it, and nothing written inside a folder touches the watched root. Found 2026-12-28: a flagged book's folder without audio was skipped silently, so a book copied back from another drive stayed missing until a Rescan. It is now reported (and in `returning`) for 30 minutes after its last change; pinned by `test_a_flagged_book_whose_folder_comes_back_before_its_audio`.
 
 Nor can the root's listing be the only trigger: on a FUSE drive `.fuse_hidden` files keep a deleted book's folder in place, so copying the book back changes nothing in the root, and `BookWatcher` skips missing books. `WatchCore.sync_missing` watches the folder of every missing book that still exists. New code that sets or clears `is_missing` outside a scan must call `folder_watcher.sync_missing()` after it; pinned by `test_a_missing_book_copied_back_into_its_leftover_folder_returns`.
+
+### A file that couldn't be read says nothing about a known book: keep what is stored of it
+Added 2026-12-30, after a file unreadable for a moment cost a book its position, length, title, author and cover.
+- `_extract_metadata` reports what it couldn't read (`audio_read`, `first_unread`, `title_unread`,
+  `cover_unread`), and `ScannerWorker._keep_stored` puts the stored values back. A new field read from a file
+  needs the same: never write its empty or folder-name fallback over a known book's value.
+- A file that got shorter is believed only after its folder has been unchanged for `UNREADABLE_QUIET_S`: a
+  half-copied plain MP3 reads as a healthy shorter file. Whoever holds a length back must also have the book
+  read again (`recheck_later` now, `SHORTENED_MARK` after a restart).
+- A saved position is never cut to a shorter length: `relink.convert_kept`, not a clamp.
+
+Pinned by `tests/test_unreadable_files.py` and, for the loaded book, `tests/test_realapp_unreadable.py`.

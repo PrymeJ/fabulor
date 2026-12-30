@@ -1,3 +1,35 @@
+## A file that can't be read — 2026-12-30 Session 7
+
+Use a test book, never one of your own. Setup, once: an empty folder outside your library holding one copied
+multi-file MP3 book, 4 files or more, a few minutes each. Keep a second copy of that book elsewhere for repairs. Add the
+folder as a scan location. When done, remove the location; its listening time stays in Stats unless you delete
+it in Book Detail > History. Each `cp` or `head` below writes only to the test book: check the path before
+pressing Enter.
+
+`BAD="/path/to/test library/Book/02.mp3"` and `GOOD="/path/to/spare copy/02.mp3"`
+
+Damaging a file: `head -c $(stat -c %s "$GOOD") /dev/zero > "$BAD"`. Repairing it: `cp "$GOOD" "$BAD"`
+
+**Nothing is lost**
+- [ ] Paused about halfway into the second file, damage it and wait 15 s. Position, length, title, author and
+      cover stay, in the player and in the Library. Repair it, wait 15 s: still the same.
+- [ ] Damage the first file: title, author and cover stay.
+- [ ] Half a copy: `head -c 1000000 "$GOOD" > "$BAD"`. The book's length stays for 10 minutes, then gets
+      shorter by itself. Repair it: the length comes back, and so does the position if you hadn't moved it.
+
+**The banner**
+- [ ] Play in the second file and damage it. Within a minute or so playback stops: "Can't read this file." on one
+      line with a ✕, the button shows Play, and the book is not marked finished.
+- [ ] Leave it for a while: it stays. Start a Rescan: its message shows, then the banner comes back.
+- [ ] Press Play without skipping: it stops again and the banner is there. After the ✕ too.
+- [ ] Next: the third file plays on by itself. Again with the chapter list, and with a click on the
+      progress bar. The banner stays until its ✕ is clicked.
+- [ ] Pick another book while the banner is up: it goes.
+- [ ] Damage the last file and play into it: not marked finished.
+- [ ] Play an undamaged short book to its end: "Marked as finished." as always.
+
+Not to be tested yet: damaging the second file while the first one plays, then skipping (TODO.md, "Worth fixing").
+
 ## Clicks on blank space in the player — 2026-12-30 Session 6
 
 Ticked: both changes (the clicks on blank space, the hand on the times) tested and working live, Pryme, 2026-12-30.
