@@ -2233,6 +2233,53 @@ def main():
             wait_until(lambda: not mw.scanner.is_full_scan_running(), 10)
             settle(0.5)
             mw.close()
+        elif kind == "in_place":
+            # Where the banner stands from the moment a Rescan's result comes.
+            from PySide6.QtCore import QObject
+            ScannerWorker(str(db.db_path)).run_scan()
+            mw = start()
+            mw.change_check._launch_done = True
+            settle(1)
+            real_small, go_on = ScannerWorker._run_small_scan, []
+
+            def held(self):
+                while not go_on:
+                    time.sleep(0.01)
+                real_small(self)
+            ScannerWorker._run_small_scan = held
+            places = []
+
+            class Places(QObject):
+                def eventFilter(self, obj, event):
+                    if event.type() in (QEvent.Type.Move, QEvent.Type.Hide, QEvent.Type.Show):
+                        places.append(event.type().name if event.type() != QEvent.Type.Move
+                                      else mw.height() - obj.y())
+                    return False
+            watch = Places()
+            mw.status_banner.installEventFilter(watch)
+            out["ways"] = {}
+            for name in ("up", "hidden"):
+                go_on.clear()
+                mw.library_controller.start_rescan()
+                settle(0.5)
+                was = [mw.status_label.text(), mw.height() - mw.status_banner.y(),
+                       mw.cancel_scan_btn.isVisible()]
+                if name == "hidden":
+                    mw._dismiss_status_banner()
+                    wait_until(lambda: not mw.status_banner.isVisible(), 3)
+                places.clear()
+                go_on.append(1)
+                shown = wait_until(lambda: mw._banner_link is not None, 10)
+                settle(0.5)
+                out["ways"][name] = {
+                    "was": was, "shown": shown, "places": list(places),
+                    "text": mw._banner_link and mw._banner_link["text"],
+                    "rich": mw.status_label.textFormat() == Qt.RichText,
+                    "up": mw.height() - mw.status_banner.y(),
+                    "buttons": [mw.cancel_scan_btn.isVisible(), mw.eof_close_btn.isVisible()],
+                    "timer": [mw.status_hide_timer.isActive(), mw.status_hide_timer.interval()]}
+                mw._dismiss_status_banner()
+                wait_until(lambda: not mw.status_banner.isVisible(), 3)
         elif kind == "fit":
             mw = start()
             mw.change_check._launch_done = True

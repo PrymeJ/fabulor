@@ -2012,7 +2012,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         if shortened:
             logger.warning(f"[RESCAN] banner shortened ({shortened}): {text!r}")
         found = text != NO_CHANGES
-        self._update_status_banner_ui(text=text, show_banner=True, show_cancel=False)
+        self._update_status_banner_ui(text=text, show_banner=True, show_cancel=False, in_place=True)
         self._banner_link = {"text": text, "locations": locations,
                              "ms": 3000 if found else 8000, "sep": SEP, "link": LINK}
         self.status_label.setTextFormat(Qt.RichText)

@@ -721,6 +721,18 @@ def test_scan_cancelled_replaces_the_text_of_a_banner_already_up(tmp_path_factor
     assert 0 < ways["sliding out"]["at"] < 36 and "Hide" not in ways["sliding out"]["places"]
 
 
+def test_a_rescan_result_replaces_the_text_of_a_banner_already_up(tmp_path_factory):
+    """It threw "Rescanning…" below the window and slid up again, right after the first slide."""
+    ways = _run("rescan_in_place", tmp_path_factory)["ways"]
+    for name, w in ways.items():
+        assert w["was"] == ["Rescanning all folders...", 36, True], (name, w)
+        assert w["shown"] and w["text"] == "No changes found" and w["rich"], (name, w)
+        assert w["up"] == 36 and w["buttons"] == [False, True], (name, "the ✕ closes it", w)
+        assert w["timer"] == [True, 8000], (name, w)
+    assert ways["up"]["places"] == []
+    assert "Show" in ways["hidden"]["places"], "not up: it slides in as before"
+
+
 def test_an_unchanged_background_state_does_not_restyle_the_player(tmp_path_factory):
     """Setting the same stylesheet again stalled the banner's slide at a scan's start."""
     r = _run("bg_suppressed_repeat", tmp_path_factory)
