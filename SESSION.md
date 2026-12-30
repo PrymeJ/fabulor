@@ -1,3 +1,16 @@
+## Session Summary — 2026-12-30 Session 3 — no raw HTML when the Rescan result is dismissed
+
+Branch `fix/audio-output-recovery`; **not live-tested yet, not merged**. On `main` since the Rescan link came
+(`6a2d996`).
+
+- **Bug:** the ✕ showed `<a href="full" …` while the banner slid out. `_clear_banner_link` made the label
+  plain while it still held the link's markup. The Full scan link did it too when no scan could start. The
+  timeout never clears the link, and any other message brings its own text, so those were fine.
+- **Fix:** sliding out leaves the message untouched, as the timeout does; the next message clears it. Only
+  taking the markup out moved the text 12 px sideways, because the ✕ beside it went at once.
+- **Test:** `rescan_dismiss` in `tests/realapp_driver.py`: eight ways out, by what the label painted.
+- The sound banner after cancelled Full scans (Session 2) passed Pryme's live test.
+
 ## Session Summary — 2026-12-30 Session 2 — the sound banner shows again, and silence isn't taken for sound
 
 Branch `fix/audio-output-recovery`; **not live-tested yet, not merged**. From Pryme's live test and its log.

@@ -1,3 +1,8 @@
+## The Rescan result sliding out — 2026-12-30 Session 3
+
+- [ ] Rescan, then the ✕: the message slides out as it is, no raw HTML and no sideways jump.
+- [ ] The same by waiting it out, and by its Full scan link (there the scan's own message comes instead).
+
 ## Sound after an audio server restart — 2026-12-30 Session 1
 
 Replaces the list of 2026-12-29: that version failed Pryme's live test on two points (the order of
@@ -26,9 +31,9 @@ shows, hides or is due but held back has one too, with the reason. **In normal u
 - [ ] No output, press Play and at once Pause, before the banner is up: it doesn't show.
 - [ ] Banner up, then another message in its place (cancel a Rescan): the sound banner comes back once
       that message is gone. The same with the book paused.
-
-- [ ] No output while playing, banner up. In Settings start a Full scan and cancel it, three times. Close
+- [x] No output while playing, banner up. In Settings start a Full scan and cancel it, three times. Close
       Settings, Back: it plays. No output again: **the banner shows** (it didn't, 2026-12-30).
+      Passed, Pryme, 2026-12-30.
 
 **A seek during the wait wins** (each: playing and paused; single-file and multi-file book)
 - [ ] Playing, No output, wait for the banner, then seek with the progress bar, the chapter bar,

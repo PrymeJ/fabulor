@@ -683,6 +683,25 @@ def test_a_rescan_reports_its_result_with_the_full_scan_link(tmp_path_factory):
     assert r["right_click_full"]
 
 
+def test_the_rescan_result_never_shows_its_markup_on_the_way_out(tmp_path_factory):
+    """Pryme, 2026-12-30: the ✕ made it a plain label still holding the HTML. What is painted
+    from the dismissal on: nothing new, or only the next message."""
+    ways = _run("rescan_dismiss", tmp_path_factory)["ways"]
+    for name, w in ways.items():
+        assert w["painted"] and not any("<a" in text for text, _x, _w in w["painted"]), (name, w)
+    for name in ("close", "timeout", "link, no scan started"):
+        assert ways[name]["gone"], name
+        assert ways[name]["painted"] == ways["timeout"]["painted"], "nor does it move"
+        assert ways[name]["painted"][0][0] == "rich", name
+    for name, text in (("new message", "Another message."),
+                       ("text only", "Library updated: 2 books."),
+                       ("sound banner", "Waiting for the sound output…"),
+                       ("timeout, then sound banner", "Waiting for the sound output…")):
+        assert ways[name]["painted"][-1][0] == text and not ways[name]["link_left"], (name, ways)
+    assert not ways["link"]["link_left"]
+    assert not any(w["close_left"] for w in ways.values()), "no ✕ on the next message"
+
+
 def test_a_rescan_right_after_a_tag_edit_says_changed(tmp_path_factory):
     r = _run("rescan_edit_at_once", tmp_path_factory)
     assert r["link_shown"] and r["text"] == "1 changed", r

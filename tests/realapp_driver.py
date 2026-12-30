@@ -1989,7 +1989,66 @@ def main():
         app.setFont(QFont(next(f for f in fams if "Condensed" in f), 11))
         freshness.COPYING_RECENT_S = 0.5
         kind = scenario[len("rescan_"):]
-        if kind == "fit":
+        if kind == "dismiss":
+            # Every way the result goes away, and what the label painted from then on.
+            from PySide6.QtCore import QObject
+            from fabulor import audio_recovery as ar
+            ScannerWorker(str(db.db_path)).run_scan()
+            mw = start()
+            mw.change_check._launch_done = True
+            settle(1)
+            label, painted = mw.status_label, []
+
+            class Paints(QObject):
+                def eventFilter(self, obj, event):
+                    if event.type() == QEvent.Type.Paint:
+                        plain = label.textFormat() == Qt.PlainText
+                        shown = label.text() if plain else "rich"
+                        if not painted or painted[-1] != [shown, label.x(), label.width()]:
+                            painted.append([shown, label.x(), label.width()])
+                    return False
+            watch = Paints()
+            label.installEventFilter(watch)
+            ctl = mw.library_controller
+            real_full, ctl.start_full_scan = ctl.start_full_scan, lambda locations=None: None
+            say = mw._update_status_banner_ui
+
+            def full_scan():
+                ctl.start_full_scan = real_full
+                label.linkActivated.emit("full")
+            ways = {
+                "close": mw.eof_close_btn.click,
+                "timeout": lambda: None,
+                "link, no scan started": lambda: label.linkActivated.emit("full"),
+                "new message": lambda: say("Another message.", show_banner=True),
+                "text only": lambda: say("Library updated: 2 books.", auto_hide=True),
+                "sound banner": lambda: mw.audio_show_banner(ar.TEXT_WAITING),
+                "timeout, then sound banner": lambda: wait_until(
+                    lambda: not mw.status_banner.isVisible(), 6)
+                    and mw.audio_show_banner(ar.TEXT_WAITING),
+                "link": full_scan}
+            out["ways"] = {}
+            for name, go in ways.items():
+                mw._show_rescan_result({"inserted": ["a <b> & c"]}, [], [], None)
+                settle(0.4)
+                painted.clear()
+                go()
+                gone = wait_until(lambda: not mw.status_banner.isVisible(),
+                                  5 if name in ("close", "timeout", "link, no scan started")
+                                  else 0.4)
+                out["ways"][name] = {"gone": gone, "painted": list(painted),
+                                     "link_left": mw._banner_link is not None,
+                                     "close_left": mw.status_banner.isVisible()
+                                     and mw.eof_close_btn.isVisible()}
+                if name == "sound banner" or name.endswith("then sound banner"):
+                    mw.audio_hide_banner()
+                elif mw.status_banner.isVisible():
+                    mw._dismiss_status_banner()
+                wait_until(lambda: not mw.status_banner.isVisible(), 2)
+            wait_until(lambda: not mw.scanner.is_full_scan_running(), 10)
+            settle(0.5)
+            mw.close()
+        elif kind == "fit":
             mw = start()
             mw.change_check._launch_done = True
             settle(0.5)

@@ -1846,8 +1846,9 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             # recovery's stays until the sound is back. A new message (True) takes over, and
             # the recovery shows its own again afterwards.
             text, show_banner, auto_hide = None, None, False
-        # Any other message replaces the Rescan result, link included.
-        if text is not None or show_banner is not None:
+        # Any other message replaces the Rescan result, link included. Only sliding it out
+        # leaves it as it is (as the timeout does), so nothing in it changes on the way.
+        if text is not None or show_banner:
             self._clear_banner_link()
         # Cancel any pending hide if we are updating text or changing visibility
         if show_banner is not None:
@@ -2030,9 +2031,12 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             f"{html.escape(link['link'])}</a>")
 
     def _clear_banner_link(self):
-        if self._banner_link is None:
+        link = self._banner_link
+        if link is None:
             return
         self._banner_link = None
+        # A plain label must never hold the markup: it would show as raw HTML.
+        self.status_label.setText(link["text"] + link["sep"] + link["link"])
         self.status_label.setTextFormat(Qt.PlainText)
         self.status_label.setTextInteractionFlags(Qt.NoTextInteraction)
         self.status_label.unsetCursor()
