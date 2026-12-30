@@ -52,8 +52,7 @@ Pryme, 2026-12-30 and 31. What was not reported passed.
       stop by itself, the book is not marked finished, and Next plays the third file.
 - [x] With the banner up, `repair 4` and wait about 5 s: the banner goes by itself. Play or Previous: the second file
       plays, no banner.
-- [ ] The same, but press Play right after `repair 4`: it plays, and the banner goes. (Optional: an automated test
-      covers it, `skip_2_97_play_stop_mend_play`. The log of 2026-12-31 shows only the one above.)
+- [x] The same, but press Play right after `repair 4`: it plays, and the banner goes.
 
 **Test 7 - Half copy (takes 10 minutes)**
 - [x] Pause in the second file, past 2:05. Run `damage 7`, which cuts that file to 2:05, then leave the book alone.
