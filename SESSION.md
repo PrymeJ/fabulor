@@ -1,6 +1,6 @@
 ## Session Summary — 2026-12-30 Session 6 — blank space in the player takes clicks again
 
-Branch `fix/blank-space-clicks`; not live-tested yet, not merged.
+Branch `fix/blank-space-clicks`; tested and working live (Pryme).
 
 - **Bug:** a press that missed a label's text or icon was swallowed, so the sidebar stayed open. An overridden
   `mousePressEvent` that just returns has handled the press as far as Qt is concerned: it needs `event.ignore()`.

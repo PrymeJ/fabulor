@@ -1,20 +1,23 @@
 ## Clicks on blank space in the player — 2026-12-30 Session 6
 
-With the sidebar open, a click on each of these closes it, left and right button alike:
-- [ ] Left and right of the chapter name, with a short name.
-- [ ] Between the two times, beside the sleep or sprint text, beside the muted icon, above and below the volume bar,
-      and with nothing showing there.
-- [ ] In the blank part left of the total time.
-- [ ] A book without chapters: the empty row above the lower slider.
-- [ ] A right click on the title bar; with a panel open too.
+Ticked: both changes (the clicks on blank space, the hand on the times) tested and working live, Pryme, 2026-12-30.
+Reported as a whole, not line by line.
 
-- [ ] Both times on the right: the hand shows over the text only, and a click toggles wherever it shows. Click the
+With the sidebar open, a click on each of these closes it, left and right button alike:
+- [x] Left and right of the chapter name, with a short name.
+- [x] Between the two times, beside the sleep or sprint text, beside the muted icon, above and below the volume bar,
+      and with nothing showing there.
+- [x] In the blank part left of the total time.
+- [x] A book without chapters: the empty row above the lower slider.
+- [x] A right click on the title bar; with a panel open too.
+
+- [x] Both times on the right: the hand shows over the text only, and a click toggles wherever it shows. Click the
       "-" at the left end and keep the mouse still: the hand goes with it.
 
 What is visible still does its job:
-- [ ] The chapter name opens the chapter list, the times toggle, the sleep text cancels the timer, the muted icon
+- [x] The chapter name opens the chapter list, the times toggle, the sleep text cancels the timer, the muted icon
       unmutes, the volume bar sets the volume.
-- [ ] No books in the library, Settings open: a click on the strip beside it closes it.
+- [x] No books in the library, Settings open: a click on the strip beside it closes it.
 
 ## The scan's banner — 2026-12-30 Session 5
 
