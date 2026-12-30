@@ -5446,7 +5446,17 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             return
         self.panel_manager._open_sprint_flow()
 
+    def _on_status_banner(self, pos):
+        """Whether the status banner is what is showing at `pos` (window coordinates). A press
+        there closes no panel or popup, whichever message is up."""
+        hit = self.childAt(pos)
+        return hit is not None and (hit is self.status_banner
+                                    or self.status_banner.isAncestorOf(hit))
+
     def mousePressEvent(self, event):
+        # Nothing on the banner but its controls takes a press, so the rest arrives here.
+        if self._on_status_banner(event.position().toPoint()):
+            return
         # Do not hide popups if clicking inside the panels
         for panel in [self.library_panel, self.settings_panel, self.speed_panel, self.sleep_panel,
                       self.sprint_panel, self.stats_panel, self.tags_panel, self.book_detail_panel]:
@@ -8759,6 +8769,8 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
                     btn = self.chapter_list_widget._expand_btn
                     if btn.isVisible() and btn.geometry().contains(local_pos):
                         pass  # let the button handle its own click
+                    elif self._on_status_banner(local_pos):
+                        pass  # nor does the banner close it: its controls work as usual
                     elif not self.chapter_list_widget.geometry().contains(local_pos):
                         self.chapter_list_widget.fade_out()
                         return True
@@ -8780,7 +8792,8 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
                     popup_rect = QRect(popup_topleft, self.excluded_books_popup.size())
                     inside_popup = popup_rect.contains(local_pos)
                     inside_panel = self.settings_panel.isVisible() and self.settings_panel.geometry().contains(local_pos)
-                    if inside_panel and not inside_popup:
+                    if (inside_panel and not inside_popup
+                            and not self._on_status_banner(local_pos)):
                         self._collapse_excluded_books()
         except Exception:
             pass

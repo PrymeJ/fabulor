@@ -972,8 +972,9 @@ isolation.
 - [2026-12-25] Mini player: fold the window to a small strip — feature, low priority, not started
 
 ### Misc UI polish
-- [2026-12-30] The scan banner's slides (fixed, not live-tested)
-- [2026-12-30] The cursor flickered between hand and arrow near the scan's cancel button (fixed, not live-tested)
+- [2026-12-30] The scan banner's slides (fixed, live-tested, not merged)
+- [2026-12-30] The cursor flickered between hand and arrow near the scan's cancel button (fixed, live-tested, not merged)
+- [2026-12-30] A click on the status banner closed the open panel (fixed, not live-tested)
 - [2026-07-30] In-app help section — the home for all reference material, incl. search operators
 - [2026-11-02] README screenshots from a legal demo library (LibriVox / public-domain covers)
 - [2026-07-03] Excluding the currently-playing book behaves differently for M4B vs VT — design decision
@@ -989,7 +990,8 @@ isolation.
 ## Pending
 
 - **[2026-12-30] The scan banner's slides.** Reported by Pryme while testing the sound recovery. Branch
-  `fix/scan-banner-in-place`; all three wait for the live test.
+  `fix/scan-banner-in-place`; passed the live test, except a cancel in the middle of the slide-in, which can't be
+  done by hand (a test covers it).
   - **Cancelling:** "Scan cancelled." replaces the text of a banner already up; it was thrown below the
     window and slid up again.
   - **A Rescan's result** does the same over "Rescanning…".
@@ -1002,8 +1004,8 @@ isolation.
     book's files…"; and any load error, cover error or "Marked as finished." over another message.
 
 - **[2026-12-30] The cursor flickered between hand and arrow near the scan's cancel button (Blur on).**
-  Reported by Pryme; `main` (`4b3b966`) does it too. Fixed on `fix/scan-banner-in-place`, waiting for the live
-  test.
+  Reported by Pryme; `main` (`4b3b966`) does it too. Fixed on `fix/scan-banner-in-place`; passed the
+  live test.
   - **Cause:** the banner slides in over the remaining-time label under a still pointer. Without a mouse
     move Qt keeps showing the label's hand, and each blur grab pinned the cursor of the widget now under the
     pointer (the banner: arrow). The label doesn't show through.
@@ -1012,6 +1014,16 @@ isolation.
     holds while the pointer is on the banner, so a resting pointer could keep it up.
   - **Not reproduced as reported:** moving to below the button with the banner already up. Tested on X and
     offscreen, not on Pryme's Wayland desktop.
+
+- **[2026-12-30] A click on the status banner closed the open panel.** Reported by Pryme for the bottom edge
+  during a scan; `main` (`4b3b966`) does it too. Fixed on `fix/scan-banner-in-place`, waiting for the live test.
+  - **Cause:** a press nothing on the banner takes goes on to `MainWindow.mousePressEvent`, which spared only the
+    panels' own area. The banner reaches past it: its bottom row, and its right end at any height.
+  - **Same fault elsewhere:** a click anywhere on it closed the sidebar and the chapter list and collapsed the
+    Excluded Books list. With the chapter list open, the banner's buttons and link also ignored the first click.
+  - **Fix:** `MainWindow._on_status_banner`, asked in `mousePressEvent` and in `eventFilter`'s two branches.
+  - **Left as it is:** a click on the banner, as anywhere else outside, still drops an unsaved edit or a pending
+    confirmation in Book Detail, Tags, Stats and Sprint. The panel stays open.
 
 - **[2026-12-25] Mini player — feature, low priority, not started.** Pryme's idea: the full window
   isn't always needed. Fold it to a strip with the transport controls, the time and a small

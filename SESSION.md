@@ -1,6 +1,6 @@
 ## Session Summary — 2026-12-30 Session 5 — the scan's banner keeps its place
 
-Branch `fix/scan-banner-in-place`; not live-tested yet, not merged.
+Branch `fix/scan-banner-in-place`, not merged. Live-tested, except the clicks on the banner (last fix).
 
 - **Cancelling:** the text changes in place, with no hide and slide-up. A banner that is hidden or sliding out
   still slides in; one still sliding in just goes on.
@@ -10,6 +10,9 @@ Branch `fix/scan-banner-in-place`; not live-tested yet, not merged.
 - **Cursor flicker near the cancel button** (`main` too): each blur grab pinned the cursor of the widget under
   the pointer, while the window still showed the one from before the banner slid in. It pins the
   window's now (`tests/test_realapp_cursor.py`, all three backdrops; it also fails without any pin).
+- **A click on the banner closes nothing** (`main` too): `mousePressEvent` spared only the panels' own area, and
+  the event filter closed the chapter list and swallowed the click, the banner's own buttons included.
+  `_on_status_banner` asks which widget is showing at the point (`tests/test_realapp_banner_clicks.py`).
 - **Which tests to run when** is a rule in CLAUDE.md now.
 - **Tests:** `bg_suppressed_repeat`, `rescan_in_place` and `scan_cancel_banner` in
   `tests/realapp_driver.py`. Each fails on the old code.
