@@ -5,6 +5,28 @@ list scannable. Kept, not deleted, per the project's normal practice of not thro
 that isn't fully duplicated in NOTES.md/SESSION.md/a commit message. Order is the same relative
 order these entries had in TODO.md before the split (2026-07-30).
 
+- [2026-07-21, CLOSED 2026-12-30] **Chapter list highlight jumping on click.** Closed by Pryme: not seen since well
+  before 2026-09-17. Probably fixed by `787bfaa`; the cause was never confirmed. The entry as it stood:
+
+  - **[2026-07-21, not reproduced in a long time as of 2026-09-17] Chapter list: clicking a chapter
+    sometimes made the current-chapter highlight fluctuate between chapter rows and scroll the list
+    to the bottom — visual bug, likely already fixed.** User-reported, intermittent ("sometimes"),
+    never reproduced under instrumentation, no confirmed root cause at the time (candidate areas
+    flagged for whenever it resurfaces: `chapter_list.py`'s selection/scroll handling on click, and
+    whether this interacts with `_on_time_pos_change`'s chapter-walk-driven `chapter_changed` emits
+    racing the click's own selection — see the CLAUDE.md chapter-navigation rules — but that was
+    always a guess, not confirmed). **Likely closed by `787bfaa`** — same mechanism, same code path
+    (chapter-list clicks route through `activate_chapter_index` → `seek_async`, same as Prev/Next)
+    confirmed in the chapter-flicker investigation. **2026-09-17: Pryme reports he "can't produce [it]
+    for a long time," probably fixed** — real evidence toward closing this, but not the formal
+    instrumented re-verification this entry has always asked for before removal (the bug was
+    intermittent enough originally that a stretch of non-reproduction isn't automatically proof).
+    Leave open one more round; if it still doesn't resurface, close outright rather than requiring a
+    deliberate repro attempt that may never come.
+
+- [2026-12-23, DONE 2026-12-30] **`fabulorenv-conda/` deleted**, the old conda venv kept for rollback. The system-Python
+  venv caused no problems (Pryme).
+
 - [2026-09-24, CLOSED 2026-12-30] **Book Detail paint-suppression: its own branch, and the A/B test before any decision.**
   Done long ago, only found still open here on 2026-12-30: the A/B test was run (2026-09-24/25) and the branch
   merged on 2026-09-27 (`f63e295`). Of the two bugs below, the lit-up Stats tab is fixed (`9d5d274`, `61cc2ba`), and tag

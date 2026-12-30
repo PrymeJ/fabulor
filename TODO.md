@@ -776,10 +776,7 @@ correctly — the contrast is what made these visible, so they are not regressio
 ### Theme color/data
 - [2026-06-19] Remove theme inheritance from "The Color Purple"
 
-### Chapter list / library click
-- [2026-07-21, de-escalated 2026-11-09] Chapter list highlight fluctuates and scrolls to bottom
-  on click — not seen since well before 2026-09-17 and not in the six weeks after; likely fixed by
-  `787bfaa`. Low priority: close outright if it stays quiet
+### Diagnostics
 - [2026-07-21] `SUSPECT_MASKED_STASH` diagnostic marker has a false-positive gap (diagnostic-only)
 
 ### VT / seek / progress tracking
@@ -903,9 +900,6 @@ isolation.
 - [2026-07-03] Excluding the currently-playing book behaves differently for M4B vs VT — design decision
 
 ### Cleanup / process
-- [2026-12-23, after 2026-12-30] **Delete `fabulorenv-conda/`** (the old conda venv, kept for
-  rollback) if the system-Python venv has caused no problems by then: `rm -rf fabulorenv-conda`.
-  Still there on 2026-12-30 (700 MB). Pryme's call; the rebuild itself is in TODO_ARCHIVE.md.
 - Dead settings-stylesheet rules (`QComboBox`, `QScrollArea`, `theme_selector_container`), still there 2026-12-30
 - [2026-06-25] Pre-release cleanup pass (remove Q-key shortcut, stray debug prints, require `pactl`, check bundled SQLite version)
 
@@ -1108,8 +1102,8 @@ isolation.
   **Blocked on:** user's planned full pass over every theme (adding keys where current fallbacks
   don't look right) — doing the inheritance refactor before that pass would only have a partial
   picture of which keys actually need it. Revisit once that pass is done.
-  **2026-12-30:** the streak and library keys were finished for every theme on 2026-10-30 (SESSION.md). Whether that
-  completes the pass is Pryme's call.
+  **2026-12-30:** the streak and library keys were finished for every theme on 2026-10-30 (SESSION.md). The pass
+  itself isn't finished (Pryme).
 
 - **[2026-07-22] Investigate intermittent chapter-number flicker on backward seek to boundary — repros via
   both Prev key and chapter-list click; UI briefly shows previous chapter before correcting.
@@ -1120,22 +1114,6 @@ isolation.
   (landing short of the boundary), not the stale post-settle sample `787bfaa` targets. Monitor; do
   not assume closed.** Part of the "Seek-landing precision at chapter boundaries" group (see that
   heading in the summary index) — read `SEEK_CONSTANTS.md` before touching this.
-
-- **[2026-07-21, not reproduced in a long time as of 2026-09-17] Chapter list: clicking a chapter
-  sometimes made the current-chapter highlight fluctuate between chapter rows and scroll the list
-  to the bottom — visual bug, likely already fixed.** User-reported, intermittent ("sometimes"),
-  never reproduced under instrumentation, no confirmed root cause at the time (candidate areas
-  flagged for whenever it resurfaces: `chapter_list.py`'s selection/scroll handling on click, and
-  whether this interacts with `_on_time_pos_change`'s chapter-walk-driven `chapter_changed` emits
-  racing the click's own selection — see the CLAUDE.md chapter-navigation rules — but that was
-  always a guess, not confirmed). **Likely closed by `787bfaa`** — same mechanism, same code path
-  (chapter-list clicks route through `activate_chapter_index` → `seek_async`, same as Prev/Next)
-  confirmed in the chapter-flicker investigation. **2026-09-17: Pryme reports he "can't produce [it]
-  for a long time," probably fixed** — real evidence toward closing this, but not the formal
-  instrumented re-verification this entry has always asked for before removal (the bug was
-  intermittent enough originally that a stretch of non-reproduction isn't automatically proof).
-  Leave open one more round; if it still doesn't resurface, close outright rather than requiring a
-  deliberate repro attempt that may never come.
 
 - **[2026-07-21] `SUSPECT_MASKED_STASH` diagnostic marker has a false-positive gap — deal with
   later, not a functional bug.** Confirmed via a real 15-minute live session (03:00–03:15) after

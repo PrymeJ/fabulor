@@ -350,10 +350,8 @@ environment and by `objdump -T`):
 
 If `import mpv` ever fails again, note that `player.py`'s top-level `try/except` masks the real
 `OSError` behind a generic "❌ libmpv not found": read the actual exception before assuming the
-library is missing. The old venv is kept as `fabulorenv-conda/` (git-ignored) for rollback
-(`rm -rf fabulorenv && mv fabulorenv-conda fabulorenv`), to be deleted once the new one has run
-cleanly for a week (TODO.md). The shipped build's SQLite version is a separate pre-release check
-in TODO.md.
+library is missing. The old venv, kept for rollback, was deleted on 2026-12-30. The shipped
+build's SQLite version is a separate pre-release check in TODO.md.
 
 To launch the app in the background and capture output without leaving stray processes:
 ```bash
