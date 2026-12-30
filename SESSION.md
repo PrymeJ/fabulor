@@ -1,3 +1,16 @@
+## Session Summary — 2026-12-30 Session 6 — blank space in the player takes clicks again
+
+Branch `fix/blank-space-clicks`; not live-tested yet, not merged.
+
+- **Bug:** a press that missed a label's text or icon was swallowed, so the sidebar stayed open. An overridden
+  `mousePressEvent` that just returns has handled the press as far as Qt is concerned: it needs `event.ignore()`.
+- **Fixed in** `ScrollingLabel`, `_toggle_remaining_time`, `_on_indicator_label_pressed`, `_on_muted_icon_clicked`
+  and `TitleBar` (right click). The ghosted chapter row lets the mouse through (`_set_chapter_ui_active`), and
+  `_on_drag_area_pressed` closes an open panel in an empty library too.
+- **The times** are clickable on the text's own rows now, not on the 1-3 px above and below it.
+- **Tests:** `tests/test_realapp_blank_clicks.py` presses all over the window in eight states, so a new widget
+  that swallows a click on blank space fails it.
+
 ## Session Summary — 2026-12-30 Session 5 — the scan's banner keeps its place
 
 Branch `fix/scan-banner-in-place`. Live-tested by Pryme, the clicks on the banner included; what is still open:

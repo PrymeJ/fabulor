@@ -467,7 +467,7 @@ def build_secondary_controls(mw):
     # The button's real geometry is a full 104x24 box with a fully transparent
     # background (QSS), so only its centered TEXT is ever visibly drawn — reported live
     # 2026-09-16 as a surprising hand-cursor/click zone reaching past the visible text.
-    # mousePressEvent is overridden to a no-op (never calling super()) outside the
+    # mousePressEvent is overridden to ignore the press (never calling super()) outside the
     # text's own rendered rect, so QPushButton's internal press-tracking never enters
     # the pressed state for an off-text click — .clicked above is left untouched and
     # still fires normally for any press that DOES land on the text. Mirrors

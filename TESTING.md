@@ -1,3 +1,18 @@
+## Clicks on blank space in the player — 2026-12-30 Session 6
+
+With the sidebar open, a click on each of these closes it, left and right button alike:
+- [ ] Left and right of the chapter name, with a short name.
+- [ ] Between the two times, beside the sleep or sprint text, beside the muted icon, above and below the volume bar,
+      and with nothing showing there.
+- [ ] In the blank part left of the total time.
+- [ ] A book without chapters: the empty row above the lower slider.
+- [ ] A right click on the title bar; with a panel open too.
+
+What is visible still does its job:
+- [ ] The chapter name opens the chapter list, the times toggle, the sleep text cancels the timer, the muted icon
+      unmutes, the volume bar sets the volume.
+- [ ] No books in the library, Settings open: a click on the strip beside it closes it.
+
 ## The scan's banner — 2026-12-30 Session 5
 
 Ticked: passed live, Pryme, 2026-12-30.
@@ -18,8 +33,8 @@ Ticked: passed live, Pryme, 2026-12-30.
       220 ms. Covered by "sliding in" in `test_scan_cancelled_replaces_the_text_of_a_banner_already_up`.
 - [x] During a scan with Settings open, click the banner's bottom edge, its right end and its text: Settings
       stays open.
-- [ ] The same with the chapter list, the sidebar and an expanded Excluded Books list.
-- [ ] With the chapter list open, the banner's ✕ and the Full scan link work at the first click, and the list
+- [x] The same with the chapter list, the sidebar and an expanded Excluded Books list.
+- [x] With the chapter list open, the banner's ✕ and the Full scan link work at the first click, and the list
       stays open. A click elsewhere outside the list still closes it.
 
 ## The Rescan result sliding out — 2026-12-30 Session 3

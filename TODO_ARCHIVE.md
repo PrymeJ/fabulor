@@ -5,6 +5,18 @@ list scannable. Kept, not deleted, per the project's normal practice of not thro
 that isn't fully duplicated in NOTES.md/SESSION.md/a commit message. Order is the same relative
 order these entries had in TODO.md before the split (2026-07-30).
 
+- **[2026-12-30, FIXED] A click on the status banner closed the open panel.** Reported by Pryme for the bottom edge
+  during a scan; `main` (`4b3b966`) does it too. Fixed on `fix/scan-banner-in-place`, confirmed
+  live by Pryme, 2026-12-30. The sidebar, the chapter list, the Excluded Books
+  list and the banner's own buttons: confirmed live too.
+  - **Cause:** a press nothing on the banner takes goes on to `MainWindow.mousePressEvent`, which spared only the
+    panels' own area. The banner reaches past it: its bottom row, and its right end at any height.
+  - **Same fault elsewhere:** a click anywhere on it closed the sidebar and the chapter list and collapsed the
+    Excluded Books list. With the chapter list open, the banner's buttons and link also ignored the first click.
+  - **Fix:** `MainWindow._on_status_banner`, asked in `mousePressEvent` and in `eventFilter`'s two branches.
+  - **Left as it is (Pryme, 2026-12-30):** a click on the banner, as anywhere else outside, still drops an unsaved edit or a pending
+    confirmation in Book Detail, Tags, Stats and Sprint. The panel stays open.
+
 - **[2026-12-30, FIXED] The cursor flickered between hand and arrow near the scan's cancel button (Blur on).**
   Reported by Pryme; `main` (`4b3b966`) does it too. Fixed on `fix/scan-banner-in-place`; passed the
   live test.

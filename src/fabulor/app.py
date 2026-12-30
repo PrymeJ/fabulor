@@ -1527,10 +1527,13 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
     def _on_indicator_label_pressed(self, event):
         """Only lets a press that lands on the actual rendered text reach QPushButton's
         real mousePressEvent (which starts its internal press-tracking, so .clicked
-        fires on release) — a press in the invisible surrounding space is swallowed
-        here and never becomes a click. See _indicator_label_text_rect."""
+        fires on release) — a press in the invisible surrounding space is a press on
+        blank space: ignored here, so it goes on to MainWindow.mousePressEvent. See
+        _indicator_label_text_rect."""
         if self._indicator_label_text_rect(self.sleep_timer_label).contains(event.position().toPoint()):
             QPushButton.mousePressEvent(self.sleep_timer_label, event)
+        else:
+            event.ignore()
 
     def _on_indicator_label_hover(self, event):
         """Hand cursor only over the actual rendered text — mirrors
@@ -2380,6 +2383,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             for lbl in (self.current_chapter_label, self.chap_elapsed_label,
                         self.chap_duration_label):
                 lbl.setStyleSheet("")
+                lbl.setAttribute(Qt.WA_TransparentForMouseEvents, False)
         else:
             # Stop any in-flight bg_color/fill_color animations before setting
             # transparent. If a theme fade started (and animated the slider colors
@@ -2400,6 +2404,8 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             for lbl in (self.current_chapter_label, self.chap_elapsed_label,
                         self.chap_duration_label):
                 lbl.setStyleSheet("color: transparent;")
+                # Invisible, so a press goes to the blank space behind it.
+                lbl.setAttribute(Qt.WA_TransparentForMouseEvents, True)
             self.current_chapter_label.set_clickable(False)
             self.chap_duration_label.setCursor(Qt.ArrowCursor)
             self._chapter_label_clickable = False
@@ -5214,12 +5220,14 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         """Click on the muted icon restores volume — same target as `m`/scroll-up (see
         _restore_from_mute). Left-click only, same as every other clickable label in
         this app (_toggle_remaining_time). Gated to the icon's own small rendered rect,
-        not the whole vol_stack-sized label — see _muted_icon_rect."""
+        not the whole vol_stack-sized label — see _muted_icon_rect. Beside the icon it is
+        a press on blank space."""
+        if not self._muted_icon_rect(self.muted_icon_label).contains(event.position().toPoint()):
+            event.ignore()
+            return
         if event.button() != Qt.LeftButton:
             return
         if not self.current_file:  # no book loaded — matches volume inertness
-            return
-        if not self._muted_icon_rect(self.muted_icon_label).contains(event.position().toPoint()):
             return
         if self._volume_mute_transition_running():
             return
@@ -5270,17 +5278,20 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             self._perform_undo()
 
     @staticmethod
-    def _label_click_in_text(lbl, x):
-        """True if x (in lbl's local coords) falls within the label's
+    def _label_click_in_text(lbl, pos):
+        """True if pos (in lbl's local coords) falls within the label's
         rendered, right-aligned text rather than its reserved empty space.
         The box is sized for worst-case hour counts the text rarely reaches."""
-        text_width = lbl.fontMetrics().horizontalAdvance(lbl.text())
-        return x >= lbl.width() - text_width
+        fm = lbl.fontMetrics()
+        text_width = fm.horizontalAdvance(lbl.text())
+        return QRect(lbl.width() - text_width, (lbl.height() - fm.height()) // 2,
+                     text_width, fm.height()).contains(pos.toPoint())
 
     def _toggle_remaining_time(self, lbl, event):
-        if event.button() != Qt.LeftButton:
+        if not self._label_click_in_text(lbl, event.position()):
+            event.ignore()          # looks blank there: a press on blank space
             return
-        if not self._label_click_in_text(lbl, event.position().x()):
+        if event.button() != Qt.LeftButton:
             return
         self.panel_manager.dismiss_sidebar()
         self.show_remaining_time = not self.show_remaining_time
@@ -5288,7 +5299,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         self._update_ui_sync()
 
     def _on_remaining_time_label_hover(self, lbl, event):
-        if self._label_click_in_text(lbl, event.position().x()):
+        if self._label_click_in_text(lbl, event.position()):
             lbl.setCursor(Qt.PointingHandCursor)
         else:
             lbl.unsetCursor()
@@ -5813,12 +5824,9 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
 
     def _on_drag_area_pressed(self, event):
         if event.button() == Qt.LeftButton:
-            if self.db.get_book_count() == 0:
-                return # Do not hide popups if just dragging window in empty state
-            
             if self.panel_manager.is_any_panel_visible():
                 self.panel_manager.hide_all_panels()
-            elif self.current_file:
+            elif self.current_file and self.db.get_book_count() > 0:
                 self.toggle_play_pause()
         elif event.button() == Qt.RightButton:
             # TEMP INSTRUMENTATION (2026-07-28, user-requested): right-click on the
@@ -5836,10 +5844,11 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
                     f"t={time.perf_counter():.6f}"
                 )
                 return
-            # Guard: Only allow sidebar right-click toggle if books are indexed
+            # Guard: Only allow sidebar right-click toggle if books are indexed.
+            # Closing what is open needs none.
             _count = self.db.get_book_count()
-            if _count > 0:
-                pm = self.panel_manager
+            pm = self.panel_manager
+            if _count > 0 or pm.sidebar_expanded or pm.active_full_panel() is not None:
                 logger.warning(
                     f"[SIDEBAR-TRACE] right-click ACCEPTED "
                     f"sidebar_expanded={pm.sidebar_expanded} "

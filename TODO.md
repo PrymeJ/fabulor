@@ -973,7 +973,7 @@ isolation.
 
 ### Misc UI polish
 - [2026-12-30] The scan banner's slides (fixed, live-tested; one gap not explained, other messages left as they are)
-- [2026-12-30] A click on the status banner closed the open panel (fixed, confirmed live; popups and the banner's buttons not yet)
+- [2026-12-30] Blank space in the player that swallowed a click (fixed, not live-tested)
 - [2026-07-30] In-app help section — the home for all reference material, incl. search operators
 - [2026-11-02] README screenshots from a legal demo library (LibriVox / public-domain covers)
 - [2026-07-03] Excluding the currently-playing book behaves differently for M4B vs VT — design decision
@@ -1002,17 +1002,20 @@ isolation.
     Play or Pause during that wait; "Error: File missing!" after it; "Failed to load" after "Reading the
     book's files…"; and any load error, cover error or "Marked as finished." over another message.
 
-- **[2026-12-30] A click on the status banner closed the open panel.** Reported by Pryme for the bottom edge
-  during a scan; `main` (`4b3b966`) does it too. Fixed on `fix/scan-banner-in-place`, confirmed
-  live by Pryme, 2026-12-30. Not confirmed separately: with the chapter list, the sidebar or the Excluded Books
-  list open, and the banner's own buttons with the chapter list open (TESTING.md).
-  - **Cause:** a press nothing on the banner takes goes on to `MainWindow.mousePressEvent`, which spared only the
-    panels' own area. The banner reaches past it: its bottom row, and its right end at any height.
-  - **Same fault elsewhere:** a click anywhere on it closed the sidebar and the chapter list and collapsed the
-    Excluded Books list. With the chapter list open, the banner's buttons and link also ignored the first click.
-  - **Fix:** `MainWindow._on_status_banner`, asked in `mousePressEvent` and in `eventFilter`'s two branches.
-  - **Left as it is (Pryme, 2026-12-30):** a click on the banner, as anywhere else outside, still drops an unsaved edit or a pending
-    confirmation in Book Detail, Tags, Stats and Sprint. The panel stays open.
+- **[2026-12-30] Blank space in the player that swallowed a click.** Reported by Pryme with the sidebar open:
+  beside the chapter name and between the two times it sometimes didn't close. `main` (`1a4bfb7`) does it. Fixed on
+  `fix/blank-space-clicks`, waiting for the live test.
+  - **Cause:** the chapter name, the chapter's time, the total time, the sleep/sprint text and the muted icon are
+    wider than what they show, and returned from a press that missed without ignoring it; Qt takes that as handled.
+    "Sometimes" because it depended on the text's length and on what the middle was showing.
+  - **Found by pressing all over the window in eight states:** the chapter name and time of a book without chapters
+    (invisible, still in the way); the title bar for a right click, with any panel open; and in an empty library
+    the whole space of the cover, with a panel open beside it.
+  - **Other popups and panels:** the panels cover the row the labels are in, so only the last two reached them. The
+    chapter list and Excluded Books close or collapse on any click outside, as before.
+  - **As before:** a right click on the visible text or icon of those labels does nothing.
+  - **Not changed:** the hand cursor still shows over the whole box of the chapter's time, 48 px, blank part
+    included (the total time's follows its text).
 
 - **[2026-12-25] Mini player — feature, low priority, not started.** Pryme's idea: the full window
   isn't always needed. Fold it to a strip with the transport controls, the time and a small

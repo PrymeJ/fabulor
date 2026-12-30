@@ -710,8 +710,9 @@ class ScrollingLabel(FreezableLabel):
         return QRect(x, y, text_width, text_height)
 
     def mousePressEvent(self, event):
-        if (self._clickable and event.button() == Qt.LeftButton
-                and self._text_rect().contains(event.position().toPoint())):
+        if not self._text_rect().contains(event.position().toPoint()):
+            event.ignore()          # looks blank there: a press on blank space
+        elif self._clickable and event.button() == Qt.LeftButton:
             self.clicked.emit()
 
     def mouseMoveEvent(self, event):
