@@ -1,3 +1,29 @@
+## 2026-12-31 — A file cut short before the saved place cost the book its place
+
+**Cause.** A plain MP3 without a length header reads as a healthy shorter file when it is cut. The restore asked for
+80 s, `seek_async` refused it (mpv read 49.9 s), and the book sat at 0:00. Nothing was wrong until the next
+`_save_current_progress` (opening the Library, picking another book, closing), which wrote 0.05 to the settings and
+the database. A launch and a pick did the same. The second way: once the scan had accepted the shorter length,
+`_reload_current` wrote 0.0 through `_write_position`, and a repair no longer brought the place back. Lost with it:
+a history session from 0:00, and a finished mark if the cut end was reached. Safe before: files of zeros (they don't
+open), and files that state their length (a Xing header, an M4B with its index in front).
+
+**Fix.** `Player.place_out_of_reach` compares the saved place with what mpv reads and what is stored. Such a book is
+held at its place (`hold_place`): the position and length are the stored ones, mpv is paused, and a seek past what
+can be read is refused. The first seek that can land ends it. `UnreadableFileNotice` says "Can't read this file.",
+and Play opens the file again.
+
+**Four traps, each found in the real window:**
+- mpv's length can arrive after the restore. The place then slipped to the cut end, and Play marked the book finished.
+  Hence `restore_unchecked`, and `_advance_or_finish` does nothing while it is set.
+- A multi-file book was safe for its place, but its seek could never land: Play did nothing, and in the last file it
+  marked the book finished in 2 of 4 runs. mpv is at the end because the seek points past it, which isn't an end
+  (`_cut_before_the_seek`).
+- mpv measures some healthy files a little shorter than the scanner. A place in the last 2 s by mpv's length was
+  refused too, and the book opened at 0:00. It now opens just before the end.
+- A finished book stands at its end, which can read as slightly past it, so "past the end" alone may not hold a
+  finished book. It is held only if the scan has put its place aside.
+
 ## 2026-12-30 — A file that can't be read for a moment cost the book its position and details
 
 **Cause.** Two things read as facts what were only failures. A file mutagen couldn't read counted as length 0

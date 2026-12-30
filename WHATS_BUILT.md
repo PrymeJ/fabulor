@@ -25,7 +25,9 @@ All mode detection happens in `_resolve_playlist()` (run async on a `QThreadPool
 - **A file that can't be read** (`unreadable_file.py`): playback stops there, "Can't read this file." stays until
   its ✕ is clicked and comes back after other messages. A skip past it plays on, and the text changes in place to
   "There was a file that couldn't be read." Play without a skip shows the first one again. It goes by itself
-  once the file is fixed: when it opens again, or when the book's re-read could read every file. Never marks the book finished. If a file of a multi-file book doesn't open at all, the position is where
+  once the file is fixed: when it opens again, or when the book's re-read could read every file. Never marks the book finished.
+  A book whose file was cut short before its saved place opens there, paused, with the same banner
+  (`Player.hold_place`, 2026-12-31); going back into the readable part ends that. If a file of a multi-file book doesn't open at all, the position is where
   that file starts, or where the book was before the seek into it, and Next and Previous count from the bad
   file, so several in a row can be passed (`Player._vt_failed_at`). A bad first file doesn't keep a book from
   opening at a position in another file. NOTES.md, 2026-12-30.

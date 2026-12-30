@@ -1,3 +1,40 @@
+## A file cut short before the saved place — 2026-12-31 Session 2
+
+For `fix/short-file-keeps-position`. Books "Test 1 - Healthy" and "Test 8 - Single file" (one MP3 of about 20 minutes) in
+`/mnt/DriveD/Audiobooks from Fabulator`. In a terminal, once: `source ~/fabulor-test/commands.sh`.
+
+**1. Healthy: seeking and Undo ("Test 1 - Healthy")**
+- [ ] Press Play. Click the middle of the progress bar. It lands there and plays on.
+- [ ] Click Undo. It is back where it was, and plays.
+- [ ] Click Next twice, quickly. Then click Undo. It is back where it was, and plays.
+- [ ] Click Pause. Click the progress bar near its end. Click Undo. It is back, still paused.
+- [ ] Pick another book from the Library, then "Test 1 - Healthy" again. It opens where it was, no banner.
+
+**2. Healthy, one file ("Test 8 - Single file")**
+- [ ] Press Play. Click the progress bar at about three quarters. It plays on from there. Click Undo: it is back.
+- [ ] Click the progress bar at about three quarters again. Click Pause. Note the time.
+- [ ] Close Fabulor. Start it again. It opens at the noted time, no banner.
+
+**3. Cut while Fabulor is closed (go on from 2)**
+- [ ] Close Fabulor. Run `damage 8`. Start Fabulor. It stands at the noted time, paused: "Can't read this file."
+- [ ] Press Play. It stays there, the banner shows, and the book is not marked finished.
+- [ ] Pick another book. Look at Test 8 in the Library: the noted time is still there.
+- [ ] Pick Test 8 again. The noted time, with the banner.
+
+**4. After the shorter length is accepted**
+- [ ] Leave Fabulor open for 11 minutes after `damage 8`. The length becomes about half; the place stays.
+- [ ] Close Fabulor and start it again. The noted time, with the banner, not marked finished.
+- [ ] Pick another book, then Test 8 again. The same.
+
+**5. Repaired**
+- [ ] Run `repair 8`. After some seconds the banner goes, and the book stays paused at the noted time.
+- [ ] Press Play. It plays from there.
+
+**6. Going back yourself**
+- [ ] Click Pause. Close Fabulor. Run `damage 8`. Start Fabulor. The banner is there.
+- [ ] Click the progress bar at about one quarter, then press Play if it isn't playing. It plays from there.
+- [ ] Run `repair 8`.
+
 ## A file that can't be read — the whole branch, 2026-12-30 Sessions 7 and 8
 
 One list for `fix/unreadable-file-keeps-position`. Seven test books by "Test", four files of 4 minutes each (five in

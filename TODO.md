@@ -10,8 +10,8 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
 ## Summary index
 
 ### Worth fixing
-- [2026-12-30] **NEXT:** a half-copied plain MP3 opened at a launch or a pick starts at 0:00 and loses the
-  saved position
+- [2026-12-31] **NEXT:** a varying-bitrate MP3 without a length header reads as much too short
+- [2026-12-31] Books at 0:00:00 in the Library still show a progress and stand under Progress
 - [2026-12-30] A half-copied plain MP3 is marked finished where the copy ends
 
 
@@ -915,13 +915,19 @@ isolation.
 
 ## Pending
 
-- **[2026-12-30] NEXT: a half-copied plain MP3 opened at a launch or a pick starts at 0:00 and loses the saved
-  position.** Real window, a made-up 100 s MP3 saved at 80 s and cut in half while the app was closed. The book
-  opens at the start, before any scan; 80 stays stored for the moment (Play goes on from the start with 80
-  still stored), and picking another book writes 0.05 over it. The scan is not the cause: it keeps the old
-  length and the position (`ScannerWorker._keep_stored`). What is known: the restore asks for 80 s, and mpv
-  reads the cut file as 49.9 s long. The step that then stores 0 isn't traced. A header (Xing) or an M4B with
-  its index in front is safe: mpv knows the real length.
+- **[2026-12-31] NEXT: a varying-bitrate MP3 without a length header reads as much too short.** Such a file (VBR, no
+  Xing header) states no length, so mpv works it out from the first frames. A healthy made-up one of 130 s reads as
+  47 s, to mpv and to the scanner. The Library and the player show the wrong length, and the book reaches its "end"
+  at 47 s. A place saved past that (from an older build or another length) is kept since 2026-12-31: the book opens
+  paused there with "Can't read this file.", although the file is fine, and Play can't go on from it; only going
+  back into the first 47 s plays. Not looked into yet: how many real books are like this, and what counting the
+  frames at a scan would cost.
+
+- **[2026-12-31] Books at 0:00:00 in the Library still show a progress and stand under Progress.** The limit is one
+  second of the book (`MIN_PROGRESS` in `ui/library.py`, `progress > 1.0` in `db.has_books_with_progress`), but the
+  Library shows the time at the playback speed: at 2.1x, 1.04 s and 1.35 s both read 0:00:00. Three real books are
+  like this. It doesn't need the seek-landing work: the limit should be one second of the time that is shown.
+  Places: `BookDelegate._resolve_playback`, the Progress sort and filter, `_live_pos`, the database query.
 
 - **[2026-12-30] A half-copied plain MP3 is marked finished where the copy ends.** Same made-up file, saved at
   40 s: it plays to 49.7 s, then "Marked as finished.". A plain MP3 has no length in it, so to mpv this is a
