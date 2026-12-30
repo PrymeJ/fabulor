@@ -13,7 +13,6 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
 - [2026-12-30] **NEXT:** a half-copied plain MP3 opened at a launch or a pick starts at 0:00 and loses the
   saved position
 - [2026-12-30] A half-copied plain MP3 is marked finished where the copy ends
-- [2026-12-30] Skipping past a file that doesn't open, in a multi-file book (waiting for Pryme's OK: seek code)
 
 ### Check `TRIPWIRES.txt` now and then (standing reminder — not a task to finish)
 - [2026-10-30] Guards that catch a rare, unreproducible race write one line to
@@ -928,19 +927,6 @@ isolation.
   healthy shorter file and a real end. Files that are damaged rather than cut are not affected
   (`tests/test_realapp_unreadable.py`). Idea: at the end, compare with the stored length of a file the scan has
   marked as just shortened (`scanner.SHORTENED_MARK`).
-
-- **[2026-12-30] Skipping past a file that doesn't open, in a multi-file book. Waiting for Pryme's OK, because it
-  is seek and multi-file code.** Everything else about "Can't read this file." is done. Skipping works when the
-  file went bad while it was open. When it doesn't open at all (measured in the real window, 02 of 4 bad):
-  - After the failure the believed position is sometimes a whole file too far (119.8 instead of 59.8), so
-    Next goes to 04 and skips 03. After a Play that failed again it is empty, and Next goes back to 02.
-  - A click on the progress bar does nothing (`Player.can_seek` is False with no file open).
-  - A seek inside the bad file never settles: `is_seeking` stays True until the next skip.
-
-  *Plan, all in `player.py`:* (1) a file that fails to open leaves the believed position where that
-  file starts, or, for a failed seek, where the book was; (2) `seek_async` treats a target in the current file as
-  a change of file when that file isn't open, so it is opened, or fails with the banner again; (3) `can_seek`
-  is also True for a multi-file book stopped this way. Then VT and Undo are checked first, as the rule says.
 
 - **[2026-12-30] The scan banner: what's left.** The rest is fixed and merged (`1a4bfb7`, TODO_ARCHIVE.md).
   - **Not explained:** with Frosty on, one of three Full scan starts still had a 76 ms gap in the slide.

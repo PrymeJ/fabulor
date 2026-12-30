@@ -1,3 +1,21 @@
+## Session Summary — 2026-12-30 Session 8 — getting past a file that doesn't open
+
+Same branch, `fix/unreadable-file-keeps-position`, not merged. Three changes in `player.py`, with Pryme's OK.
+All of it depends on `Player._vt_failed_at`, which is set only when a file of a multi-file book has failed to
+open, until one opens. NOTES.md, 2026-12-30.
+
+- **The position after a failure** is where the bad file starts, or, after a seek into it, where the book was.
+- **A seek into the bad file** tries to open it, and the banner shows again if that fails.
+- **The progress bar** works while playback is stopped this way.
+- **Also needed:** Next and Previous count from the file that failed, or two bad files in a row could never be
+  passed. A bad first file no longer keeps a book from opening whose position is in another file.
+- **Undo into a bad file** shows the banner and leaves the position where it was before the Undo.
+- **Healthy books:** the same walks (Next, Previous, list, progress bar, skips over file boundaries, Undo; playing and
+  paused) on the code before and after gave the same files and chapters, positions within 0.1 s while playing.
+- **Tests:** `tests/test_vt_failed_file.py`, and twelve walks in `tests/test_realapp_unreadable.py`. On the code
+  before, the ten walks with bad files fail and the two healthy ones pass.
+- TESTING.md has one list for the whole branch.
+
 ## Session Summary — 2026-12-30 Session 7 — a file that can't be read costs the book nothing
 
 Branch `fix/unreadable-file-keeps-position`, not merged. Tested with made-up books only; the live checks are in
@@ -14,7 +32,7 @@ TESTING.md.
 - **"Can't read this file."** (`unreadable_file.py`): a banner that stays until its ✕ is clicked and comes back
   after other messages. Skipping carries on playing; Play without skipping shows it again. The book is never
   marked finished.
-- **Open, waiting for Pryme's OK:** skipping past a file that doesn't open at all (seek code), TODO.md.
+- **A file that doesn't open at all:** skipping past it is in Session 8.
 - **Tests:** `tests/test_unreadable_files.py` (scans; 48 of its 52 failed on `main`) and
   `tests/test_realapp_unreadable.py` (real window, real mpv).
 

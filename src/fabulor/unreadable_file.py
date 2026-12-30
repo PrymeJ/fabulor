@@ -46,8 +46,12 @@ class UnreadableFileNotice:
         """An open failed though the book's files are all there. True if this notice covers it."""
         if reason not in MPV_REASONS:
             return False
+        # Skipped from one bad file into another: still nobody has pressed Pause.
+        playing = playing or self._stopped_at is not None
         self._dead = True
         self._stop("doesn't open: " + reason, playing)
+        if playing and self._player._file_open:
+            self._stopped_at = (None, 0.0)       # a skip has opened another file already
         return True
 
     def play_pressed(self):

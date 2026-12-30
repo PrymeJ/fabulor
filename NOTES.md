@@ -23,6 +23,21 @@ player can only stand at the cut file's end. When the file was whole again the w
 and wrote it over the stored 50. So the place stays known until the files change once more. Found only in the
 real window (`loaded_short` in `tests/realapp_driver.py`).
 
+**A file of a multi-file book that doesn't open** (`Player._file_failed`). `_advance_or_finish` changes the index and
+`_file_offset` before mpv has opened the file. Until the failure arrives, samples of the old file are read with the
+new offset: a position a whole file too far (119.8 for 59.8), so Next skipped a good file. `_vt_failed_at` holds the
+start of the failed file until one opens. While it is set:
+- the position is fixed (the file's start, or `_seek_from`, where the failed seek began), late samples are ignored,
+  and the chapter is announced again, since a sample may have named the next one;
+- a seek into that file goes the way of a change of file: it isn't open, so there is nothing to seek in, and the
+  seek never settled;
+- Next and Previous count from it, not from the position. After a failed seek the position is in front of the bad
+  file, so counting from there tries the same file for ever.
+
+A multi-file book always opens its first file and then goes to the saved position, so a bad `01` kept the whole book
+from opening. `_on_first_file_failed` goes on to the saved position if that is in another file. It runs on the main
+thread, because the restore's request may not have been made yet when mpv reports the failure.
+
 ## 2026-12-30 — Sound recovery: the banner that stopped showing, and a dead stream taken for sound
 
 Pryme's live test of `b733f34`. Three faults, all from that session's log.

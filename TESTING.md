@@ -1,34 +1,65 @@
-## A file that can't be read — 2026-12-30 Session 7
+## A file that can't be read — the whole branch, 2026-12-30 Sessions 7 and 8
+
+One list for `fix/unreadable-file-keeps-position`, in the order that needs the fewest changes to the files.
 
 Use a test book, never one of your own. Setup, once: an empty folder outside your library holding one copied
 multi-file MP3 book, 4 files or more, a few minutes each. Keep a second copy of that book elsewhere for repairs. Add the
 folder as a scan location. When done, remove the location; its listening time stays in Stats unless you delete
-it in Book Detail > History. Each `cp` or `head` below writes only to the test book: check the path before
+it in Book Detail > History. Each command below writes only to the test book: check the paths before
 pressing Enter.
 
-`BAD="/path/to/test library/Book/02.mp3"` and `GOOD="/path/to/spare copy/02.mp3"`
+```
+BOOK="/path/to/test library/Book"; SPARE="/path/to/spare copy"
+damage() { head -c $(stat -c %s "$SPARE/$1") /dev/zero > "$BOOK/$1"; }
+repair() { cp "$SPARE/$1" "$BOOK/$1"; }
+```
 
-Damaging a file: `head -c $(stat -c %s "$GOOD") /dev/zero > "$BAD"`. Repairing it: `cp "$GOOD" "$BAD"`
+**1. Nothing damaged: seeking and Undo work as always**
+- [ ] Playing, in the second file: a click on the progress bar in another file, a chapter from the list, Next,
+      Previous. Each lands where it should and plays on. Undo after each big jump goes back.
+- [ ] Playing, a few seconds before the end of a file: skip forward into the next file and back again.
+- [ ] The same two, paused: it moves and stays paused.
+- [ ] Let one file play into the next: no stop.
 
-**Nothing is lost**
-- [ ] Paused about halfway into the second file, damage it and wait 15 s. Position, length, title, author and
-      cover stay, in the player and in the Library. Repair it, wait 15 s: still the same.
-- [ ] Damage the first file: title, author and cover stay.
-- [ ] Half a copy: `head -c 1000000 "$GOOD" > "$BAD"`. The book's length stays for 10 minutes, then gets
-      shorter by itself. Repair it: the length comes back, and so does the position if you hadn't moved it.
-
-**The banner**
-- [ ] Play in the second file and damage it. Within a minute or so playback stops: "Can't read this file." on one
-      line with a ✕, the button shows Play, and the book is not marked finished.
+**2. `damage 02.mp3` while the first file plays (the second isn't open yet)**
+- [ ] Go near the end of the first file and let it play on. It stops where the second file starts: "Can't read this
+      file." on one line with a ✕, the button shows Play, the chapter is the second one.
 - [ ] Leave it for a while: it stays. Start a Rescan: its message shows, then the banner comes back.
-- [ ] Press Play without skipping: it stops again and the banner is there. After the ✕ too.
-- [ ] Next: the third file plays on by itself. Again with the chapter list, and with a click on the
-      progress bar. The banner stays until its ✕ is clicked.
-- [ ] Pick another book while the banner is up: it goes.
-- [ ] Damage the last file and play into it: not marked finished.
-- [ ] Play an undamaged short book to its end: "Marked as finished." as always.
+- [ ] Position, length, title, author and cover are unchanged, in the player and in the Library.
+- [ ] Click the ✕, then Play: the banner is back.
+- [ ] Next: the third file plays on by itself. The banner stays until its ✕ is clicked.
+- [ ] Undo right after that Next: it can't go back into the second file, so the banner shows and the position
+      stays in the third. Play goes on from there.
+- [ ] From the first file, playing: go into the second with Next, with the chapter list, and with a click on
+      the progress bar. Each time it stops with the banner and the position stays in the first file. Play goes on
+      from there.
+- [ ] Paused in the first file, Next twice: the third file, still paused.
 
-Not to be tested yet: damaging the second file while the first one plays, then skipping (TODO.md, "Worth fixing").
+**3. `damage 03.mp3` too: two in a row**
+- [ ] Playing in the first file: Next three times. The banner after the first two, then the fourth file plays.
+- [ ] Paused in the fourth file: Previous until the first file. It gets there, past both.
+
+**4. `repair 02.mp3; repair 03.mp3`, then damage a file that is playing**
+- [ ] Both play again.
+- [ ] Play in the second file and `damage 02.mp3`. Within a minute or so playback stops with the banner; the book is
+      not marked finished. Next: the third file plays on.
+- [ ] Pick another book while the banner is up: it goes.
+
+**5. `repair 02.mp3; damage 01.mp3`: the first file**
+- [ ] Title, author and cover stay.
+- [ ] With the position in the second file, pick another book and then this one: it opens in the second file, no
+      banner, and plays.
+- [ ] Go to the first file with Previous or the progress bar: the banner, and the position stays.
+
+**6. `repair 01.mp3`, then damage the last file**
+- [ ] Play into it from the file before: the banner, not marked finished. Previous plays on.
+
+**7. Repair it, then half a copy: `head -c 1000000 "$SPARE/02.mp3" > "$BOOK/02.mp3"`**
+- [ ] Paused past that point in the second file: the book's length stays for 10 minutes, then gets shorter by
+      itself. `repair 02.mp3`: the length comes back, and so does the position if you hadn't moved it.
+
+**8. Everything repaired**
+- [ ] Play the book to its end: "Marked as finished." as always.
 
 ## Clicks on blank space in the player — 2026-12-30 Session 6
 

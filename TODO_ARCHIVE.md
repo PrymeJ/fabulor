@@ -5,8 +5,24 @@ list scannable. Kept, not deleted, per the project's normal practice of not thro
 that isn't fully duplicated in NOTES.md/SESSION.md/a commit message. Order is the same relative
 order these entries had in TODO.md before the split (2026-07-30).
 
+- [2026-12-30, DONE 2026-12-30] **Skipping past a file that doesn't open, in a multi-file book.** Built with
+  Pryme's OK on `fix/unreadable-file-keeps-position`; NOTES.md, 2026-12-30. The entry as it stood:
+
+  - **[2026-12-30] Skipping past a file that doesn't open, in a multi-file book. Waiting for Pryme's OK, because it
+    is seek and multi-file code.** Everything else about "Can't read this file." is done. Skipping works when the
+    file went bad while it was open. When it doesn't open at all (measured in the real window, 02 of 4 bad):
+    - After the failure the believed position is sometimes a whole file too far (119.8 instead of 59.8), so
+      Next goes to 04 and skips 03. After a Play that failed again it is empty, and Next goes back to 02.
+    - A click on the progress bar does nothing (`Player.can_seek` is False with no file open).
+    - A seek inside the bad file never settles: `is_seeking` stays True until the next skip.
+
+    *Plan, all in `player.py`:* (1) a file that fails to open leaves the believed position where that
+    file starts, or, for a failed seek, where the book was; (2) `seek_async` treats a target in the current file as
+    a change of file when that file isn't open, so it is opened, or fails with the banner again; (3) `can_seek`
+    is also True for a multi-file book stopped this way. Then VT and Undo are checked first, as the rule says.
+
 - [2026-12-29, DONE 2026-12-30] **A book whose file can't be read for a moment loses its position.** Fixed on
-  `fix/unreadable-file-keeps-position`; NOTES.md, 2026-12-30. Three follow-ups are in TODO.md under "Worth
+  `fix/unreadable-file-keeps-position`; NOTES.md, 2026-12-30. Two follow-ups are in TODO.md under "Worth
   fixing". The entry as it stood:
 
   - **[2026-12-29] A book whose file can't be read for a moment loses its position.** Found while

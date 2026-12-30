@@ -23,6 +23,52 @@ OTHERS = ["unreadable_none_single_wait", "unreadable_zeros_playing_banner",
           "unreadable_zeros_playing_switch", "unreadable_zeros_playing_repair",
           "unreadable_zeros_next_repair", "loaded_zeros", "loaded_short", "loaded_shortmid"]
 
+# skip_<files that don't open>_<start>_<play|pause>_<steps>, four files of 100 s. What each step
+# must come to: the file (1-based), the position it stands at or has played on from, and
+# "plays", "rests" (paused, no banner new or old) or "stopped" (the banner, no file open).
+WALKS = {
+    # Healthy books: every kind of seek across the file boundaries, and Undo.
+    "skip_none_192_play_fwd_back_next_undo_prev_bar250_undo_list4_bar50": [
+        (2, 192, "rests"), (2, 192, "plays"), (3, 198, "plays"), (2, 196, "plays"),
+        (3, 200, "plays"), (2, 193, "plays"), (2, 100, "plays"), (3, 250, "plays"),
+        (2, 195, "plays"), (4, 300, "plays"), (1, 50, "plays")],
+    "skip_none_192_pause_fwd_back_next_undo_prev_prev_bar250_undo_list4_bar50": [
+        (2, 192, "rests"), (2, 197, "rests"), (2, 192, "rests"), (3, 200, "rests"),
+        (2, 192, "rests"), (2, 100, "rests"), (1, 0, "rests"), (3, 250, "rests"),
+        (2, 192, "rests"), (4, 300, "rests"), (1, 50, "rests")],
+    # The second file: played into, skipped, Undo, Play.
+    "skip_2_97_play_stop_next_undo_play": [
+        (1, 97, "rests"), (1, 97, "plays"), (2, 100, "stopped"), (3, 200, "plays"),
+        (2, 201, "stopped"), (3, 201, "plays")],
+    "skip_2_50_pause_next_bar150_play": [
+        (1, 50, "rests"), (2, 50, "stopped"), (2, 50, "stopped"), (1, 50, "plays")],
+    # The first file, with the saved position in it and elsewhere.
+    "skip_1_30_play_bar50_prev_next_undo": [
+        (1, 30, "stopped"), (1, 30, "stopped"), (1, 30, "stopped"), (1, 30, "stopped"),
+        (2, 100, "plays"), (1, 101, "stopped")],
+    "skip_1_30_pause_list3_bar50_list1_next": [
+        (1, 30, "stopped"), (3, 200, "rests"), (1, 200, "stopped"), (1, 200, "stopped"),
+        (2, 100, "rests")],
+    "skip_1_150_play_next_undo": [
+        (2, 150, "rests"), (2, 150, "plays"), (3, 200, "plays"), (2, 151, "plays")],
+    # The last file.
+    "skip_4_290_play_next_bar350_play_prev_list4_undo": [
+        (3, 290, "rests"), (3, 290, "plays"), (4, 291, "stopped"), (4, 291, "stopped"),
+        (3, 291, "plays"), (3, 200, "plays"), (4, 201, "stopped"), (3, 292, "plays")],
+    "skip_4_397_pause_play_list2": [
+        (4, 397, "stopped"), (4, 397, "stopped"), (2, 100, "plays")],
+    # Two in a row.
+    "skip_23_97_play_stop_next_next_undo": [
+        (1, 97, "rests"), (1, 97, "plays"), (2, 100, "stopped"), (3, 100, "stopped"),
+        (4, 300, "plays"), (2, 301, "stopped")],
+    "skip_23_97_play_nn_prev_bar250_list4": [
+        (1, 97, "rests"), (1, 97, "plays"), (3, 98, "stopped"), (2, 98, "stopped"),
+        (3, 98, "stopped"), (4, 300, "plays")],
+    "skip_23_350_pause_prev_prev_prev_prev": [
+        (4, 350, "rests"), (4, 300, "rests"), (3, 300, "stopped"), (2, 300, "stopped"),
+        (1, 0, "rests")],
+}
+
 
 @pytest.fixture(scope="module")
 def runs(request, tmp_path_factory):
@@ -31,9 +77,11 @@ def runs(request, tmp_path_factory):
 
     def result(name):
         # The first test starts them all, unless only some tests were asked for.
-        whole = len(request.node.collect()) == sum(
-            item.parent is request.node for item in request.session.items)
-        for n in (DAMAGED + SKIPS + OTHERS if whole else [name]):
+        asked = [item for item in request.session.items if item.parent is request.node]
+        whole = len(request.node.collect()) == len(asked)
+        chosen = [item.callspec.params["scenario"] for item in asked
+                  if "scenario" in getattr(getattr(item, "callspec", None), "params", {})]
+        for n in (DAMAGED + SKIPS + OTHERS + list(WALKS) if whole else [name] + chosen):
             if n not in futures:
                 futures[n] = pool.submit(_run, n, tmp_path_factory)
         return futures[name].result()
@@ -113,3 +161,25 @@ def test_the_loaded_books_place_survives_a_copy_that_failed_partway(runs, scenar
                   r["repaired"]["stored"]["db"], r["closed"]["config"]):
         assert value == pytest.approx(pos, abs=0.1)
     assert r["damaged"]["events"] == [] and r["repaired"]["events"] == []
+
+
+@pytest.mark.parametrize("scenario", WALKS)
+def test_skipping_around_files_that_do_not_open(runs, scenario):
+    r = runs(scenario)
+    assert r["events"] == []
+    steps = r["log"]
+    assert len(steps) == len(WALKS[scenario])
+    for (step, s), (file, pos, state) in zip(steps, WALKS[scenario]):
+        where = f"{step}: {s}"
+        assert s["file"] == file and not s["seeking"], where
+        # Playing: a step takes 1.5 s, and each one before it added as much.
+        assert -0.9 <= s["pos"] - pos <= (6.5 if state != "rests" else 0.6), where
+        assert s["bar"] == pytest.approx(s["pos"], abs=1.0), where
+        assert s["stored"]["config"] == pytest.approx(s["pos"], abs=1.0), where
+        assert s["open"] is (state != "stopped"), where
+        assert s["paused"] is (state != "plays") and s["counting"] is (state == "plays"), where
+        if state == "plays" and "advanced" in s:
+            assert s["advanced"] > 0.4, where
+        if state == "stopped":
+            assert s["banner"] == TEXT, where
+            assert s["chapter"] == f"{int((s['pos'] + 0.5) // 99.8) + 1:02}", where

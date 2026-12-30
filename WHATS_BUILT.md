@@ -24,7 +24,10 @@ All mode detection happens in `_resolve_playlist()` (run async on a `QThreadPool
   banner shows only if someone is trying to play, and after three failed tries. NOTES.md, 2026-12-30.
 - **A file that can't be read** (`unreadable_file.py`): playback stops there, "Can't read this file." stays until
   its ✕ is clicked and comes back after other messages. A skip past it plays on; Play without one shows it
-  again. Never marks the book finished. NOTES.md, 2026-12-30.
+  again. Never marks the book finished. If a file of a multi-file book doesn't open at all, the position is where
+  that file starts, or where the book was before the seek into it, and Next and Previous count from the bad
+  file, so several in a row can be passed (`Player._vt_failed_at`). A bad first file doesn't keep a book from
+  opening at a position in another file. NOTES.md, 2026-12-30.
 - **Gate/ungate** — `load_book` sets `_play_gated = True` before resolving. If resolve finishes while gated, the result is held in `_held_play`; `ungate_play()` (called from `_on_library_hidden` after the library slide finishes) clears the gate and fires `instance.play()`. Lets panel animations finish before audio starts.
 - **Property caching** — `time_pos`, `duration`, `pause`, `speed` cached via `observe_property` (`_cached_*`). `time_pos` getter adds `_file_offset` under VT; `duration` getter returns `_book_duration` under VT, else `_cached_duration`.
 - **Async seeking** — `seek_async(pos)` issues `command_async('seek', pos, 'absolute+exact')` for in-file seeks, triggers a VT file switch for cross-file seeks, or routes to `_mp3_stop_and_load` for long MP3 seeks. Used by all UI-driven seeks (slider, chapter, right-click, undo, VT cross-file, chapter nav) **and** smart rewind. Skip buttons and position restore stay on the sync `time_pos =` path.

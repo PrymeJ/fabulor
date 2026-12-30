@@ -356,6 +356,8 @@ def test_on_end_file_error_clears_stranded_seek_state():
     p = _vt_player(TIMELINE)
     p.instance = _FakeMpv(path=TIMELINE[0]["file_path"])
     p._is_seeking = True
+    p._was_loaded = True
+    p._seek_from = 100.0
     p._seek_target = 4756.657978944053
     p._logical_pos = 4756.657978944053
     p._last_raw_global = 100.0
@@ -365,26 +367,27 @@ def test_on_end_file_error_clears_stranded_seek_state():
     p._on_end_file(_FakeEndFileEvent(reason=4))  # ERROR
     assert p._is_seeking is False
     assert p._seek_target is None
-    assert p._logical_pos is None
+    assert p._logical_pos == 100.0    # where the seek began, not where it was going
     assert p._last_raw_global is None
     assert p._just_settled is False
     assert received == ["unknown error"]
 
 
-def test_on_end_file_error_is_a_noop_when_nothing_was_pending():
-    """An ERROR end-file with no seek in flight (e.g. natural EOF-advance's
-    play() failing) must NOT clobber an already-settled _logical_pos — the
-    guard exists because this method, unlike the mirrored abandon-reset in
-    _on_file_loaded, is reachable with nothing pending."""
+def test_on_end_file_error_with_nothing_pending_puts_the_position_at_the_failed_file():
+    """An ERROR end-file with no seek in flight: the book played up to this file and it didn't
+    open. A sample of the file before, read after the change of file, may have put the position a
+    file too far (2026-12-30)."""
     p = _vt_player(TIMELINE)
     p.instance = _FakeMpv(path=TIMELINE[0]["file_path"])
     p._is_seeking = False
     p._seek_target = None
-    p._logical_pos = 634.5888859735305  # a real, settled position
+    p._was_loaded = True
+    p._current_vt_index = 1
+    p._logical_pos = 47.2 + 46.9        # the first file's end, read as if in the second
     p._on_end_file(_FakeEndFileEvent(reason=4))  # ERROR
     assert p._is_seeking is False
     assert p._seek_target is None
-    assert p._logical_pos == 634.5888859735305  # untouched, not clobbered to None
+    assert p._logical_pos == 47.2
 
 
 def test_on_end_file_natural_eof_still_advances_unaffected():

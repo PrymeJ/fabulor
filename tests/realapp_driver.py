@@ -3292,6 +3292,99 @@ def main():
         mw.close()
         out["closed"] = stored(book_id)
 
+    elif scenario.startswith("skip_"):
+        # skip_<bad files>_<start>_<state>_<steps>: a book of four 100 s files, some of which
+        # don't open. start: seconds; state: play or pause; steps, each run once the one before
+        # has come to rest: next, prev, list3 (the chapter list's third row), bar250 (a click on the
+        # progress bar), undo, play, fwd, back, stop (wait until playback stops at a bad file),
+        # nn (Next twice at once).
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+        _, bad, pos, how, *steps = scenario.split("_")
+        book = make_book("A - Book", 4, 100)
+        ScannerWorker(str(db.db_path)).run_scan()
+        length = db.get_book(book).duration
+        for n in bad.replace("none", ""):
+            path = os.path.join(book, f"0{n}.mp3")
+            size = os.path.getsize(path)
+            with open(path, "wb") as fh:
+                fh.write(bytes(size))
+        book_id = save_position(book, float(pos))
+        mw = start()
+        config.set_undo_duration(10)
+        p = mw.player
+
+        def banner():
+            up = mw.status_banner.isVisible() and not mw._banner_sliding_out
+            return mw.status_label.text() if up else None
+
+        def moving(seconds=0.6):
+            first = p.time_pos
+            settle(seconds)
+            return (p.time_pos or 0) - (first or 0)
+
+        def state():
+            return {"pos": p.time_pos, "file": p._current_vt_index + 1, "open": p._file_open,
+                    "paused": bool(p.pause), "wants": mw._wants_playing, "banner": banner(),
+                    "seeking": p.is_seeking, "chapter": mw.current_chapter_label.text(),
+                    "bar": mw.progress_slider.value() / 1000 * length,
+                    "undo": mw.undo_overlay.isVisible(), "stored": stored(book_id),
+                    "counting": mw.session_recorder._session_segment_start is not None}
+
+        def rest():
+            def still():
+                waiting = mw._waiting_state_for(book_id) is not None or p.is_seeking
+                return not waiting and (p.settled or (not p._file_open
+                                                      and mw.unreadable_file.dead))
+            settle(0.3)
+            wait_until(still, 8)
+            settle(1.2)
+
+        rest()
+        log = [["open", state()]]
+        if how == "play":
+            QTest.mouseClick(mw.play_pause_button, Qt.LeftButton)
+            rest()
+            log.append(["started", state()])
+        for step in steps:
+            if step == "next":
+                QTest.mouseClick(mw.next_button, Qt.LeftButton)
+            elif step == "nn":
+                mw.handle_next()
+                settle(0.05)
+                mw.handle_next()
+            elif step == "prev":
+                QTest.mouseClick(mw.prev_button, Qt.LeftButton)
+            elif step.startswith("list"):
+                mw._show_chapter_dropdown()
+                settle(0.5)
+                rows = mw.chapter_list_widget
+                rows._activate_item(rows.item(int(step[4:]) - 1))
+            elif step.startswith("bar"):
+                bar = mw.progress_slider
+                x = round(bar.width() * float(step[3:]) / length)
+                QTest.mouseClick(bar, Qt.LeftButton, Qt.NoModifier, QPoint(x, bar.height() // 2))
+            elif step == "undo":
+                mw._perform_undo()
+            elif step == "play":
+                QTest.mouseClick(mw.play_pause_button, Qt.LeftButton)
+            elif step == "fwd":
+                mw.handle_forward()
+            elif step == "back":
+                mw.handle_rewind()
+            elif step == "stop":
+                wait_until(lambda: banner() is not None, 20)
+            else:
+                raise SystemExit(f"no such step: {step}")
+            rest()
+            s = state()
+            s["advanced"] = moving()
+            log.append([step, s])
+        with db._get_conn() as conn:
+            out["events"] = [r[0] for r in conn.execute("SELECT event_type FROM book_events")]
+        out["log"] = log
+        mw.close()
+
     print("RESULT " + json.dumps(out), flush=True)
     os._exit(0)
 

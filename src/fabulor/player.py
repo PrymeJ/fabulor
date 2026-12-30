@@ -131,6 +131,7 @@ class Player(QObject):
     # play_target, chapters_file ('' if none). play_target is `object`, never `str`: Qt's string
     # conversion replaces the bytes of a name that isn't valid UTF-8 (measured 2026-12-29).
     _playlist_resolved = Signal(object, str)
+    _first_file_failed = Signal(str)     # to this object's own thread: _on_first_file_failed
 
     def __init__(self, db, config=None):
         super().__init__()
@@ -172,6 +173,12 @@ class Player(QObject):
         # failed-open retry reloads the book (folder-watch spec 5.0, 2026-12-22). Nothing in
         # the player reads it.
         self._failed_seek_target: float | None = None
+        # A file of a multi-file book didn't open: where that file starts (GLOBAL), until a file
+        # opens. None in healthy playback, where nothing that reads it does anything different.
+        # Next and Previous count from it; time_pos is where the book was (_file_failed).
+        self._vt_failed_at: float | None = None
+        self._seek_from: float | None = None        # GLOBAL: where the seek under way began
+        self._first_file_failed.connect(self._on_first_file_failed)
         # Logical position tracking (drift fix). _logical_pos is the position the app
         # BELIEVES it's at — always GLOBAL (like _seek_target), decoupled from mpv's raw
         # per-seek landing imprecision. The time_pos getter returns it when set. Adopted
@@ -374,7 +381,8 @@ class Player(QObject):
         # value). The guard lifts the instant _eof clears (any real seek_async call, which
         # sets self._eof = False as one of its very first assignments — see every seek_async
         # branch above), so normal tracking resumes immediately and unmodified.
-        if value is not None and not self._is_seeking and not self._eof:
+        if (value is not None and not self._is_seeking and not self._eof
+                and self._vt_failed_at is None):     # else a late sample of the file before
             global_value = value + (self._file_offset or 0)
             if settled_this_call:
                 pass                                       # settle branch owns _logical_pos this call
@@ -433,7 +441,7 @@ class Player(QObject):
         # VT: use self._chapter_list directly — it holds the virtual timeline chapter
         # data (exact DB times, global positions). self._file_offset translates the
         # local mpv time_pos into the global VT position.
-        if self._eof:
+        if self._eof or self._vt_failed_at is not None:
             pass
         elif self._virtual_timeline is not None and self._chapter_list and value is not None:
             global_pos = (value or 0.0) + self._file_offset
@@ -502,8 +510,10 @@ class Player(QObject):
 
     @property
     def can_seek(self):
-        """A seek made now counts: a file is open, or a dropped one is on its way back."""
-        return self.position_known or bool(self._seeks_held and self.duration)
+        """A seek made now counts: a file is open, a dropped one is on its way back, or a
+        multi-file book is stopped at a file that didn't open and may have others."""
+        return self.position_known or bool(
+            (self._seeks_held or self._vt_failed_at is not None) and self.duration)
 
     @property
     def _seeks_held(self):
@@ -966,6 +976,7 @@ class Player(QObject):
         self._cached_duration = None
         self._seek_target = None
         self._failed_seek_target = None
+        self._vt_failed_at = self._seek_from = None
         self._logical_pos = None          # new book — getter falls back to raw until first seek/sample
         self._last_raw_global = None
         self._just_settled = False
@@ -1093,6 +1104,7 @@ class Player(QObject):
         except Exception:
             _loaded_path = "<unreadable>"
         self._seek_state_trace(f"_on_file_loaded_ENTRY(loaded={_loaded_path!r})")
+        failed_before, self._vt_failed_at = self._vt_failed_at, None
         with self._reopen_lock:
             reopened, self._reopening = self._reopening, False
             reopen_pos, self._reopen_pos = self._reopen_pos, None
@@ -1124,6 +1136,10 @@ class Player(QObject):
         if self._pending_local_pos is not None:
             pending = self._pending_local_pos
             self._pending_local_pos = None
+            if failed_before is not None:
+                # A seek made just as another file failed: that failure ended the seek state
+                # (_on_end_file), which this one still needs to settle.
+                self._is_seeking = True
             # Defensive EOF guard: mpv hangs silently if seeked within ~2s of a
             # file's duration. `pending` is a local offset into the just-switched
             # VT file; a cross-file seek normally lands near that file's start so
@@ -1197,6 +1213,7 @@ class Player(QObject):
                 logger.debug(f"[VT-RESTORE-CONSUME] consuming deferred restore target={pending_target}")
                 self._seek_state_trace(f"_on_file_loaded_VT_restore_CONSUMING(target={pending_target!r})")
                 self.seek_async(pending_target)
+                self._seek_from = pending_target     # not the 0:00 the first file opened at
                 self._seek_state_trace("_on_file_loaded_VT_restore_after_seek_async")
             else:
                 # Bug 2 fix (2026-07-16): the restore hasn't been requested yet for this
@@ -1227,7 +1244,11 @@ class Player(QObject):
             self._reopening = False
             if detail == self.AUDIO_OUTPUT_FAILED:
                 self._output_dropped = True
-            self.load_failed.emit(detail)
+            vt_failed = (self._virtual_timeline is not None
+                         and detail != self.AUDIO_OUTPUT_FAILED)
+            was_seeking = self._is_seeking and self._seek_target is not None
+            if not vt_failed:
+                self.load_failed.emit(detail)
             # A seek issued against this file (VT cross-file `instance.play(...)`, or
             # `_advance_or_finish`'s next-file play) never gets a file-loaded event on
             # ERROR, so _on_time_pos_change's settle branch never runs and any pending
@@ -1250,8 +1271,59 @@ class Player(QObject):
                 self._last_raw_global = None
                 self._just_settled = False
                 self._seek_state_trace("_on_end_file_ERROR_CLEARED_is_seeking")
+            if vt_failed:
+                self._file_failed(detail, was_seeking)
         if reason_int == 0:
             self._advance_or_finish()
+
+    def _file_failed(self, detail, was_seeking):
+        """A file of a multi-file book didn't open. The believed position is where the book was: at
+        this file's start if it played up to it, or where the seek into it began. Before, it was
+        this file's start plus the last sample of the file before (a file too far), or None.
+        Set before load_failed, which the window handles by reading it."""
+        start = self._virtual_timeline[self._current_vt_index]['cumulative_start']
+        self._logical_pos = (self._seek_from if was_seeking and self._seek_from is not None
+                             else start)
+        self._last_raw_global = None
+        self._just_settled = False
+        self._is_vt_file_switch = False
+        self._vt_failed_at = start
+        # Samples between the change of file and its failure read a file too far, and may have
+        # named that chapter.
+        self._last_vt_chapter = -1
+        for i, chap in enumerate(self._chapter_list or []):
+            if chap.get('time', 0) <= self._logical_pos + _CHAPTER_WALK_TOLERANCE:
+                self._last_vt_chapter = i
+        if self._last_vt_chapter >= 0:
+            self.chapter_changed.emit(self._last_vt_chapter)
+        if self._was_loaded:
+            self.load_failed.emit(detail)
+        else:
+            self._first_file_failed.emit(detail)
+
+    def _on_first_file_failed(self, detail):
+        """A multi-file book always opens its first file, then goes to the saved position. If
+        that is in another file, this one isn't needed: go there. Else the book is stopped at the
+        saved position. On the main thread, after the restore has asked for that position
+        (book_ready was queued before the file was opened)."""
+        pos, self._vt_restore_pending = self._vt_restore_pending, None
+        if self._vt_failed_at is None:
+            return                               # another file or book has opened since
+        if pos is not None:
+            if self._resolve_vt_index(self._vt_keep_off_file_ends(pos)) != self._current_vt_index:
+                logger.warning(f"[VT-FAILED] the first file doesn't open ({detail}); going on "
+                               f"to the saved position {pos:.2f}")
+                self.seek_async(pos)
+                self._seek_from = pos
+                return
+            self._logical_pos = pos
+        self.load_failed.emit(detail)
+
+    def _chapter_nav_pos(self):
+        """Where Next and Previous count from in a multi-file book: the position, or the file
+        that didn't open. The position stays before that file, so counting from there would
+        try the same file again and never get past it."""
+        return self.time_pos or 0 if self._vt_failed_at is None else self._vt_failed_at
 
     def extract_cover(self, file_path):
         """Extracts cover art from file tags."""
@@ -1418,6 +1490,7 @@ class Player(QObject):
                          f"awaiting restore, issuing seek directly target={pos}")
             self._seek_state_trace(f"defer_vt_restore_LATE_issuing_seek(pos={pos!r})")
             self.seek_async(pos)
+            self._seek_from = pos
             self._seek_state_trace("defer_vt_restore_LATE_after_seek_async")
             return
         logger.debug(f"[BOOKSWITCH-TRACE] defer_vt_restore: setting _vt_restore_pending={pos}")
@@ -1476,6 +1549,8 @@ class Player(QObject):
         if pos < 0.05:
             pos = 0.05
         if self._virtual_timeline is not None:
+            if self._seek_target is None:
+                self._seek_from = self.time_pos
             pos = self._vt_keep_off_file_ends(pos)
             target_idx = self._resolve_vt_index(pos)
             target_file = self._virtual_timeline[target_idx]
@@ -1484,7 +1559,8 @@ class Player(QObject):
                 f"seek_async_VT_entry(target_idx={target_idx} current_idx={self._current_vt_index} "
                 f"same_file={target_idx == self._current_vt_index} local_pos={local_pos!r})"
             )
-            if target_idx == self._current_vt_index:
+            # A file that didn't open isn't there to seek in: open it, as for a change of file.
+            if target_idx == self._current_vt_index and self._vt_failed_at is None:
                 if local_pos >= target_file['duration']:
                     return  # past end — no state mutation, let natural EOF handle it
                 if target_file['duration'] - local_pos < 2.0:
@@ -1819,7 +1895,7 @@ class Player(QObject):
     # Logical Seek helpers
     def previous_chapter(self):
         if self._virtual_timeline is not None and self._chapter_list:
-            curr_time = self.time_pos or 0
+            curr_time = self._chapter_nav_pos()
             curr_chap = 0
             for i, chap in enumerate(self._chapter_list):
                 if chap.get('time', 0) <= curr_time + _CHAPTER_WALK_TOLERANCE:
@@ -1888,7 +1964,7 @@ class Player(QObject):
         if self._eof:
             return
         if self._virtual_timeline is not None and self._chapter_list:
-            curr_time = self.time_pos or 0
+            curr_time = self._chapter_nav_pos()
             curr_chap = 0
             for i, chap in enumerate(self._chapter_list):
                 if chap.get('time', 0) <= curr_time + _CHAPTER_WALK_TOLERANCE:
