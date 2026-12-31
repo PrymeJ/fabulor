@@ -925,9 +925,19 @@ isolation.
   Pryme, "Torpedo Juice" (one MP3, 1.5 GB, 2x), Left held for 9 and 12 s, twice. Nothing is wrong with the sound: mpv's seek is still
   running. `AudioRecovery` takes the standing position for a dead output. Reproduced with mpv 0.42 alone (`ao=null` too), so no
   branch caused it. After some 10 to 60 minutes of skipping back, mpv's in-place seek lands ever further before the target, at
-  times at byte 0, and decodes all of it up to the exact spot: over 12 s. The why of the landing isn't known. It doesn't take speed: with
-  each skip waiting for the last one to land, single 10 s skips still took 7.6 s, 10 s and over 12 s. Seen in all five big files tried (78 MB to 1.5 GB).
-  Idea, not tried: load the file again when a seek in place hasn't landed after some 0.3 s.
+  times at byte 0, and decodes all of it up to the exact spot: 84 s in one case, over 70 s in another. It doesn't take speed: with each
+  skip waiting for the last one to land, single 10 s skips still took 7.6 s, 10 s and over 12 s. Seen in all
+  six big files tried (78 MB to 1.5 GB), in Test 9's only at times.
+  **Cause (2027-01-01):** ffmpeg keeps a list of the places it has read in an MP3, and seeks to the nearest one before the target. The list is
+  capped at 1 MB (`indexmem`, 43690 entries, 19 minutes of audio); when full, every second entry is thrown away (`ff_reduce_index`), so the
+  further back, the sparser. Skipping back fills it again and thins it more.
+  **Fix that measured well, waiting for Pryme's OK:** mpv's `demuxer-lavf-o=indexmem=268435456`. Five big files, holds of 10 s at 2x from the end:
+  sound back within 0.15 s every time; about 5800 single skips, worst 0.13 s; long jumps back in place at most 0.06 s. The sound is the right
+  one to 0.02 s (compared with ffmpeg's own decode). About 30 MB more memory in the 1.5 GB file. It can be set on the instance after it is made, before the first file.
+  Not tried: mpv 0.37, and the app itself.
+  **Loading again after 0.3 s, measured:** works, but sound is back after up to 2.7 s in "Torpedo Juice" (up to 9.8 s with five tests running at once), and
+  about a quarter of the skips in a hold are lost. Useless: `usetoc`, a bigger back cache, no cache, `hr-seek=no`, `hr-seek-demuxer-offset`.
+  `fflags=+fastseek` is quick but lands 4.6 s off in a varying-bitrate file while mpv says it is exact.
 
 - **[2027-01-01] A skip that is still running is taken for lost sound: "No sound. Press Play to retry.".** Separate from why the
   skip is slow (the entry above): `FreezeDetector` in `audio_recovery.py` calls the output dead when the position stands still for
