@@ -5,6 +5,8 @@ Branch `fix/cut-file-is-not-the-end`, not merged. Made-up books only. Cause and 
 - **A click or Undo to a place past the cut in a multi-file book** no longer marks it finished or goes on to the next
   file. It stops at that place with "Can't read this file.". On mpv 0.37 this went wrong in files of any size, on
   0.42 only in files over 40 MB.
+- **Undo, or a click elsewhere, right after it stops** plays on. It often stayed paused (Pryme's live test with "Test 9 -
+  Big files", three parts of 96 MB). The position in big files no longer slips to the cut end.
 - **On mpv 0.37 Play works again after the file is repaired.**
 - **Not changed:** playing straight into the cut (TODO.md), and healthy varying-bitrate books: old and new code
   give the same result.

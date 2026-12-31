@@ -19,6 +19,19 @@ reads as shorter than stored, isn't an end. The settle itself is unchanged.
 would make its real end look like a cut. So `_sought` is dropped once a sample is past it; mpv's echo is exactly
 the place asked for, never past it.
 
+**Undo within about a second of the stop** (Pryme's live test, a big file; "sometimes worked and sometimes didn't").
+The place was right, but it stayed paused, with "Can't read this file." or with no banner. On the old code 12 of 14
+delays from 60 to 650 ms failed. Four faults, all in that second:
+- `UnreadableFileNotice` counts two or more ticks before the banner. It went on counting at the place Undo had gone
+  to, with mpv's answer about the place before. A question or an end now belongs to one place.
+- Nobody had pressed Pause, and nothing played on, because that was only done after the banner.
+  `Player.stopped_short` tells the notice of an end, also from `seek_async`: after a reload, that pause and mpv's own
+  at the cut can arrive as one event.
+- A long seek's reload pauses mpv while it still stands at the end it leaves. `_on_pause_test` took that for the
+  file's end and moved the index to the next file (1 run). It now ignores a pause during a reload.
+- After a reload the first samples could pull the position from the place asked for back to the cut
+  (`_at_a_cut_end` holds it). The first real-window tests for big files had even expected that number.
+
 ## 2026-12-31 — A file cut short before the saved place cost the book its place
 
 **Cause.** A plain MP3 without a length header reads as a healthy shorter file when it is cut. The restore asked for
