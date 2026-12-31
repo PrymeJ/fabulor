@@ -1,21 +1,22 @@
-## A click past the cut in a big multi-file book — 2026-12-31 Session 3
+## A click past the cut in a big multi-file book — 2026-12-31 Session 3 — passed, Pryme, 2026-12-31
 
 For `fix/cut-file-is-not-the-end`. "Test 9 - Big files" (three parts of 100 minutes, 96 MB each) in
 `/mnt/DriveD/Audiobooks from Fabulator`. In a terminal, once: `source ~/fabulor-test/commands.sh`. Before: play it, click
 the bar at about 70%, Pause, close Fabulor, run `damage 9`, start Fabulor. Then within 10 minutes. On `main` the third
 step of A says "Marked as finished." (Pryme).
 
-**A. Last part cut** (passed, Pryme, 2026-12-31)
+**A. Last part cut**
 - [x] It opens at about 70%, paused, no banner. Press Play. It plays.
 - [x] Click the bar at about 92%. It stops there: "Can't read this file.", not "Marked as finished."
 - [x] Press Play. It stays there, same banner. Click at about 72%. It plays on from there.
 
 **B. Middle part cut**
 - [x] Click the bar at about 40%. It plays, in Part 2. Click at about 60%. It stops there, still in Part 2.
-- [ ] Click Undo. It goes back and plays. (Failed at times on 2026-12-31; fixed since, to be tried again: at once, after
-      about a second, and once the banner is up.)
+- [x] Click Undo. It goes back and plays: as fast as you can, about a second after the sound stops, and once the banner
+      is up. (Failed at times in the first round; fixed in `d784253` and tried again.) About 10 seconds of playing before each.
+- [x] Click at about 60%, then right away at about 20%. It plays from there, in Part 1.
 
-**C. Repaired** (passed, Pryme, 2026-12-31)
+**C. Repaired**
 - [x] Click at about 92%. Run `repair 9`. The banner goes, and it stays paused. Press Play. It plays from there.
 
 ## A file cut short before the saved place — 2026-12-31 Session 2 — passed, Pryme, 2026-12-31

@@ -1,6 +1,7 @@
 ## Session Summary — 2026-12-31 Session 3 — a seek past a cut file's end is never the end
 
-Branch `fix/cut-file-is-not-the-end`, not merged. Made-up books only. Cause and trap: NOTES.md, 2026-12-31.
+Branch `fix/cut-file-is-not-the-end`, merged as `8fa419c`. Made-up books only. Cause and trap: NOTES.md, 2026-12-31.
+Pryme passed all live checks (TESTING.md). The suite wasn't run again after the merge: `main` had no other changes.
 
 - **A click or Undo to a place past the cut in a multi-file book** no longer marks it finished or goes on to the next
   file. It stops at that place with "Can't read this file.". On mpv 0.37 this went wrong in files of any size, on

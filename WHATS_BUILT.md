@@ -27,7 +27,10 @@ All mode detection happens in `_resolve_playlist()` (run async on a `QThreadPool
   "There was a file that couldn't be read." Play without a skip shows the first one again. It goes by itself
   once the file is fixed: when it opens again, or when the book's re-read could read every file. Never marks the book finished.
   A book whose file was cut short before its saved place opens there, paused, with the same banner
-  (`Player.hold_place`, 2026-12-31); going back into the readable part ends that. If a file of a multi-file book doesn't open at all, the position is where
+  (`Player.hold_place`, 2026-12-31); going back into the readable part ends that. In a
+  multi-file book, a click or Undo to a place past the cut stops there with the banner: that cut end is never taken for
+  the file's real end (`Player._sought`), and going elsewhere plays on, also before the banner is up
+  (`Player.stopped_short`). Playing straight into the cut still counts as the end (TODO.md). If a file of a multi-file book doesn't open at all, the position is where
   that file starts, or where the book was before the seek into it, and Next and Previous count from the bad
   file, so several in a row can be passed (`Player._vt_failed_at`). A bad first file doesn't keep a book from
   opening at a position in another file. NOTES.md, 2026-12-30.
