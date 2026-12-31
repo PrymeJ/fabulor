@@ -1,3 +1,26 @@
+## Undo to a place past a cut, and to a finished end — 2026-12-31 Session 4
+
+For `fix/undo-to-a-place-past-a-cut`. Test books in `/mnt/DriveD/Audiobooks from Fabulator`. In a terminal, once:
+`source ~/fabulor-test/commands.sh`.
+
+**1. One file, cut ("Test 8 - Single file")**
+- [ ] Play it from about three quarters, then Pause. Close Fabulor. Run `damage 8`. Start Fabulor. It stands there, paused:
+      "Can't read this file."
+- [ ] Click the bar at about 10%. Click Undo. It is back at the old place, paused, same banner.
+- [ ] Close Fabulor. Start it. It opens at the old place.
+- [ ] Run `repair 8`. The banner goes. Press Play. It plays from there.
+
+**2. Several files, one cut ("Test 9 - Big files")**
+- [ ] Play it from about 92%, then Pause. Close Fabulor. Run `damage 9`. Start Fabulor. The bar is at about 92%, and the
+      chapter name is the last part's.
+- [ ] Click the bar at about 5%. Click Undo. The bar, the time and the chapter name go back to about 92%.
+- [ ] Run `repair 9`.
+
+**3. Finished ("Test 1 - Healthy")**
+- [ ] Let it play to its end. The button says Restart. Click the bar at about 30%. Click Undo. It is at 100% again, with
+      Restart, and "Marked as finished." doesn't come a second time.
+- [ ] Close Fabulor. Start it. It is still at 100%.
+
 ## A click past the cut in a big multi-file book — 2026-12-31 Session 3 — passed, Pryme, 2026-12-31
 
 For `fix/cut-file-is-not-the-end`. "Test 9 - Big files" (three parts of 100 minutes, 96 MB each) in

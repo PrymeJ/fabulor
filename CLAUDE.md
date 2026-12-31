@@ -590,7 +590,8 @@ From a restore past the end of a cut (or too short reading) file until a seek th
 While it is set, `time_pos` and `duration` are the held ones, so what is saved stays right. New code that reads
 mpv's own position or end, or unpauses it, must check it first; `restore_unchecked` means the same question is still
 open because mpv's length hasn't come. A restore that `seek_async` would refuse must never leave the book at 0:00:
-the next save writes that over the place. Pinned by `tests/test_place_out_of_reach.py` and
+the next save writes that over the place. Undo to such a place, or to a finished book's end, asks `seek_async` for
+nothing either: it stands there again (`_left_place`, `_left_end`), and the window saves it. Pinned by `tests/test_place_out_of_reach.py` and
 `tests/test_realapp_cut_files.py`.
 
 ### Whether a file's end is real is asked of `Player._sought`, never of the seek state

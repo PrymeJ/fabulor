@@ -12,8 +12,7 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
 ### Worth fixing
 - [2026-12-31] **NEXT:** a varying-bitrate MP3 without a length header reads as much too short
 - [2026-12-31] Books at 0:00:00 in the Library still show a progress and stand under Progress
-- [2026-12-31] Single file: Undo after going back from a held place does nothing
-- [2026-12-31] Multi-file: the progress bar stays put after Undo to a place past a cut
+- [2026-12-31] Restart stays paused at 0:00 when a finished book was opened at its end
 - [2026-12-30] A half-copied plain MP3 is marked finished where the copy ends
 
 
@@ -936,14 +935,10 @@ isolation.
   like this. It doesn't need the seek-landing work: the limit should be one second of the time that is shown.
   Places: `BookDelegate._resolve_playback`, the Progress sort and filter, `_live_pos`, the database query.
 
-- **[2026-12-31] Single file: Undo after going back from a held place does nothing.** A half-copied MP3 opens held at
-  its saved place (80 s; it reads to 49.9 s). A click at 30 s ends the hold and offers Undo. Undo then asks for 80 s,
-  `seek_async` refuses it (within 2 s of mpv's end, or past it) and the book stays at 30 s. Either don't offer Undo
-  there, or have it hold the place again (`Player.hold_place`).
-
-- **[2026-12-31] Multi-file: the progress bar stays put after Undo to a place past a cut.** mpv 0.42 only. Saved at
-  550 s in a cut last file: click at 5%, then Undo. The position is right (9:10, kept, "Can't read this file." on
-  Play), but the bar stays at 5%: the seek never lands, and the bar waits for it (`is_seeking`). Not new.
+- **[2026-12-31] Restart stays paused at 0:00 when a finished book was opened at its end.** Healthy books. Open one that
+  stands at 100% ("Restart"), press Restart: it goes to 0:00 and stays paused, and a second press plays. The same after
+  Undo has put a book back at its end. Seen in the test window, on `main` too (`0bbcbc0`); not tried live. Probably because
+  `load_book(start_paused=False)` never clears mpv's pause, which is on since the book was opened (not traced).
 
 - **[2026-12-30] A half-copied plain MP3 is marked finished where the copy ends.** Same made-up file, saved at
   40 s: it plays to 49.7 s, then "Marked as finished.". A plain MP3 has no length in it, so to mpv this is a

@@ -5,6 +5,18 @@ list scannable. Kept, not deleted, per the project's normal practice of not thro
 that isn't fully duplicated in NOTES.md/SESSION.md/a commit message. Order is the same relative
 order these entries had in TODO.md before the split (2026-07-30).
 
+- [2026-12-31, DONE 2026-12-31] **Undo after leaving a held place, and the bar after Undo to a place past a cut.** Fixed on
+  `fix/undo-to-a-place-past-a-cut`; NOTES.md, 2026-12-31. The entries as they stood:
+
+  - **[2026-12-31] Single file: Undo after going back from a held place does nothing.** A half-copied MP3 opens held at
+    its saved place (80 s; it reads to 49.9 s). A click at 30 s ends the hold and offers Undo. Undo then asks for 80 s,
+    `seek_async` refuses it (within 2 s of mpv's end, or past it) and the book stays at 30 s. Either don't offer Undo
+    there, or have it hold the place again (`Player.hold_place`).
+
+  - **[2026-12-31] Multi-file: the progress bar stays put after Undo to a place past a cut.** mpv 0.42 only. Saved at
+    550 s in a cut last file: click at 5%, then Undo. The position is right (9:10, kept, "Can't read this file." on
+    Play), but the bar stays at 5%: the seek never lands, and the bar waits for it (`is_seeking`). Not new.
+
 - [2026-12-30, DONE 2026-12-31] **A half-copied plain MP3 loses the saved position at a launch or a pick.** Fixed with
   Pryme's OK on `fix/short-file-keeps-position`; NOTES.md, 2026-12-31. The entry as it stood:
 

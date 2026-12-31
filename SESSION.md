@@ -1,3 +1,22 @@
+## Session Summary — 2026-12-31 Session 4 — Undo to a place past a cut, or to a finished book's end
+
+Branch `fix/undo-to-a-place-past-a-cut`, not merged. Made-up books only. NOTES.md, 2026-12-31. Live checks: TESTING.md.
+
+- **Single file, cut before the saved place:** Undo after a click away holds the old place again, with the banner, and
+  saves it to the config and the database. Before, it did nothing, and the place was lost. After another click, Undo goes to
+  the place before that click; the held place is also dropped on a book switch and when the Undo button goes.
+- **Multi-file:** the progress bar and the chapter name follow to a place past a cut, also when the book opens there.
+- **The banner** says "Can't read this file." again when Undo returns to the bad spot at once.
+- **Healthy finished books** (`3772a80`, its own commit): Undo puts the book back at its end, with Restart and no second
+  "finished" mark. No seek is made, so mpv's last 2 s are never touched.
+- **Found on the way:** Restart stays paused on a finished book opened at its end (TODO.md). Not new.
+- **Tests:** 17 cases and a bar check on healthy books in `tests/test_realapp_cut_files.py`, several with Undo 90 ms after
+  the click; unit tests in `tests/test_place_out_of_reach.py`.
+- **Full suite,** on `d698bef` (the final code): 2506 passed, 2 skipped, 39 minutes in three lanes. The cut-file tests and their unit
+  tests on mpv 0.37.0 (an Ubuntu 24.04 container): all 111 passed. A first full run, on `3772a80`, failed two of the
+  new checks: one was the test's mistake, the other a held multi-file book showing the first chapter's name, fixed in
+  `d698bef`.
+
 ## Session Summary — 2026-12-31 Session 3 — a seek past a cut file's end is never the end
 
 Branch `fix/cut-file-is-not-the-end`, merged as `8fa419c`. Made-up books only. Cause and trap: NOTES.md, 2026-12-31.

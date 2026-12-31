@@ -1,3 +1,23 @@
+## 2026-12-31 — Undo to a place that can't be sought did nothing, and the bar waited for a seek that never lands
+
+**Undo.** `undo_seek` only knew `seek_async`, which refuses the last 2 s of what mpv can read. Two places lie there:
+a held place past a cut, and a finished book's end. The click away had already saved its own place over the old one.
+Now a seek that leaves either remembers it, and `undo_seek` stands there again (`Player._stand`): position set, mpv
+paused wherever it is, nothing asked of it.
+- **Within 100 ms of the click** a reload or another file is still opening. `_stand` clears what
+  `_on_file_loaded` would act on: `_seek_target`, `_pending_local_pos`, and `_mp3_seek_was_playing`, which would unpause.
+- **A later seek drops the held place** (Pryme), also within Undo's 3 s window, where the anchor would still be the held
+  place, and Undo would do nothing again. The anchor moves to where that later seek began. A finished book's end is
+  different: it stays the spree's start, as in any other spree.
+
+**The bar.** It waits for `is_seeking`, and a seek past a cut never settles on mpv 0.42. `Player.seek_under_way` leaves
+such a seek out. The position is the place asked for all along, so the bar can't show anything else. The chapter name
+has a second problem: mpv's samples name the chapter at the cut, so past a cut it comes from the position.
+The same for a held place, where mpv stands in the first file (`Player.stands_elsewhere`).
+
+**The banner's text.** Once past the bad spot it only changed back on a new stop. Undo within half a second returns
+before anything has played, so there is no new stop.
+
 ## 2026-12-31 — A seek past a cut file's end counted as landed, so the cut end was taken for the real one
 
 **Cause.** `_cut_before_the_seek` asked whether a seek was still under way. Two ways it wasn't any more, though the
