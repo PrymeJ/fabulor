@@ -9,7 +9,8 @@ Branch `fix/undo-to-a-place-past-a-cut`, not merged. Made-up books only. NOTES.m
 - **The banner** says "Can't read this file." again when Undo returns to the bad spot at once.
 - **Healthy finished books** (`3772a80`, its own commit): Undo puts the book back at its end, with Restart and no second
   "finished" mark. No seek is made, so mpv's last 2 s are never touched.
-- **Found on the way:** Restart stays paused on a finished book opened at its end (TODO.md). Not new.
+- **Restart on a finished book opened at its end** goes to 0:00 and stays paused. By design (Pryme): it resets the book to
+  0% without playing it, so it leaves the Progress view. The same after Undo back to the end.
 - **Tests:** 17 cases and a bar check on healthy books in `tests/test_realapp_cut_files.py`, several with Undo 90 ms after
   the click; unit tests in `tests/test_place_out_of_reach.py`.
 - **Full suite,** on `d698bef` (the final code): 2506 passed, 2 skipped, 39 minutes in three lanes. The cut-file tests and their unit
