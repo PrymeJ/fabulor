@@ -225,7 +225,9 @@ class Player(QObject):
         self._vt_file_loaded_awaiting_restore: bool = False
         # The two sides run on different threads: each looks at the other's mark and leaves its
         # own under this lock, or both can find nothing and nobody seeks (2026-12-31, a healthy
-        # book back at 0:00, and saved there). seek_async is called outside it.
+        # book back at 0:00, and saved there). seek_async is called outside it. The same lock
+        # covers the hand-over of a place in a file that is still opening (_pending_local_pos,
+        # _is_vt_file_switch): seek_async leaves it, _on_file_loaded takes it.
         self._restore_lock = threading.Lock()
         self._is_vt_file_switch: bool = False
         self._last_vt_chapter: int = -1
@@ -793,10 +795,7 @@ class Player(QObject):
             next_idx = self._current_vt_index + 1
             if next_idx < len(self._virtual_timeline):
                 next_file = self._virtual_timeline[next_idx]
-                self._current_vt_index = next_idx
-                self._file_offset = next_file['cumulative_start']
-                self._is_vt_file_switch = True
-                self._pending_local_pos = None
+                self._begin_opening(next_idx, None)
                 self.instance.play(next_file['file_path'])
                 # Don't clear a pause the sleep timer just set — see sleep_fired's
                 # docstring in __init__. This unpause exists to lift the pause
@@ -1196,19 +1195,21 @@ class Player(QObject):
         return
     def _on_file_loaded(self, event):
         try:
-            _loaded_path = os.path.basename(self.instance.path or "")
+            loaded = self.instance.path or ""
         except Exception:
-            _loaded_path = "<unreadable>"
-        self._seek_state_trace(f"_on_file_loaded_ENTRY(loaded={_loaded_path!r})")
+            loaded = ""
+        self._seek_state_trace(f"_on_file_loaded_ENTRY(loaded={os.path.basename(loaded)!r})")
         self._vt_failed_at = None
         with self._reopen_lock:
+            if self._reopening:                  # before it: a skip is held until then
+                self._is_vt_file_switch = False
             reopened, self._reopening = self._reopening, False
             reopen_pos, self._reopen_pos = self._reopen_pos, None
         if reopened:
             self._was_loaded = self._file_open = True
-            self._is_vt_file_switch = False
             if reopen_pos is not None:
-                self.seek_async(reopen_pos)      # may move on to another file of the book
+                # May move on to another file of the book. time_pos is already there; mpv isn't.
+                self.seek_async(reopen_pos, moved_from=self._file_offset or 0.0)
             if self._virtual_timeline is not None:
                 self._vt_file_loaded_awaiting_restore = False
                 self.file_switched.emit()
@@ -1228,70 +1229,65 @@ class Player(QObject):
                 self._just_settled = True   # skip the first post-reload sample's accumulation
             self.instance.pause = self._silent or not self._mp3_seek_was_playing
             self._mp3_seek_visual_lock = False
-            return
-        if self._pending_local_pos is not None:
-            pending = self._pending_local_pos
-            self._pending_local_pos = None
-            # Set with the target below, since only a running seek settles. It can have ended
-            # early: the file before failed (_on_end_file), or a late sample of it, read with
-            # this file's offset, was within 1 s of the target.
-            self._is_seeking = True
-            # Defensive EOF guard: mpv hangs silently if seeked within ~2s of a
-            # file's duration. `pending` is a local offset into the just-switched
-            # VT file; a cross-file seek normally lands near that file's start so
-            # this is not hit in practice, but the guard keeps the path safe if
-            # future VT logic ever lets the target land near EOF. Mirrors the
-            # same-file branch in seek_async. On skip, clear seek state so the
-            # slider isn't left waiting on a seek that never issues.
-            target_file = (self._virtual_timeline[self._current_vt_index]
-                           if self._virtual_timeline is not None else None)
-            self._seek_state_trace(
-                f"_on_file_loaded_pending_local_pos_STAGE(pending={pending!r} "
-                f"target_file_dur={target_file['duration'] if target_file else None!r} "
-                f"near_eof_abandon={bool(target_file is not None and target_file['duration'] - pending < 2.0)})"
-            )
-            if target_file is not None and target_file['duration'] - pending < 2.0:
-                self._is_seeking = False
-                self._seek_target = None
-                self._seek_state_trace("_on_file_loaded_nearEOF_ABANDON_CLEARED_is_seeking")
-                # Cross-file seek abandoned (target within 2s of the file's EOF): no seek
-                # issues. Reset _logical_pos so the getter falls back to the raw path for the
-                # freshly-loaded file rather than reporting a stale pre-switch logical value.
-                # This is a DIFFERENT lifecycle moment from load_book's reset (that's book
-                # selection; this is mid-VT-playback abandon) — see watch item in the plan.
-                self._logical_pos = None
-                self._last_raw_global = None
-                self._just_settled = False
-            else:
-                # _seek_target must be GLOBAL: the settle in _on_time_pos_change compares
-                # abs((value + _file_offset) - _seek_target) < 1.0. Storing the LOCAL
-                # `pending` here (the previous behaviour) made that distance ~the file's
-                # cumulative_start, so a cross-file seek NEVER settled and is_seeking stuck
-                # True forever → permanent chapter-UI freeze (captured 2026-06-15, VT books).
-                # The mpv command stays LOCAL (`pending`); only the logical target is global.
-                # Use the timeline entry (self-consistent with _current_vt_index) not the bare
-                # _file_offset field, so it can't drift if that field is ever stale.
-                target_offset = target_file['cumulative_start'] if target_file is not None else (self._file_offset or 0)
-                # Tripwire: this fix assumes _current_vt_index identifies the file mpv just
-                # loaded (true while VT loads are serialized — verified 2026-06-15). If that
-                # ever stops holding, fail loudly here rather than silently re-freeze.
-                try:
-                    _loaded = self.instance.path
-                except Exception:
-                    _loaded = None
-                if _loaded and target_file is not None and os.path.basename(_loaded) != os.path.basename(target_file['file_path']):
-                    print(f"[VT-DESYNC] loaded={os.path.basename(_loaded)} != "
-                          f"target_idx={self._current_vt_index} "
-                          f"path={os.path.basename(target_file['file_path'])} — VT load no longer serialized!", flush=True)
-                self._seek_target = pending + target_offset
-                self._logical_pos = pending + target_offset  # GLOBAL, same as _seek_target
-                self._seek_state_trace("_on_file_loaded_ISSUING_crossfile_seek")
-                self.instance.command_async('seek', pending, 'absolute+exact')
+            if not self._reload_gave_way(loaded):
+                return
+        if self._virtual_timeline is not None:
+            self._check_loaded_file(loaded)
+        # One hold, up to and including the seek: a skip on the main thread either comes before,
+        # and is the place taken here, or after, when the file counts as open and mpv gets its
+        # seek after this one. In between it would be lost.
+        with self._restore_lock:
+            pending, self._pending_local_pos = self._pending_local_pos, None
+            self._is_vt_file_switch = False
+            if pending is not None:
+                # Set with the target below, since only a running seek settles. It can have ended
+                # early: the file before failed (_on_end_file), or a late sample of it, read with
+                # this file's offset, was within 1 s of the target.
+                self._is_seeking = True
+                # Defensive EOF guard: mpv hangs silently if seeked within ~2s of a
+                # file's duration. `pending` is a local offset into the just-switched
+                # VT file; a cross-file seek normally lands near that file's start so
+                # this is not hit in practice, but the guard keeps the path safe if
+                # future VT logic ever lets the target land near EOF. Mirrors the
+                # same-file branch in seek_async. On skip, clear seek state so the
+                # slider isn't left waiting on a seek that never issues.
+                target_file = (self._virtual_timeline[self._current_vt_index]
+                               if self._virtual_timeline is not None else None)
+                self._seek_state_trace(
+                    f"_on_file_loaded_pending_local_pos_STAGE(pending={pending!r} "
+                    f"target_file_dur={target_file['duration'] if target_file else None!r} "
+                    f"near_eof_abandon={bool(target_file is not None and target_file['duration'] - pending < 2.0)})"
+                )
+                if target_file is not None and target_file['duration'] - pending < 2.0:
+                    self._is_seeking = False
+                    self._seek_target = None
+                    self._seek_state_trace("_on_file_loaded_nearEOF_ABANDON_CLEARED_is_seeking")
+                    # Cross-file seek abandoned (target within 2s of the file's EOF): no seek
+                    # issues. Reset _logical_pos so the getter falls back to the raw path for the
+                    # freshly-loaded file rather than reporting a stale pre-switch logical value.
+                    # This is a DIFFERENT lifecycle moment from load_book's reset (that's book
+                    # selection; this is mid-VT-playback abandon) — see watch item in the plan.
+                    self._logical_pos = None
+                    self._last_raw_global = None
+                    self._just_settled = False
+                else:
+                    # _seek_target must be GLOBAL: the settle in _on_time_pos_change compares
+                    # abs((value + _file_offset) - _seek_target) < 1.0. Storing the LOCAL
+                    # `pending` here (the previous behaviour) made that distance ~the file's
+                    # cumulative_start, so a cross-file seek NEVER settled and is_seeking stuck
+                    # True forever → permanent chapter-UI freeze (captured 2026-06-15, VT books).
+                    # The mpv command stays LOCAL (`pending`); only the logical target is global.
+                    # Use the timeline entry (self-consistent with _current_vt_index) not the bare
+                    # _file_offset field, so it can't drift if that field is ever stale.
+                    target_offset = target_file['cumulative_start'] if target_file is not None else (self._file_offset or 0)
+                    self._seek_target = pending + target_offset
+                    self._logical_pos = pending + target_offset  # GLOBAL, same as _seek_target
+                    self._seek_state_trace("_on_file_loaded_ISSUING_crossfile_seek")
+                    self.instance.command_async('seek', pending, 'absolute+exact')
         self._file_open = self._was_loaded = True
         if self._real_output_open:
             self.output_was_open = True      # kept from the last file: no change to observe
         if self._virtual_timeline is not None:
-            self._is_vt_file_switch = False
             # VT restore-on-load race fix: mpv has now actually loaded this file (this method
             # only runs off mpv's own file-loaded event), so it's safe to issue a deferred
             # restore-seek here — unlike when _restore_position originally requested it, back
@@ -1325,6 +1321,24 @@ class Player(QObject):
             self.file_switched.emit()
         else:
             self.book_ready.emit()
+
+    def _reload_gave_way(self, loaded):
+        """The file that opened isn't the one a long seek loaded again: a seek into another file
+        came before that was done. Without this its place was never taken, and the book counted as
+        still opening a file."""
+        return (self._is_vt_file_switch
+                and loaded == self._virtual_timeline[self._current_vt_index]['file_path'])
+
+    def _check_loaded_file(self, loaded):
+        """Tripwire: a seek into another file assumes _current_vt_index is the file mpv just loaded
+        (true while VT loads are serialized — verified 2026-06-15). If that ever stops holding,
+        fail loudly here rather than silently freeze."""
+        path = self._virtual_timeline[self._current_vt_index]['file_path']
+        if (self._pending_local_pos is not None and loaded
+                and os.path.basename(loaded) != os.path.basename(path)):
+            print(f"[VT-DESYNC] loaded={os.path.basename(loaded)} != "
+                  f"target_idx={self._current_vt_index} "
+                  f"path={os.path.basename(path)} — VT load no longer serialized!", flush=True)
 
     def _on_end_file(self, event):
         data = event.data  # MpvEventEndFile struct with integer reason field
@@ -1681,11 +1695,30 @@ class Player(QObject):
         self._seek_state_trace("_abandon_seek_missing_file_CLEARED_is_seeking")
         self.load_failed.emit("File missing.")
 
-    def seek_async(self, pos: float) -> None:
-        """Non-blocking seek. For virtual timeline books, resolves file and local offset."""
+    def _begin_opening(self, index, local_pos, target=None):
+        """mpv is about to be told to open this file of the book, for a seek to ``target`` (at
+        ``local_pos`` in the file) or, without one, because the file before it ended. In one hold
+        of the lock: _on_file_loaded, on mpv's thread, must not see half of it."""
+        with self._restore_lock:
+            if target is not None:
+                self._eof = False
+                self._is_seeking = True
+                self._seek_target = self._sought = self._logical_pos = target    # GLOBAL
+            self._pending_local_pos = local_pos
+            self._current_vt_index = index
+            self._file_offset = self._virtual_timeline[index]['cumulative_start']
+            self._is_vt_file_switch = True
+
+    def seek_async(self, pos: float, moved_from: float | None = None) -> None:
+        """Non-blocking seek. For virtual timeline books, resolves file and local offset.
+        How far it goes decides whether a big MP3 is loaded again. That is counted from the place
+        shown, or from ``moved_from``. Not from mpv's own position: it is counted within the
+        file, lags behind held skips, and stands elsewhere at a cut or a held place."""
         if not self.instance:
             return
         self.user_seek_pending = True
+        if moved_from is None:
+            moved_from = self.time_pos or 0.0
         self.restore_unchecked = None            # a later seek counts, not the restore
         if self._seeks_held and self._hold_seek(pos):
             return                               # no file: a seek could never settle
@@ -1780,14 +1813,8 @@ class Player(QObject):
                     # redirect into, and genuine natural EOF is the correct outcome.
                     if target_idx + 1 < len(self._virtual_timeline):
                         next_file = self._virtual_timeline[target_idx + 1]
-                        self._eof = False
-                        self.is_seeking = True
-                        self._seek_target = self._sought = next_file['cumulative_start']
-                        self._logical_pos = next_file['cumulative_start']
-                        self._pending_local_pos = 0.0
-                        self._current_vt_index = target_idx + 1
-                        self._file_offset = next_file['cumulative_start']
-                        self._is_vt_file_switch = True
+                        self._begin_opening(target_idx + 1, 0.0,
+                                            next_file['cumulative_start'])
                         self._seek_state_trace(
                             "seek_async_VT_samefile_NEAR_END_redirected_to_next_file"
                         )
@@ -1795,16 +1822,22 @@ class Player(QObject):
                         self.instance.play(next_file['file_path'])
                         return
                     return  # last file in the timeline — genuinely too close to EOF
-                self._eof = False
-                self.is_seeking = True
-                self._seek_target = self._sought = pos
-                self._logical_pos = pos    # GLOBAL, same as _seek_target
+                with self._restore_lock:
+                    self._eof = False
+                    self.is_seeking = True
+                    self._seek_target = self._sought = pos
+                    self._logical_pos = pos    # GLOBAL, same as _seek_target
+                    opening = self._is_vt_file_switch and target_idx == self._current_vt_index
+                    if opening:                # _on_file_loaded goes there: mpv drops a seek now
+                        self._pending_local_pos = local_pos
                 self._seek_state_trace("seek_async_VT_samefile_SET_is_seeking")
+                if opening:
+                    return
                 if not os.path.exists(target_file['file_path']):
                     self._abandon_seek_missing_file()
                     return
                 if (target_file['file_path'].lower().endswith('.mp3')
-                        and abs(local_pos - ((self._cached_time_pos or 0.0) - self._file_offset)) > _MP3_SEEK_THRESHOLD
+                        and abs(pos - moved_from) > _MP3_SEEK_THRESHOLD
                         and os.path.getsize(target_file['file_path']) > _VT_MP3_SIZE_THRESHOLD
                         and 2.0 < local_pos < target_file['duration'] - 5.0
                         and not self._mp3_seek_reload_pending):
@@ -1816,14 +1849,7 @@ class Player(QObject):
                 )
                 self.instance.command_async('seek', local_pos, 'absolute+exact')
             else:
-                self._eof = False
-                self.is_seeking = True
-                self._seek_target = self._sought = pos
-                self._logical_pos = pos    # GLOBAL, same as _seek_target
-                self._pending_local_pos = local_pos
-                self._current_vt_index = target_idx
-                self._file_offset = target_file['cumulative_start']
-                self._is_vt_file_switch = True
+                self._begin_opening(target_idx, local_pos, pos)
                 logger.debug(
                     f"seek_async: VT cross-file branch target_idx={target_idx} "
                     f"local_pos={local_pos} final_seek_target={pos}"
@@ -1849,7 +1875,7 @@ class Player(QObject):
                 return  # too close to EOF — let natural EOF handle it
             if (self._play_target is not None
                     and self._play_target.lower().endswith('.mp3')
-                    and abs(pos - (self._cached_time_pos or 0.0)) > _MP3_SEEK_THRESHOLD
+                    and abs(pos - moved_from) > _MP3_SEEK_THRESHOLD
                     and not self._mp3_seek_reload_pending):
                 self._mp3_stop_and_load(pos)
                 return

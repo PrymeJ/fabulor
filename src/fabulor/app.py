@@ -5041,7 +5041,9 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
                 # strands True (a documented failure mode elsewhere in this file),
                 # a plain guard would stop saving entirely; this one only skips
                 # saves that would regress, so it can never fully strand.
-                if self.player.is_seeking and pos < self._last_saved_pos:
+                # seek_under_way: at a cut file's end a skip back never lands, but pos is the
+                # place it went to, so it is saved.
+                if self.player.seek_under_way and pos < self._last_saved_pos:
                     logger.debug(f"[PERSIST-TRACE] _sync_persistence: SKIP (monotonic guard) "
                                  f"current_file={self.current_file!r} pos={pos!r} last_saved_pos={self._last_saved_pos!r}")
                     return
