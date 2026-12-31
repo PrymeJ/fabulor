@@ -39,7 +39,8 @@ def test_a_jump_far_back_in_a_long_mp3_lands_at_once(player, tmp_path):
     mpv.event_callback("playback-restart")(lambda _event: landed.set())
     mpv.pause = True
     end, target = HOURS * 3600 - 60, HOURS * 3600 * 0.4
-    mpv.command("loadfile", str(book), "replace", "0", f"start={end}")
+    mpv["start"] = str(end)              # loadfile's own options moved between mpv 0.37 and 0.38
+    mpv.command("loadfile", str(book))
     assert landed.wait(30)
     assert mpv.time_pos == pytest.approx(end, abs=1)
     landed.clear()
