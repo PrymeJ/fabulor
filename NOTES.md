@@ -1,3 +1,24 @@
+## 2026-12-31 — A seek past a cut file's end counted as landed, so the cut end was taken for the real one
+
+**Cause.** `_cut_before_the_seek` asked whether a seek was still under way. Two ways it wasn't any more, though the
+seek had never landed:
+- mpv 0.37 first reports the place asked for as its position: 151.6 in a file that ends at 100. The settle takes it
+  as landed. Every time (240 of 240, mpv alone); 0.42 never did (0 of 360).
+- A long seek in a file over 40 MB loads the file again (`_mp3_stop_and_load`), and `_on_file_loaded` clears the seek.
+  That one happens on 0.42 too.
+
+mpv then stood at the cut end with nothing under way: the last file marked the book finished, an earlier one went on
+to the next file and saved a place there. On 0.37, Play after a repair did nothing either, because the notice asked
+the same question.
+
+**Fix.** `Player._sought` is the last place asked for, whatever became of the seek. An end before it, in a file that
+reads as shorter than stored, isn't an end. The settle itself is unchanged.
+
+**Trap.** A healthy varying-bitrate file without a length header reads as much too short until it has been played
+(47 s for 131), and seeks past that do land. With a stored length that is too long, a seek to its last 2 s of sound
+would make its real end look like a cut. So `_sought` is dropped once a sample is past it; mpv's echo is exactly
+the place asked for, never past it.
+
 ## 2026-12-31 — A file cut short before the saved place cost the book its place
 
 **Cause.** A plain MP3 without a length header reads as a healthy shorter file when it is cut. The restore asked for
