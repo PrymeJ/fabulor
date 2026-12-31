@@ -139,7 +139,7 @@ def _mw(db, book, monkeypatch, playing=True):
                                 is_initialized=True, is_seeking=False,
                                 mp3_seek_reload_pending=False, _mp3_seek_was_playing=False,
                                 _seek_target=None, _virtual_timeline=None,
-                                terminate=lambda: None, _undo_pos=None,
+                                terminate=lambda: None, forget_undo=lambda: None,
                                 position_known=True, can_seek=True, silent=False,
                                 eof_reached=False,
                                 AUDIO_OUTPUT_FAILED=Player.AUDIO_OUTPUT_FAILED,

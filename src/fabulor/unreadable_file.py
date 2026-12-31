@@ -117,7 +117,9 @@ class UnreadableFileNotice:
                 and (held is not self._held or self._host._wants_playing):
             self._held = held
             self._dead = False
-            self._stop("the file ends before the saved place", self._host._wants_playing)
+            # Undo may come before a click away has played on: still nobody has pressed Pause.
+            self._stop("the file ends before the saved place",
+                       self._host._wants_playing or self._stopped_at is not None)
         self._note_an_end()
         if self._stopped_at is not None:
             self._carry_on_after_a_skip()
@@ -178,6 +180,9 @@ class UnreadableFileNotice:
 
     def _look_if_passed(self):
         p = self._player
+        if (self._passed and not self._host._wants_playing and not p.seek_under_way
+                and not p._is_vt_file_switch and not self._moved(*self._bad)):
+            self._passed = False                 # Undo, back to it before anything played
         # Not p.settled: a target left behind by a seek once kept the text for good (2026-12-31).
         if (p.is_seeking or (self._no_landing and p.seek_fell_short)
                 or p._is_vt_file_switch or p._pending_local_pos is not None

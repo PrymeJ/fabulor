@@ -3306,7 +3306,7 @@ def main():
         #        over the 40 MB from which a long seek loads the file again
         #   steps before opening: done (finished once), atend (saved at the end), late (mpv's
         #        length comes 1 s late). After: play, other and back (pick from the Library), bar30 (a
-        #        click at 30%), undo, right (a right click at 90%), sleep (arm the timer), next, mend,
+        #        click at 30%), undo, expire (the Undo offer goes), right (a right click at 90%), sleep (arm the timer), next, mend,
         #        soon58u350 (a click at 58%, Undo 350 ms later), hold (3 s), thru (until the next file plays), wait (the quiet time is over), reopen (close and start the app), end (wait for a
         #        finished mark), close
         import subprocess
@@ -3376,6 +3376,17 @@ def main():
                 Player._on_duration_change = lambda self, name, value: threading.Timer(
                     1.0, lambda: real_length(self, name, value)).start()
 
+        from fabulor.ui.controls import ClickSlider
+        bars = []                       # all that is written to the progress bar in a step
+        real_set = ClickSlider.setValue
+
+        def noted_set(self, value):
+            if self is getattr(self.window(), "progress_slider", None):
+                bars.append(value)
+            real_set(self, value)
+
+        ClickSlider.setValue = noted_set
+
         def damage():
             size = len(whole)
             data = {"zeros": bytes(size), "none": whole, "vbr": whole, "edge": whole,
@@ -3394,6 +3405,8 @@ def main():
             row = db.get_book_by_id(book_id)
             return {"pos": p.time_pos, "paused": bool(p.pause), "wants": mw._wants_playing,
                     "held": p.held_place is not None, "stored": stored(book_id),
+                    "chapter": mw.current_chapter_label.text(), "bars": bars[:],
+                    "chapters": [[c["time"], c["title"]] for c in p.chapter_list or []],
                     "loaded": mw.current_file == book, "eof": bool(p.eof_reached),
                     "counting": mw.session_recorder._session_segment_start is not None,
                     "bar": mw.progress_slider.value() / 1000 * (p.duration or 0),
@@ -3421,6 +3434,7 @@ def main():
         settle(3)
         log = [["open", state()]]
         for step in steps:
+            bars.clear()
             if step == "play":
                 QTest.mouseClick(mw.play_pause_button, Qt.LeftButton)
                 settle(4)
@@ -3449,6 +3463,8 @@ def main():
                 settle(2 if playing else 0)
             elif step == "undo":
                 mw._perform_undo()
+            elif step == "expire":        # until the Undo offer is gone
+                wait_until(lambda: not mw.undo_overlay.isVisible(), 8)
             elif step.startswith("soon"):  # soon<%>u<ms>: click there, and Undo so soon after
                 x, ms = step[4:].split("u")
                 bar = mw.progress_slider

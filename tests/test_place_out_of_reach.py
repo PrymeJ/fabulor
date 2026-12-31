@@ -196,3 +196,60 @@ def test_the_pause_of_a_long_seek_from_an_end_is_no_end(monkeypatch):
     p.seek_async(7200.0)
     p._on_pause_test("pause", True)
     assert (p._current_vt_index, p.time_pos, p.eof_reached) == (1, 7200.0, False)
+
+
+# --- Undo after leaving a held place (2026-12-31): it asked for a seek that is refused, and nothing
+# happened, with the place already saved over.
+
+def left_a_held_place(to=30.0):
+    p = player(50.0)
+    p.instance = _FakeMpv(path="01.mp3")
+    p.hold_place(80.0, 100.0)
+    p.save_seek_position(80.0, to, 3, threshold=0)
+    p.seek_async(to)
+    return p
+
+
+def test_undo_holds_the_place_again_with_the_reload_still_under_way():
+    p = left_a_held_place()
+    p._mp3_seek_reload_pending = p._mp3_seek_was_playing = True      # Undo 100 ms after the click
+    commands = len(p.instance.commands)
+    assert p.undo_seek() is True
+    p._on_file_loaded(None)
+    p._on_time_pos_change("time-pos", 30.0)
+    assert (p.time_pos, p.duration, p.held_place) == (80.0, 100.0, (80.0, 100.0))
+    assert p.instance.pause is True and not p.is_seeking
+    assert len(p.instance.commands) == commands
+
+
+def test_undo_is_a_plain_seek_once_the_place_reads():
+    p = left_a_held_place()
+    p._cached_duration = 100.0
+    assert p.undo_seek() is False
+    assert p.held_place is None and p._seek_target == 80.0
+
+
+def test_the_place_is_dropped_by_another_seek_the_offers_end_and_another_book():
+    p = left_a_held_place()
+    p.seek_async(49.0)                                       # refused: nothing has moved
+    assert p._left_place is not None
+    p.save_seek_position(30.0, 20.0, 3, threshold=0)
+    p.seek_async(20.0)
+    assert p._left_place is None
+    p.undo_seek()
+    assert (p.held_place, p.time_pos) == (None, 30.0), "back to where the second seek began"
+
+    p = left_a_held_place()
+    p.forget_left_place()
+    assert p.undo_seek() is False and p.held_place is None
+    p = left_a_held_place()
+    p.forget_undo()
+    assert p.undo_seek() is False and p.time_pos == 30.0
+
+
+@pytest.mark.parametrize("length, under_way", [(60.0, True), (30.0, False)])
+def test_only_a_seek_past_a_cut_lets_the_bars_move_before_it_lands(monkeypatch, length, under_way):
+    p = three_files(monkeypatch, at=1)
+    p._on_duration_change("duration", length)
+    p.seek_async(110.0)
+    assert p.is_seeking and p.seek_under_way is under_way

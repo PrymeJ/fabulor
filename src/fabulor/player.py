@@ -255,6 +255,9 @@ class Player(QObject):
         # read as too short. The position stays there, and mpv paused, until a seek that can land
         # (hold_place). None in every other book.
         self._held_place: tuple | None = None
+        # The held place the last seek left: Undo holds it again (undo_seek), since a seek there
+        # would be refused. Dropped by any later seek, another book, and the end of the Undo offer.
+        self._left_place: tuple | None = None
         # The last place (global) a seek in a multi-file book asked for, until playback gets past
         # it. Not _seek_target: that is cleared as "landed" too early for a place past a cut
         # file's end (_cut_before_the_seek).
@@ -741,6 +744,12 @@ class Player(QObject):
         return length is None or (length - value < 2.0 and self._ends_before_sought(length))
 
     @property
+    def seek_under_way(self):
+        """is_seeking, except for a seek past a cut file's end: that never lands, and mpv stands
+        still. time_pos is the place asked for, so the bars can show it."""
+        return self._is_seeking and not self.seek_fell_short
+
+    @property
     def seek_fell_short(self):
         """_cut_before_the_seek for the main thread: it doesn't ask mpv, which may not answer."""
         return (self._pending_local_pos is None and not self._is_vt_file_switch
@@ -930,6 +939,7 @@ class Player(QObject):
         self._reopening, self._reopen_pos = False, None
         self._was_loaded = False
         self._kept_duration = self._held_place = self.restore_unchecked = self._sought = None
+        self._left_place = None
         self.stopped_short = None
         # Is there an output? Asked now, off the main thread: the panel's slide-out leaves
         # plenty of time for the answer (5-15 ms).
@@ -1599,16 +1609,28 @@ class Player(QObject):
         logger.warning(f"[OUT-OF-REACH] the saved place {pos:.2f} is past what can be read "
                        f"({self._cached_duration}); held")
         self._held_place = (pos, max(length or 0.0, pos))
-        self._eof = self._is_seeking = self._just_settled = False
-        self._seek_target = self._last_raw_global = None
+        self._eof = False
+        self._stand(pos)
+
+    def _stand(self, pos):
+        """The position is ``pos``, with mpv paused somewhere else. A seek still on its way (a
+        reload, or another file being opened) ends there without moving the position or
+        playing."""
+        self._mp3_seek_was_playing = False
+        self._pending_local_pos = None
+        self._is_seeking = self._just_settled = False
+        self._seek_target = self._last_raw_global = self._sought = None
         self._logical_pos = pos
         if self.instance:
             self._set_mpv('pause', True)
 
     def can_reach(self, pos):
         """False for a seek that would leave a held place for one that can't be read either."""
-        if self._held_place is None:
-            return True
+        return self._held_place is None or self._reaches(pos)
+
+    def _reaches(self, pos):
+        """Can the end of what is read of this book take a seek to ``pos``? mpv hangs in a file's
+        last 2 s."""
         length = (self._book_duration if self._virtual_timeline is not None
                   else self._cached_duration)
         return bool(length) and length - pos >= 2.0
@@ -1645,7 +1667,12 @@ class Player(QObject):
                 self._is_seeking, self._seek_target = False, None    # _hold_seek's, if any
                 self._logical_pos = self._held_place[0]
                 return
-            self._held_place = None
+            self._left_place, self._held_place = self._held_place, None
+        elif self._left_place is not None and self._reaches(pos):
+            # Another seek since: Undo no longer means the held place, but where this one began.
+            if self._undo_pos == self._left_place[0]:
+                self._undo_pos = self.time_pos
+            self._left_place = None
         if self._silent:
             logger.warning(f"[AUDIO-RECOVERY] seek to {pos:.2f} on the silent output")
         # Any real seek supersedes a still-pending VT restore-on-load target — last write
@@ -2246,7 +2273,25 @@ class Player(QObject):
         return abs(new_pos - self._undo_pos) > threshold
 
     def undo_seek(self):
-        """Seeks back to the last saved undo position."""
-        if self.instance and self._undo_pos is not None:
-            self.seek_async(self._undo_pos)
-            self._undo_pos = None # Clear after use
+        """Seeks back to the last saved undo position. True if the book stands there without a
+        seek: it can't be read there, and a seek would be refused."""
+        pos, left = self._undo_pos, self._left_place
+        self.forget_undo()
+        if not self.instance or pos is None:
+            return False
+        if (left is not None and left[0] == pos and not self._seeks_held
+                and not self._reaches(pos)):
+            self.hold_place(*left)
+            return True
+        self.seek_async(pos)
+        self.forget_undo()                       # what this seek left is nothing to undo
+        return False
+
+    def forget_undo(self):
+        """Undo was used, or its book is gone."""
+        self._undo_pos = None
+        self.forget_left_place()
+
+    def forget_left_place(self):
+        """Undo is no longer offered."""
+        self._left_place = None

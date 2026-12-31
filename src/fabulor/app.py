@@ -1734,7 +1734,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         if self.undo_overlay.isVisible():
             self._hide_undo_banner()
         if self.player:
-            self.player._undo_pos = None
+            self.player.forget_undo()
             self.player.terminate()
 
         # Clear markers and stop all in-flight animations to prevent
@@ -2608,7 +2608,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         # book that is no longer current, so it must be discarded here instead.
         if self.undo_overlay.isVisible():
             self._hide_undo_banner()
-        self.player._undo_pos = None
+        self.player.forget_undo()
         # Enter the switch lifecycle: capture the current slider values as flow-animation
         # start points, arm the deadzone, and reset the per-switch retry/deferred flags.
         self._switch.begin(
@@ -4938,7 +4938,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
                                 == QPropertyAnimation.State.Running)
             if not self.is_slider_dragging:
                 percent = (pos / dur) * 100
-                if not slider_animating and not self.player.is_seeking and not self._switch.flow_pending_progress:
+                if not slider_animating and not self.player.seek_under_way and not self._switch.flow_pending_progress:
                     self.progress_slider.setValue(int((pos / dur) * 1000))
                 self.current_time_label.setText(self.player.format_time(pos / speed))
                 if self.show_remaining_time:
@@ -4969,8 +4969,9 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         # Guard: skip during seeks. Intermediate time_pos values would cause the timer
         # to write a wrong chapter position to the slider (and wrong elapsed/duration
         # labels) while mpv is scanning toward the target. The timer self-corrects within
-        # one 200ms tick after is_seeking clears.
-        if self.player.is_seeking:
+        # one 200ms tick after is_seeking clears. A seek past a cut file's end never lands: pos is
+        # the place asked for, and stays.
+        if self.player.seek_under_way:
             return
         # Always derive chapter from pos so the UI stays consistent regardless
         # of when mpv's internal chapter property settles after a seek.
@@ -4982,6 +4983,12 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             f"_sync_chapter_ui: syncing to chapter={curr_chap} pos={pos} "
             f"prev_ui_row={self.chapter_list_widget.currentRow()}"
         )
+        if self.player.seek_fell_short:
+            # No sample will name this chapter: mpv stands at the cut. Once only: it also selects
+            # the row in an open chapter list.
+            title = chap_list[curr_chap].get('title') or f"Chapter {curr_chap + 1}"
+            if self.current_chapter_label.text() != title:
+                self._update_chapter_label_from_index(curr_chap)
         if curr_chap < len(chap_list):
             # Update chapter progress
             start = chap_list[curr_chap].get('time', 0)
@@ -5559,7 +5566,12 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         # causing visible VU-meter oscillation between chapter names. The final
         # time_pos event that settles the seek clears _is_seeking and fires one
         # clean chapter_changed with the correct index.
-        if self.player.is_seeking:
+        if self.player.seek_fell_short:
+            # mpv's samples name the chapter where the cut file ends, not the place asked for.
+            chaps, pos = self.player.chapter_list or [], self.player.time_pos or 0.0
+            index = max((i for i, c in enumerate(chaps)
+                         if c.get('time', 0) <= pos + _CHAPTER_WALK_TOLERANCE), default=0)
+        elif self.player.is_seeking:
             return
         if self._switch.flow_pending_chapter:
             return
@@ -6310,6 +6322,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         elif self._undo_sliding_in is False:
             self._undo_sliding_in = None
             self.undo_overlay.hide()
+            self.player.forget_left_place()      # a click on it while it slid out still counted
 
     def _on_undo_slide_in_done(self):
         duration = self.config.get_undo_duration()
@@ -6319,15 +6332,26 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
     def _perform_undo(self):
         """Seeks back and slides the button out."""
         # Delegate undo seek logic to Player
-        self.player.undo_seek()
+        if self.player.undo_seek():
+            # Not a seek: nothing else would save the place, and the click away has overwritten it.
+            self._save_undone_place()
         self._forget_smart_rewind_if_silent()
         self._hide_undo_banner()
+
+    def _save_undone_place(self):
+        pos = self._in_stored_layout(self.player.time_pos)
+        if pos is None or self._guard_on_for(self._current_book_id()):
+            return
+        self._last_saved_pos = pos
+        self.db.update_progress(self.current_file, pos)
+        self.config.set_last_position(self._current_book_id(), pos)
+        if self.library_panel.isVisible():
+            self.library_panel.update_current_book_progress()
 
     def _hide_undo_banner(self):
         if not self.undo_overlay.isVisible():
             return
 
-        self._undo_pos = None
         width = self.width()
         overlay_w = 32
         y_pos = 56
