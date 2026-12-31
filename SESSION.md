@@ -1,3 +1,17 @@
+## Session Summary — 2027-01-01 Session 1 — a long skip back in a big MP3 no longer hangs
+
+Branch `fix/long-skips-back-in-big-mp3s`, not merged. Reported by Pryme ("Torpedo Juice"). NOTES.md, 2027-01-01. Live checks: TESTING.md.
+
+- **Holding Left in a big MP3** hung the book, then said "No sound." ffmpeg's list of places read was too small and got thinned out.
+  mpv now gets a bigger limit for it, right after it is made. The constructor is unchanged.
+- **Loading again after 0.3 s instead** was measured and dropped: slower, and it loses about a quarter of the skips.
+- **Not changed:** the false "No sound" banner while a seek runs, and the reloads on short skips in "Test 9 - Big files" (TODO.md).
+- **Tests:** `tests/test_mp3_seek_index.py`: the option is set, also on an mpv made again after `terminate`; and a jump far back in a
+  12-hour MP3 lands at once. Both fail on the code before.
+- **mpv 0.37:** both tests pass there, and both fail without the option (an Ubuntu 24.04 container).
+- **Full suite:** on `ef6e4b9` (the final app code): 2520 passed, 2 skipped, none failed, in three lanes, 37 minutes. How the jump test opens
+  its file was changed after, for mpv 0.37; both tests were run again.
+
 ## Session Summary — 2026-12-31 Session 5 — a lost place at a book's opening, and a bar that blinked
 
 Branch `fix/undo-to-a-place-past-a-cut`, merged 2027-01-01. Both reported by Pryme while running Session 4's live checks, which all

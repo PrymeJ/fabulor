@@ -1,3 +1,27 @@
+## 2027-01-01 — A skip back in a big MP3 could hang for over a minute: ffmpeg thins out its list of places
+
+**Symptom.** "Torpedo Juice" (one MP3, 1.5 GB, 2x), Left held for some 10 s: silence, then "No sound. Press Play to retry." The sound was
+fine; mpv's seek was still running, and `AudioRecovery` takes 2 s of standing still for a lost output (TODO.md, still open).
+
+**Cause.** An MP3 has no index, so ffmpeg makes one while reading: one entry a frame (26 ms). It is capped at 1 MB (`indexmem`), 43690
+entries, 19 minutes of audio. When full, `ff_reduce_index` throws away every second entry. Opening near the end of a long file reads
+all of it, so the list is halved dozens of times: dense near the end, then ever sparser, with hours between entries further back. A seek
+goes to the last entry before its target and mpv decodes from there. Skipping back adds entries again, which halves the list again.
+So it needs a long way back, not speed: paced single skips hung too.
+
+**Fix.** `demuxer-lavf-o=indexmem=268435456`, set on the instance right after it is made (`_ensure_mpv`); the constructor is unchanged. It is
+a limit: about 30 MB is used for an MP3 of 10 hours. M4B files have their own index and don't change.
+
+**Measured in the app,** Left held 12 s at 2x, two to four times from the end: sound back within 0.15 s in "Torpedo Juice", "Summer Knight",
+"Finnikin" Part 1 and "Creature". The old code hung on the third hold in "Torpedo Juice", with the banner. An M4B, "Shadow Country" (5 files),
+"The Broom of the System" (22) and "Test 9 - Big files" (first file) as before.
+
+**Traps.**
+- The first measurement said 50 ms at worst: it never went far from where the file was opened, where the list is still dense.
+- Loading the file again isn't free: ffmpeg reads it from its start up to the place, 2 to 5 s near the end of 1.5 GB.
+- `fflags=+fastseek` looks perfect in every number mpv gives, and was 4.6 s off in a varying-bitrate file. Only comparing the
+  sound itself showed it.
+
 ## 2026-12-31 — A healthy multi-file book opened at 0:00: both sides of the restore looked at once
 
 **Symptom.** "Test 9 - Big files", saved at 16616.5 s, picked from the Library: it stood at 0:00, and 0.0 was saved over the place.
