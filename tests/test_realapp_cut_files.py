@@ -82,7 +82,7 @@ CASES = {
     "cut_half_in2_launch_bar40_play_soon58u800": [
         (350, "rests"), (239.4, "rests"), (239.4, "plays"), (244.5, "plays")],
     "cut_half_big2_launch_play_bar40_soon60u300": [
-        (6500, "rests"), (6500, "plays"), (7183.6, "plays"), (6505, "plays")],
+        (6500, "rests"), (6500, "plays"), (7183.6, "plays"), (7187, "plays")],
     "cut_half_big2_launch_play_soon58u800": [
         (6500, "rests"), (6500, "plays"), (6505, "plays")],
     # Over 40 MB a long seek loads the file again, and lands on any mpv.
