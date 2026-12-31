@@ -10,6 +10,10 @@ Branch `fix/cut-file-is-not-the-end`, not merged. Made-up books only. Cause and 
   give the same result.
 - **Tests:** 7 cut and 5 varying-bitrate cases in the real window, and mpv 0.37's early report as a unit test, so
   0.42 catches it too.
+- **Full suite:** 2461 passed, 2 skipped. The real-window tests (560 passed, 1 skipped) ran on `bb38f75`, the rest
+  (1901 passed, 1 skipped) on `df03f47`, which only gives a stand-in mpv in `tests/test_audio_recovery.py` the length
+  it lacked; that test had failed on `bb38f75`. On mpv 0.37.0 (an Ubuntu 24.04 container) the
+  cut-file tests passed on `df03f47` too (66).
 
 ## Session Summary — 2026-12-31 Session 2 — a file cut short keeps the book's place
 
