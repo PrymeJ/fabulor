@@ -1,3 +1,25 @@
+## 2026-12-31 — A healthy multi-file book opened at 0:00: both sides of the restore looked at once
+
+**Symptom.** "Test 9 - Big files", saved at 16616.5 s, picked from the Library: it stood at 0:00, and 0.0 was saved over the place.
+
+**Cause.** The restore needs two things: the saved place (`defer_vt_restore`, main thread) and an open file
+(`_on_file_loaded`, mpv's thread). Since 2026-07-16 whichever comes second makes the seek: each looks for the other's mark, and leaves
+its own if there is none. Nothing made look-and-mark one step. In the log both came at 20:11:16.263: `_on_file_loaded`
+found no pending place, `defer_vt_restore` found no open file, both left a mark, and nobody seeked. The same book loaded
+fine three minutes earlier, with 13 ms between the two.
+
+**Fix.** Both look and mark under `Player._restore_lock`; `seek_async` runs outside it. As a second net,
+`MainWindow._position_trusted` is False while `_vt_restore_pending` is set, so a restore that never comes can't cost the
+stored place. A click or any other seek clears it, and saving goes on.
+
+**Forcing it in a test.** The two attributes become properties whose getters wait for each other
+(`tests/test_vt_restore_race.py`, and `restore_crossed` in `tests/realapp_driver.py`). On the old code that loses the place every time.
+
+**The blinking bar, same day.** At a finished book's end `_update_ui_sync` sets both bars to 1000 on every tick, without asking
+whether one is held, as `_sync_progress_sliders` does. Press at 48%, and the bar goes 48, 100, and back to 48 on release;
+with small mouse moves several times. A quick click can fall between two ticks, hence "sometimes".
+72 clicks from anywhere else gave no blink.
+
 ## 2026-12-31 — Undo to a place that can't be sought did nothing, and the bar waited for a seek that never lands
 
 **Undo.** `undo_seek` only knew `seek_async`, which refuses the last 2 s of what mpv can read. Two places lie there:

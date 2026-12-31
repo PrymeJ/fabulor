@@ -594,6 +594,13 @@ the next save writes that over the place. Undo to such a place, or to a finished
 nothing either: it stands there again (`_left_place`, `_left_end`), and the window saves it. Pinned by `tests/test_place_out_of_reach.py` and
 `tests/test_realapp_cut_files.py`.
 
+### The hand-over of a multi-file book's restore is looked at and marked under `Player._restore_lock`
+`defer_vt_restore` (main thread) and `_on_file_loaded` (mpv's thread) each look for the other's mark and leave their own if
+there is none; the second one makes the seek (added 2026-12-31). Any code that reads one of `_vt_restore_pending` and
+`_vt_file_loaded_awaiting_restore` to decide about the other does both in one hold of the lock, and calls `seek_async` outside it.
+Without it both can find nothing: the book stays at 0:00, and that is saved. `_position_trusted` stays False while a restore
+is owed. Pinned by `tests/test_vt_restore_race.py` and `tests/test_realapp_restore_and_hold.py`.
+
 ### Whether a file's end is real is asked of `Player._sought`, never of the seek state
 `_is_seeking`/`_seek_target` can say "landed" for a seek past a cut file's end: mpv 0.37 echoes the place asked for,
 and a big file is loaded again (added 2026-12-31). So every place in a multi-file book that sets `_seek_target` for a

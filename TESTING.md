@@ -1,27 +1,40 @@
-## Undo to a place past a cut, and to a finished end — 2026-12-31 Session 4
+## A place kept at opening, and a bar that doesn't blink — 2026-12-31 Session 5
+
+For `fix/undo-to-a-place-past-a-cut`. No commands needed.
+
+**1. The bar at a finished end ("Test 1 - Healthy")**
+- [ ] Let it play to its end. The button says Restart. Press on the bar at about 50%, hold for two seconds, let go. The bar
+      stays at about 50% the whole time.
+- [ ] Click Undo. It is at 100%. Do the same on the chapter bar. It stays where you press.
+
+**2. The place at opening ("Test 9 - Big files")**
+- [ ] Click the bar at about 92%. Pick another book from the Library, then "Test 9 - Big files" again. It opens at about 92%.
+      Do this five times. (The fault needs two things in the same millisecond, so this only shows that ordinary opening works.)
+
+## Undo to a place past a cut, and to a finished end — 2026-12-31 Session 4 — passed, Pryme, 2026-12-31
 
 For `fix/undo-to-a-place-past-a-cut`. Test books in `/mnt/DriveD/Audiobooks from Fabulator`. In a terminal, once:
 `source ~/fabulor-test/commands.sh`.
 
 **1. One file, cut ("Test 8 - Single file")**
-- [ ] Play it from about three quarters, then Pause. Close Fabulor. Run `damage 8`. Start Fabulor. It stands there, paused:
+- [x] Play it from about three quarters, then Pause. Close Fabulor. Run `damage 8`. Start Fabulor. It stands there, paused:
       "Can't read this file."
-- [ ] Click the bar at about 10%. Click Undo. It is back at the old place, paused, same banner.
-- [ ] Click the bar at about 10%. While Undo is showing, click the short skip-back button once. Click Undo. It is back at the
+- [x] Click the bar at about 10%. Click Undo. It is back at the old place, paused, same banner.
+- [x] Click the bar at about 10%. While Undo is showing, click the short skip-back button once. Click Undo. It is back at the
       old place again.
-- [ ] Close Fabulor. Start it. It opens at the old place.
-- [ ] Run `repair 8`. The banner goes. Press Play. It plays from there.
+- [x] Close Fabulor. Start it. It opens at the old place.
+- [x] Run `repair 8`. The banner goes. Press Play. It plays from there.
 
 **2. Several files, one cut ("Test 9 - Big files")**
-- [ ] Play it from about 92%, then Pause. Close Fabulor. Run `damage 9`. Start Fabulor. The bar is at about 92%, and the
+- [x] Play it from about 92%, then Pause. Close Fabulor. Run `damage 9`. Start Fabulor. The bar is at about 92%, and the
       chapter name is the last part's.
-- [ ] Click the bar at about 5%. Click Undo. The bar, the time and the chapter name go back to about 92%.
-- [ ] Run `repair 9`.
+- [x] Click the bar at about 5%. Click Undo. The bar, the time and the chapter name go back to about 92%.
+- [x] Run `repair 9`.
 
 **3. Finished ("Test 1 - Healthy")**
-- [ ] Let it play to its end. The button says Restart. Click the bar at about 30%. Click Undo. It is at 100% again, with
+- [x] Let it play to its end. The button says Restart. Click the bar at about 30%. Click Undo. It is at 100% again, with
       Restart, and "Marked as finished." doesn't come a second time.
-- [ ] Close Fabulor. Start it. It is still at 100%.
+- [x] Close Fabulor. Start it. It is still at 100%.
 
 ## A click past the cut in a big multi-file book — 2026-12-31 Session 3 — passed, Pryme, 2026-12-31
 

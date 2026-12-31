@@ -1,3 +1,20 @@
+## Session Summary — 2026-12-31 Session 5 — a lost place at a book's opening, and a bar that blinked
+
+Branch `fix/undo-to-a-place-past-a-cut`, not merged. Both reported by Pryme while running Session 4's live checks, which all
+passed. Both were on `main` too. NOTES.md, 2026-12-31. Live checks: TESTING.md.
+
+- **A healthy multi-file book could open at 0:00 and lose its place** ("Test 9 - Big files", 16616 s, at 20:11:16). The two threads
+  that hand over the restore each waited for the other. Now they look and mark under one lock (`Player._restore_lock`), and
+  no position is saved while a restore is still owed.
+- **The bar blinked when clicked at a finished book's end.** The tick wrote 100% to it under the mouse. The progress bar and
+  the chapter bar are now left alone while held.
+- **Skipping in "Test 9 - Big files": the chapter lags.** Cause found, not fixed: every skip in its second and third
+  files loads the file again (TODO.md, NEXT).
+- **Tests:** `tests/test_realapp_restore_and_hold.py` (4) and one in `tests/test_vt_restore_race.py`; all five fail on the code before.
+- **Full suite,** on `4bdcbf0` (the final code): 2517 passed, 2 skipped, 1 failed, in three lanes, 36 minutes. The failure is a
+  known occasional one (`test_a_single_mp3_restored_past_60s_comes_back_playing_at_the_target`, TODO.md); alone it passed 3 of 3, and
+  3 of 3 on the code before.
+
 ## Session Summary — 2026-12-31 Session 4 — Undo to a place past a cut, or to a finished book's end
 
 Branch `fix/undo-to-a-place-past-a-cut`, not merged. Made-up books only. NOTES.md, 2026-12-31. Live checks: TESTING.md.

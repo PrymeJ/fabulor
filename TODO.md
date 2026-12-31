@@ -59,6 +59,7 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
   full run with several test processes at once:
   - `test_a_single_mp3_restored_past_60s_comes_back_playing_at_the_target`: the seek didn't reach
     its target (`at_target` False). Not seen again in 15 repeat runs on the branch and 15 on `main`.
+    Again on 2026-12-31 (`4bdcbf0`), same symptom, in a full run in three parts; 3 of 3 passes alone.
   - `test_the_watcher_relinks_a_renamed_playing_book_before_its_next_file`: the book ended up paused
     (`paused` True); relinked and past the boundary, no failed open. Not seen again in 12 runs under
     load on the branch and 12 on `main`.
@@ -916,6 +917,18 @@ isolation.
 - [2026-07-14] App-start flow-animation baseline roughness (Regime A) — standalone ~70ms hitch
 
 ## Pending
+
+- **[2026-12-31] NEXT: every skip in the second or later file of a book with big MP3 files loads the file again.**
+  Pryme, "Test 9 - Big files": tapping or holding a skip, the total time keeps up, but the chapter lags, stops and catches up. `seek_async`
+  loads the file again for a jump of over 60 s in a file over 40 MB. In a multi-file book it takes `_file_offset` off
+  `_cached_time_pos`, which is already the place within the file, so in every file but the first a 5 s skip counts as a jump of
+  hours. While the file reloads, the chapter line isn't updated: about 0.9 s without an update in the log (20:18:53).
+  Since `89c9afb`. Measured with files of 2750 s: no reload in 22 taps in the first file, 24 in 24 taps in each of the others.
+  With the subtraction gone: none in 22 in all three files. Reloading for long jumps is deliberate and stays. mpv alone, a 5 s
+  seek in place took 1-8 ms anywhere in the file, a reload 35-349 ms, slower further in (that book's last file, and two
+  90-minute varying-bitrate files with and without a length header; files likely in memory).
+  One line, but seek code: on its own branch, needs VT and Undo first, the full suite, and
+  a test that a real long jump there still reloads.
 
 - **[2026-12-31] NEXT: a varying-bitrate MP3 without a length header reads as much too short.** Such a file (VBR, no
   Xing header) states no length, so mpv works it out from the first frames. A healthy made-up one of 130 s reads as
