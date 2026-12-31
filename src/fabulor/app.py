@@ -3528,10 +3528,13 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         """False while a multi-file book's current file hasn't loaded (a natural advance or
         a cross-file seek in flight): time_pos then reads the new offset plus the previous
         file's end (Pryme, 2026-12-22: [OPEN-GUARD] at 90.0 for two 45 s parts, a reload at
-        the book's end). No position is persisted or handed to the session meanwhile."""
+        the book's end). No position is persisted or handed to the session meanwhile. Nor while
+        the restore is still owed: the book stands at 0:00, and saving that loses the place."""
         p = self.player
         if getattr(p, "_virtual_timeline", None) is None:
             return True
+        if getattr(p, "_vt_restore_pending", None) is not None:
+            return False
         return self._vt_loaded_index == getattr(p, "_current_vt_index", None)
 
     def _set_wants_playing(self, value, pressed=True):

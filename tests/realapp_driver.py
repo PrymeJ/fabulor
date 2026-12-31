@@ -161,7 +161,58 @@ def main():
     def wait_playing(mw, seconds=10):
         return wait_until(lambda: mw.player.time_pos and not mw.player.pause, seconds)
 
-    if scenario.startswith("launch_fail_"):
+    if scenario in ("restore_crossed", "restore_owed"):
+        # Pryme, 2026-12-31: a healthy multi-file book opened at 0:00, and 0 was saved over its
+        # place. crossed: both threads look at the other's mark before either leaves its own.
+        # owed: the restore is stashed and nobody comes for it; the saved place must survive.
+        import threading
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+        from fabulor.player import Player
+        book = make_book("A - Book", 3, 100)
+        ScannerWorker(str(db.db_path)).run_scan()
+        save_position(book, 250.0)
+        if scenario == "restore_owed":
+            def stash(self, pos):
+                end = time.monotonic() + 5      # no event loop: its tick would save first
+                while not self._vt_file_loaded_awaiting_restore and time.monotonic() < end:
+                    time.sleep(0.01)
+                self._vt_restore_pending = pos
+            Player.defer_vt_restore = stash
+        else:
+            main_looked, mpv_looked = threading.Event(), threading.Event()
+
+            def pending(self):
+                value = self.__dict__.get("_pending")
+                if (sys._getframe(1).f_code.co_name == "_on_file_loaded"
+                        and not mpv_looked.is_set()):
+                    mpv_looked.set()
+                    main_looked.wait(1)
+                return value
+
+            def awaiting(self):
+                value = self.__dict__.get("_awaiting", False)
+                if (sys._getframe(1).f_code.co_name == "defer_vt_restore"
+                        and not main_looked.is_set()):
+                    main_looked.set()
+                    mpv_looked.wait(1)
+                return value
+
+            Player._vt_restore_pending = property(
+                pending, lambda self, v: self.__dict__.__setitem__("_pending", v))
+            Player._vt_file_loaded_awaiting_restore = property(
+                awaiting, lambda self, v: self.__dict__.__setitem__("_awaiting", v))
+        mw = start()
+        settle(3)
+        mw._save_current_progress()
+        out["pos"], out["stored"] = mw.player.time_pos, stored(book)
+        bar = mw.progress_slider
+        QTest.mouseClick(bar, Qt.LeftButton, Qt.NoModifier, QPoint(bar.width() // 2, 5))
+        settle(1)
+        mw._save_current_progress()
+        out["clicked"] = stored(book)
+
+    elif scenario.startswith("launch_fail_"):
         book = make_book("A - Book", 3, 100)
         ScannerWorker(str(db.db_path)).run_scan()
         book_id = save_position(book, 150.0)

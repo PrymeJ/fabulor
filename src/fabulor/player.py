@@ -216,6 +216,10 @@ class Player(QObject):
         # mark the other one checks, rather than either assuming it always runs second.
         # See NOTES.md 2026-07-16 ("Book progress silently resetting to ~0...", Bug 2 fix).
         self._vt_file_loaded_awaiting_restore: bool = False
+        # The two sides run on different threads: each looks at the other's mark and leaves its
+        # own under this lock, or both can find nothing and nobody seeks (2026-12-31, a healthy
+        # book back at 0:00, and saved there). seek_async is called outside it.
+        self._restore_lock = threading.Lock()
         self._is_vt_file_switch: bool = False
         self._last_vt_chapter: int = -1
         self._last_nonvt_chapter: int = 0
@@ -1287,9 +1291,10 @@ class Player(QObject):
             # defer_vt_restore call; cleared immediately by seek_async, so later natural
             # file-advances see None and this is a no-op for them — no extra "is this the
             # first file" guard needed.
-            if self._vt_restore_pending is not None:
-                pending_target = self._vt_restore_pending
-                self._vt_restore_pending = None
+            with self._restore_lock:
+                pending_target, self._vt_restore_pending = self._vt_restore_pending, None
+                self._vt_file_loaded_awaiting_restore = pending_target is None
+            if pending_target is not None:
                 logger.debug(f"[VT-RESTORE-CONSUME] consuming deferred restore target={pending_target}")
                 self._seek_state_trace(f"_on_file_loaded_VT_restore_CONSUMING(target={pending_target!r})")
                 self.seek_async(pending_target)
@@ -1302,7 +1307,6 @@ class Player(QObject):
                 # concluding "nothing to do": defer_vt_restore checks this flag and issues
                 # the seek itself if it arrives late, since this branch won't run again for
                 # this file-load to consume a _vt_restore_pending stashed after the fact.
-                self._vt_file_loaded_awaiting_restore = True
                 logger.debug("[BOOKSWITCH-TRACE] _on_file_loaded: VT branch, "
                              "_vt_restore_pending is None — marking awaiting_restore, no seek issued yet")
                 self._seek_state_trace("_on_file_loaded_VT_MARKED_awaiting_restore")
@@ -1386,7 +1390,8 @@ class Player(QObject):
         is in another file, this damaged one isn't needed: go there. Else the book is stopped at
         the saved position. On the main thread, after the restore has asked for that position
         (book_ready was queued before the file was opened)."""
-        pos, self._vt_restore_pending = self._vt_restore_pending, None
+        with self._restore_lock:
+            pos, self._vt_restore_pending = self._vt_restore_pending, None
         if self._vt_failed_at is None:
             return                               # another file or book has opened since
         if pos is not None:
@@ -1569,8 +1574,12 @@ class Player(QObject):
         ran and won't run again for this file-load — so issue the seek directly here instead
         of stashing for a consumer that will never come. See NOTES.md 2026-07-16.
         """
-        if self._vt_file_loaded_awaiting_restore:
+        with self._restore_lock:
+            file_loaded = self._vt_file_loaded_awaiting_restore
             self._vt_file_loaded_awaiting_restore = False
+            if not file_loaded:
+                self._vt_restore_pending = pos
+        if file_loaded:
             logger.debug(f"[VT-RESTORE-CONSUME] defer_vt_restore: file already loaded and "
                          f"awaiting restore, issuing seek directly target={pos}")
             self._seek_state_trace(f"defer_vt_restore_LATE_issuing_seek(pos={pos!r})")
@@ -1579,7 +1588,6 @@ class Player(QObject):
             self._seek_state_trace("defer_vt_restore_LATE_after_seek_async")
             return
         logger.debug(f"[BOOKSWITCH-TRACE] defer_vt_restore: setting _vt_restore_pending={pos}")
-        self._vt_restore_pending = pos
         self._seek_state_trace(f"defer_vt_restore_SET_pending(pos={pos!r})")
 
     def place_out_of_reach(self, book, loaded=True):
