@@ -16,7 +16,7 @@ Moved word for word out of CLAUDE.md on 2026-12-28; CLAUDE.md lists these rules 
 its heading there.
 
 ### DO NOT read `self.progress_slider.value()` (or any slider's `.value()`) in `_on_file_ready` to compute the "new position" for a switch animation
-The slider value is stale at that point — `_update_ui_sync`'s `setValue` call is gated on `not slider_animating`, `not is_seeking`, and `not self._switch.flow_pending_progress`, and may not have run yet. The legitimate pre-switch capture happens earlier, in `self._switch.begin(...)` at selection time; `_on_file_ready` consumes it via `self._switch.take_progress_target()`. Always compute the target slider value from the authoritative data: `int((new_progress / self.player.duration) * 1000)`.
+The slider value is stale at that point — `_update_ui_sync`'s `setValue` call is gated on `not slider_animating`, `not seek_under_way` (`is_seeking`, except for a seek past a cut, see "DO NOT remove either gate" below), and `not self._switch.flow_pending_progress`, and may not have run yet. The legitimate pre-switch capture happens earlier, in `self._switch.begin(...)` at selection time; `_on_file_ready` consumes it via `self._switch.take_progress_target()`. Always compute the target slider value from the authoritative data: `int((new_progress / self.player.duration) * 1000)`.
 
 **Duration race corollary (also `_on_file_ready` and `_on_file_loaded_populate_chapters`):** For non-VT books, `player.duration` (`_cached_duration`) is populated by an mpv property observer on the mpv thread. In rare timing conditions it may be None when the queued `book_ready` signal is processed on the Qt main thread. Two rules apply: (1) in `_on_file_ready`, if `not dur`, set `new_val = None` and skip the animation entirely — never animate to 0 as a fallback, because `not dur` and `new_progress == 0` are different cases; (2) in `_on_file_loaded_populate_chapters`, if `not dur`, schedule a 150ms retry via the `self._switch.chaps_dur_retried` flag (reset on each book selection by `self._switch.begin(...)` in `_on_book_selected_from_library`) rather than calling `_set_chapter_ui_active(False)` prematurely — that makes the chapter label text transparent for the entire session.
 
@@ -30,6 +30,15 @@ Both methods check whether the flow animation is running before calling `setValu
 
 ### DO NOT remove either gate from `_update_chapter_label_from_index`
 Two gates must both survive: `player.is_seeking` and `self._switch.flow_pending_chapter`.
+
+**One exception to the `is_seeking` gate (2026-12-31): a place past a cut** (`Player.stands_elsewhere`: a seek past a
+cut file's end, `seek_fell_short`, or a held place). mpv stands somewhere else and never gets there, so on
+mpv 0.42 `is_seeking` never clears, and its samples name the wrong chapter. There the label ignores the index it is
+given and names the chapter at `player.time_pos`. `_sync_chapter_ui` calls it for such a place, only when the name
+differs: it also selects the row in an open chapter list. The two sliders wait for `Player.seek_under_way` instead
+of `is_seeking` for the same reason. In every other case `seek_under_way` equals `is_seeking`; do not widen the
+exception. `flow_pending_chapter` has none. Pinned by `tests/test_realapp_cut_files.py`, which also checks that the bar
+never goes back during an ordinary seek.
 
 `is_seeking` suppresses VU-meter oscillation: intermediate `time_pos` events during a seek fire `chapter_changed` as mpv scans through chapter boundaries; the gate blocks all updates until the seek settles, then fires one clean update. The CUE-mode optimistic emit from `seek_async` is also suppressed — intentional; settle-time `time_pos` provides the update within ~100ms.
 

@@ -25,7 +25,9 @@ between the two write sites, so neither has to assume which one runs first:
 These tests exercise both arrival orders directly against `Player`, following the
 `_vt_player`/`_FakeMpv` pattern in `test_vt_seek.py`.
 """
+import sys
 import tempfile
+import threading
 import types
 
 from fabulor.player import Player
@@ -147,3 +149,45 @@ def test_load_book_resets_awaiting_restore_flag():
 
     assert p._vt_file_loaded_awaiting_restore is False
     assert p._vt_restore_pending is None
+
+
+def test_both_sides_looking_at_once_still_restores():
+    """The two sides are on different threads. Each used to look at the other's mark and then
+    leave its own, unlocked: at the same moment both found nothing, and nobody seeked. The book
+    stood at 0:00, which was then saved (Pryme, 2026-12-31). Each read here waits for the other."""
+    looked = {"_on_file_loaded": threading.Event(), "defer_vt_restore": threading.Event()}
+
+    def meet(me, other):
+        if sys._getframe(2).f_code.co_name == me and not looked[me].is_set():
+            looked[me].set()
+            looked[other].wait(0.3)
+
+    class Slow(Player):
+        def _get_pending(self):
+            value = self.__dict__.get("_pending")
+            meet("_on_file_loaded", "defer_vt_restore")
+            return value
+
+        def _get_awaiting(self):
+            value = self.__dict__.get("_awaiting", False)
+            meet("defer_vt_restore", "_on_file_loaded")
+            return value
+
+        _vt_restore_pending = property(
+            _get_pending, lambda self, v: self.__dict__.__setitem__("_pending", v))
+        _vt_file_loaded_awaiting_restore = property(
+            _get_awaiting, lambda self, v: self.__dict__.__setitem__("_awaiting", v))
+
+    p = Slow(db=None, config=None)
+    p._virtual_timeline = TIMELINE
+    p._chapter_list = [{"time": 0.0}]
+    p.instance = _FakeMpv(path=_TEMP_MP3.name)
+    loaded = threading.Thread(target=p._on_file_loaded, args=(types.SimpleNamespace(),))
+    loaded.start()
+    p.defer_vt_restore(RESTORE_TARGET)
+    loaded.join()
+
+    assert all(e.is_set() for e in looked.values())
+    assert p.instance.commands == [('seek', RESTORE_TARGET, 'absolute+exact')]
+    assert p._vt_restore_pending is None
+    assert p._vt_file_loaded_awaiting_restore is False

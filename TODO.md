@@ -10,10 +10,12 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
 ## Summary index
 
 ### Worth fixing
+- [2026-12-31] **NEXT:** holding a skip in a big MP3 can hang the book for many seconds
+- [2027-01-01] A skip that is still running is taken for lost sound: "No sound. Press Play to retry."
+- [2026-12-31] Every skip in the second or later file of a book with big MP3 files loads the file again
 - [2026-12-31] **NEXT:** a varying-bitrate MP3 without a length header reads as much too short
 - [2026-12-31] Books at 0:00:00 in the Library still show a progress and stand under Progress
-- [2026-12-31] Single file: Undo after going back from a held place does nothing
-- [2026-12-31] Multi-file: the progress bar stays put after Undo to a place past a cut
+- [2026-12-31] A right click on the progress bar can leave a long MP3 paused
 - [2026-12-30] A half-copied plain MP3 is marked finished where the copy ends
 
 
@@ -60,6 +62,7 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
   full run with several test processes at once:
   - `test_a_single_mp3_restored_past_60s_comes_back_playing_at_the_target`: the seek didn't reach
     its target (`at_target` False). Not seen again in 15 repeat runs on the branch and 15 on `main`.
+    Again on 2026-12-31 (`4bdcbf0`), same symptom, in a full run in three parts; 3 of 3 passes alone.
   - `test_the_watcher_relinks_a_renamed_playing_book_before_its_next_file`: the book ended up paused
     (`paused` True); relinked and past the boundary, no failed open. Not seen again in 12 runs under
     load on the branch and 12 on `main`.
@@ -918,6 +921,27 @@ isolation.
 
 ## Pending
 
+- **[2026-12-31] NEXT: holding a skip in a big MP3 can hang the book for many seconds, then "No sound. Press Play to retry.".**
+  Pryme, "Torpedo Juice" (one MP3, 1.5 GB, 2x), Left held for 9 and 12 s, twice. Nothing is wrong with the sound: mpv's seek is still
+  running. `AudioRecovery` takes the standing position for a dead output. Reproduced with mpv 0.42 alone (`ao=null` too), so no
+  branch caused it. After some 10 to 60 minutes of skipping back, mpv's in-place seek lands ever further before the target, at
+  times at byte 0, and decodes all of it up to the exact spot: over 12 s. The why of the landing isn't known. It doesn't take speed: with
+  each skip waiting for the last one to land, single 10 s skips still took 7.6 s, 10 s and over 12 s. Seen in all five big files tried (78 MB to 1.5 GB).
+  Idea, not tried: load the file again when a seek in place hasn't landed after some 0.3 s.
+
+- **[2027-01-01] A skip that is still running is taken for lost sound: "No sound. Press Play to retry.".** Separate from why the
+  skip is slow (the entry above): `FreezeDetector` in `audio_recovery.py` calls the output dead when the position stands still for
+  2 s, and doesn't ask whether a seek is running. It then reloads the output three times and shows the banner, though nothing is
+  wrong with the sound. Any slow seek can do this, so it is worth fixing even once that hang is gone. Mind that a real
+  lost output during a seek must still be found.
+
+- **[2026-12-31] Every skip in the second or later file of a book with big MP3 files loads the file again. Don't just fix the sum.**
+  Pryme, "Test 9 - Big files": the total time keeps up, the chapter lags, stops and catches up. `seek_async` takes `_file_offset`
+  off `_cached_time_pos`, which is already the place within the file, so there a 5 s skip counts as a jump of hours, over the
+  60 s limit. Since `89c9afb`. Taking that out stops the reloads, but puts these skips on the seek in place of the entry above: that book's last file then
+  hung for 7 and 11 s in held skips, and a single paced skip took 11 s. A reload took 0.1-0.35 s in that file. So this waits for the entry above.
+  (A first measurement said 50 ms at worst: it never went far from where the file was opened.)
+
 - **[2026-12-31] NEXT: a varying-bitrate MP3 without a length header reads as much too short.** Such a file (VBR, no
   Xing header) states no length, so mpv works it out from the first frames. A healthy made-up one of 130 s reads as
   47 s, to mpv and to the scanner. The Library and the player show the wrong length, and the book reaches its "end"
@@ -936,14 +960,13 @@ isolation.
   like this. It doesn't need the seek-landing work: the limit should be one second of the time that is shown.
   Places: `BookDelegate._resolve_playback`, the Progress sort and filter, `_live_pos`, the database query.
 
-- **[2026-12-31] Single file: Undo after going back from a held place does nothing.** A half-copied MP3 opens held at
-  its saved place (80 s; it reads to 49.9 s). A click at 30 s ends the hold and offers Undo. Undo then asks for 80 s,
-  `seek_async` refuses it (within 2 s of mpv's end, or past it) and the book stays at 30 s. Either don't offer Undo
-  there, or have it hold the place again (`Player.hold_place`).
-
-- **[2026-12-31] Multi-file: the progress bar stays put after Undo to a place past a cut.** mpv 0.42 only. Saved at
-  550 s in a cut last file: click at 5%, then Undo. The position is right (9:10, kept, "Can't read this file." on
-  Play), but the bar stays at 5%: the seek never lands, and the bar waits for it (`is_seeking`). Not new.
+- **[2026-12-31] A right click on the progress bar can leave a long MP3 paused.** It should go there and play. Healthy
+  books, and on `main` too. Failed in a test run on mpv 0.37 (`cut_none_long_launch_done_atend_right_undo_other_back`, a
+  finished book at its end), twice, the second time under load; not in 16 runs of just that step. It is a race: a seek of over 60 s loads the
+  file again (`_mp3_stop_and_load`), and `_on_slider_right_clicked` unpauses at once. If the reload finishes after
+  that, `_on_file_loaded` puts back the pause from before the click (`_mp3_seek_was_playing`). With `_on_file_loaded` held
+  up by 0.5 s it stays paused every time (8 of 8, mpv 0.42), also in a book that isn't finished. The session counts
+  listening meanwhile. Likely the same in multi-file books with files over 40 MB, which reload too (not tried).
 
 - **[2026-12-30] A half-copied plain MP3 is marked finished where the copy ends.** Same made-up file, saved at
   40 s: it plays to 49.7 s, then "Marked as finished.". A plain MP3 has no length in it, so to mpv this is a

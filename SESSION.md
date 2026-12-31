@@ -1,3 +1,43 @@
+## Session Summary — 2026-12-31 Session 5 — a lost place at a book's opening, and a bar that blinked
+
+Branch `fix/undo-to-a-place-past-a-cut`, merged 2027-01-01. Both reported by Pryme while running Session 4's live checks, which all
+passed. Both were on `main` too. NOTES.md, 2026-12-31. Live checks passed
+(TESTING.md).
+
+- **A healthy multi-file book could open at 0:00 and lose its place** ("Test 9 - Big files", 16616 s, at 20:11:16). The two threads
+  that hand over the restore each waited for the other. Now they look and mark under one lock (`Player._restore_lock`), and
+  no position is saved while a restore is still owed.
+- **The bar blinked when clicked at a finished book's end.** The tick wrote 100% to it under the mouse. The progress bar and
+  the chapter bar are now left alone while held.
+- **Skipping in "Test 9 - Big files": the chapter lags.** Cause found, not fixed: every skip in its second and third
+  files loads the file again. The one-line fix is unsafe: it would bring in the hang below (TODO.md).
+- **Holding a skip in a big MP3 can hang the book,** then "No sound." (Pryme, "Torpedo Juice"). mpv's own seek; not fixed (TODO.md, NEXT).
+- **Tests:** `tests/test_realapp_restore_and_hold.py` (4) and one in `tests/test_vt_restore_race.py`; all five fail on the code before.
+- **Full suite,** on `4bdcbf0` (the final code): 2517 passed, 2 skipped, 1 failed, in three lanes, 36 minutes. The failure is a
+  known occasional one (`test_a_single_mp3_restored_past_60s_comes_back_playing_at_the_target`, TODO.md); alone it passed 3 of 3, and
+  3 of 3 on the code before.
+
+## Session Summary — 2026-12-31 Session 4 — Undo to a place past a cut, or to a finished book's end
+
+Branch `fix/undo-to-a-place-past-a-cut`, merged 2027-01-01. Made-up books only. NOTES.md, 2026-12-31. Live checks: TESTING.md.
+
+- **Single file, cut before the saved place:** Undo after a click away holds the old place again, with the banner, and
+  saves it to the config and the database. Before, it did nothing, and the place was lost. Further seeks,
+  such as a 5 s skip, don't change where Undo goes, as in a healthy book. The held place is dropped when a new Undo target
+  replaces it, on a book switch, and when the Undo button goes.
+- **Multi-file:** the progress bar and the chapter name follow to a place past a cut, also when the book opens there.
+- **The banner** says "Can't read this file." again when Undo returns to the bad spot at once.
+- **Healthy finished books** (`3772a80`, its own commit): Undo puts the book back at its end, with Restart and no second
+  "finished" mark. No seek is made, so mpv's last 2 s are never touched.
+- **Restart on a finished book opened at its end** goes to 0:00 and stays paused. By design (Pryme): it resets the book to
+  0% without playing it, so it leaves the Progress view. The same after Undo back to the end.
+- **Tests:** 17 cases and a bar check on healthy books in `tests/test_realapp_cut_files.py`, several with Undo 90 ms after
+  the click; unit tests in `tests/test_place_out_of_reach.py`.
+- **A right click on the bar can leave a long MP3 paused:** a race, on `main` too (TODO.md).
+- **Full suite,** on `6e45e91` (the final code): 2513 passed, 2 skipped, 33 minutes in three lanes. On mpv 0.37.0 (an Ubuntu
+  24.04 container), the cut-file tests and their unit tests: 115 passed, 3 failed. One is that right-click race. In the other
+  two the bar was 1.2 and 1.6 s behind the playing position, with three containers running at once; both passed 3 of 3 alone.
+
 ## Session Summary — 2026-12-31 Session 3 — a seek past a cut file's end is never the end
 
 Branch `fix/cut-file-is-not-the-end`, merged as `8fa419c`. Made-up books only. Cause and trap: NOTES.md, 2026-12-31.

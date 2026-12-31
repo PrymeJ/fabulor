@@ -590,8 +590,16 @@ From a restore past the end of a cut (or too short reading) file until a seek th
 While it is set, `time_pos` and `duration` are the held ones, so what is saved stays right. New code that reads
 mpv's own position or end, or unpauses it, must check it first; `restore_unchecked` means the same question is still
 open because mpv's length hasn't come. A restore that `seek_async` would refuse must never leave the book at 0:00:
-the next save writes that over the place. Pinned by `tests/test_place_out_of_reach.py` and
+the next save writes that over the place. Undo to such a place, or to a finished book's end, asks `seek_async` for
+nothing either: it stands there again (`_left_place`, `_left_end`), and the window saves it. Pinned by `tests/test_place_out_of_reach.py` and
 `tests/test_realapp_cut_files.py`.
+
+### The hand-over of a multi-file book's restore is looked at and marked under `Player._restore_lock`
+`defer_vt_restore` (main thread) and `_on_file_loaded` (mpv's thread) each look for the other's mark and leave their own if
+there is none; the second one makes the seek (added 2026-12-31). Any code that reads one of `_vt_restore_pending` and
+`_vt_file_loaded_awaiting_restore` to decide about the other does both in one hold of the lock, and calls `seek_async` outside it.
+Without it both can find nothing: the book stays at 0:00, and that is saved. `_position_trusted` stays False while a restore
+is owed. Pinned by `tests/test_vt_restore_race.py` and `tests/test_realapp_restore_and_hold.py`.
 
 ### Whether a file's end is real is asked of `Player._sought`, never of the seek state
 `_is_seeking`/`_seek_target` can say "landed" for a seek past a cut file's end: mpv 0.37 echoes the place asked for,

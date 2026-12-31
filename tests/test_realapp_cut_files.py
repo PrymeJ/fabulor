@@ -2,6 +2,7 @@
 failed partway, or a file whose length reads as too short (2026-12-31). It opened at 0:00, and the
 next save wrote that over the place. Each scenario is a process of its own on made-up MP3s."""
 import ctypes.util
+import os
 import shutil
 from concurrent.futures import ThreadPoolExecutor
 
@@ -15,9 +16,9 @@ pytestmark = pytest.mark.skipif(ctypes.util.find_library("mpv") is None,
 STOPPED = "Can't read this file."
 PASSED = "There was a file that couldn't be read."
 
-# After opening and after each step: the position, and "stopped" (paused, the banner), "plays",
+# After opening and after each step: the position, and "stopped" (paused, the banner), "passed" (paused, the
+# banner in the past tense), "plays",
 # "rests" (paused, no banner), "ended" (100%, Restart), "gone" (another book, this one's stored place),
-# "?" after it: asked for a place past a cut, where on mpv 0.42 the bar doesn't follow (TODO.md).
 # The position "saved" is the one stored at the step before.
 CASES = {
     # Healthy: nothing is held, whatever the place, and a finished book stays at its end.
@@ -66,12 +67,12 @@ CASES = {
     "cut_half_far3_launch_play_bar92_hold_undo": [
         (50, "rests"), (50, "plays"), (550.7, "stopped"), (550.7, "stopped"), (55, "plays")],
     "cut_half_far3_launch_bar92_play_play_mend_play": [
-        (50, "rests"), (550.7, "rests?"), (550.7, "stopped"), (550.7, "stopped"),
+        (50, "rests"), (550.7, "rests"), (550.7, "stopped"), (550.7, "stopped"),
         (550.7, "rests"), (550.7, "plays")],
     "cut_half_in3_launch_bar5_undo_play_hold": [
-        (550, "rests"), (29.9, "rests"), (550, "rests?"), (550, "stopped?"), (550, "stopped?")],
+        (550, "rests"), (29.9, "rests"), (550, "rests"), (550, "stopped"), (550, "stopped")],
     "cut_half_in2_launch_bar5_undo_play_hold": [
-        (350, "rests"), (29.9, "rests"), (350, "rests?"), (350, "stopped?"), (350, "stopped?")],
+        (350, "rests"), (29.9, "rests"), (350, "rests"), (350, "stopped"), (350, "stopped")],
     "cut_half_far2_launch_play_bar58_hold": [
         (50, "rests"), (50, "plays"), (347.2, "stopped"), (347.2, "stopped")],
     # Undo before the banner: it had started to count the end, and did so at the place gone back to.
@@ -102,6 +103,60 @@ CASES = {
     # The same, but mpv takes it for longer than its sound: it stops there (TODO.md).
     "cut_vbrlo_far2_launch_play_bar35_thru": [
         (50, "rests"), (50, "plays"), (286.2, "plays"), (304.2, "stopped")],
+    # Undo after leaving a held place holds it again: the place, both stored ones, the banner.
+    "cut_half_long_launch_bar30_undo_play_close": [
+        (6000, "stopped"), (2155, "passed"), (6000, "stopped"), (6000, "stopped"),
+        (6000, "closed")],
+    "cut_half_long_launch_play_soon30u90_mend_play": [     # within the long seek's reload
+        (6000, "stopped"), (6000, "stopped"), (6000, "stopped"), (6000, "rests"),
+        (6000, "plays")],
+    "cut_half_long_launch_play_soon30u900_bar20": [        # it plays, or is about to
+        (6000, "stopped"), (6000, "stopped"), (6000, "stopped"), (1436.7, "plays")],
+    # Further seeks while Undo is offered don't change where it goes, as in a healthy book.
+    "cut_half_long_launch_bar30_rew_undo_close": [
+        (6000, "stopped"), (2155, "passed"), (2150, "passed"), (6000, "stopped"),
+        (6000, "closed")],
+    "cut_half_long_launch_bar30_fwd_arrow_undo": [
+        (6000, "stopped"), (2155, "passed"), (2160, "passed"), (2155, "passed"),
+        (6000, "stopped")],
+    "cut_half_long_launch_play_soon30ru600": [
+        (6000, "stopped"), (6000, "stopped"), (6000, "stopped")],
+    "cut_half_long_launch_bar30_bar10_undo": [
+        (6000, "stopped"), (2155, "passed"), (359.2, "passed"), (6000, "stopped")],
+    "cut_none_long_launch_bar30_rew_undo": [
+        (6000, "rests"), (2155, "rests"), (2150, "rests"), (6000, "rests")],
+    # A new offer replaces it; nor is it kept once the offer is gone, or in another book.
+    "cut_half_long_launch_bar30_expire_bar10_undo": [
+        (6000, "stopped"), (2155, "passed"), (2155, "passed"), (359.2, "passed"),
+        (2155, "passed")],
+    "cut_half_long_launch_bar30_expire_undo": [
+        (6000, "stopped"), (2155, "passed"), (2155, "passed"), (2155, "passed")],
+    "cut_half_long_launch_bar30_other_undo": [
+        (6000, "stopped"), (2155, "passed"), (2155, "gone"), (2155, "gone")],
+    # Undo back to a multi-file book's cut, before the click away has played: its banner again.
+    "cut_half_in2_launch_play_soon5u90_bar30": [
+        (350, "rests"), (350, "stopped"), (350, "stopped"), (179.6, "plays")],
+    "cut_half_in2_launch_play_soon5u500_play": [
+        (350, "rests"), (350, "stopped"), (350, "stopped"), (350, "stopped")],
+    # Finished: Undo goes back to the end, without a seek or a second mark, and it stays there.
+    "cut_none_long_launch_done_atend_bar30_undo_reopen": [
+        (7183.6, "ended"), (2155, "rests"), (7183.6, "ended"), (7183.6, "ended")],
+    "cut_none_long_launch_done_atend_soon30u90_reopen": [
+        (7183.6, "ended"), (7183.6, "ended"), (7183.6, "ended")],
+    "cut_none_far2_launch_done_atend_soon30u90_reopen": [      # another file being opened
+        (598.6, "ended"), (598.6, "ended"), (598.6, "ended")],
+    "cut_none_far2_launch_done_atend_bar30_play_bar60_undo": [
+        (598.6, "ended"), (179.6, "rests"), (179.6, "plays"), (359, "plays"), (185, "plays")],
+    "cut_none_far2_launch_done_atend_bar30_undo_bar10_play": [
+        (598.6, "ended"), (179.6, "rests"), (598.6, "ended"), (59.9, "rests"), (59.9, "plays")],
+    "cut_none_long_launch_done_atend_right_undo_other_back": [  # a right click plays
+        (7183.6, "ended"), (6465, "plays"), (7183.6, "ended"), (7183.6, "gone"),
+        (7183.6, "ended")],
+    # Healthy, playing and paused, in one file and across files, with and without a reload.
+    "cut_none_far2_launch_play_soon58u90_bar58": [
+        (50, "rests"), (50, "plays"), (55, "plays"), (347.2, "plays")],
+    "cut_none_long_launch_play_soon30u90": [(6000, "rests"), (6000, "plays"), (6005, "plays")],
+    "cut_none_long_launch_bar30_undo": [(6000, "rests"), (2155, "rests"), (6000, "rests")],
     "cut_half_first_launch_play": [(170, "rests"), (170, "plays")],
     # Safe before as well.
     "cut_zeros_single_launch_play_other": [(None, "stopped"), (None, "stopped"), (80, "gone")],
@@ -112,7 +167,7 @@ CASES = {
 @pytest.fixture(scope="module")
 def runs(request, tmp_path_factory):
     tmp_path_factory.getbasetemp()           # made once, not by four threads at the same time
-    pool = ThreadPoolExecutor(4)
+    pool = ThreadPoolExecutor(int(os.environ.get("CUT_THREADS", 4)))
     asked = [i.callspec.params["scenario"] for i in request.session.items
              if i.parent is request.node and "scenario" in getattr(
                  getattr(i, "callspec", None), "params", {})]
@@ -142,13 +197,29 @@ def test_the_saved_place_survives(runs, scenario):
         assert s["loaded"] and s["events"] == finished, where
         if pos is not None:
             assert -0.7 <= s["pos"] - pos <= (7 if state == "plays" else 0.2), where
-            if not state.endswith("?"):
-                step_s = s["row_length"] / 1000
-                assert abs(s["bar"] - s["pos"]) < max(1.0, pos / 500, step_s), where
-        state = state.rstrip("?")
+            step_s = s["row_length"] / 1000
+            assert abs(s["bar"] - s["pos"]) < max(1.0, pos / 500, step_s), where
+        if s["chapters"]:
+            assert s["chapter"] == [t for at, t in s["chapters"] if at <= s["pos"] + 0.5][-1], where
         assert s["eof"] is (state == "ended"), where
         assert s["paused"] is (state != "plays") and s["counting"] is (state == "plays"), where
         assert s["wants"] is (state == "plays"), where
         assert (s["banner"] == STOPPED) is (state == "stopped"), where
+        if state == "passed":
+            assert s["banner"] == PASSED, where
+        elif state == "stopped" and pos is not None:
+            for value in s["stored"].values():
+                assert abs(value - s["pos"]) < 1, where
         if state in ("rests", "ended"):
             assert s["banner"] is None, where
+
+
+@pytest.mark.parametrize("scenario, clicked", [
+    ("cut_none_far2_launch_play_soon58u90_bar58", 580),     # into another file
+    ("cut_none_far2_launch_bar20_play_bar30", 300),         # in the same one
+    ("cut_none_long_launch_bar30_undo", 300),               # one file, with a reload
+    ("cut_none_long_launch_play_bar30", 300)])
+def test_the_bar_never_goes_back_during_an_ordinary_seek(runs, scenario, clicked):
+    """Only a seek past a cut lets the bar move before it lands."""
+    step, s = [e for e in runs(scenario)["log"] if e[0].startswith("bar")][-1]
+    assert s["bars"] and all(clicked - 3 <= v <= clicked + 12 for v in s["bars"]), s["bars"]

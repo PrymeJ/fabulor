@@ -161,7 +161,86 @@ def main():
     def wait_playing(mw, seconds=10):
         return wait_until(lambda: mw.player.time_pos and not mw.player.pause, seconds)
 
-    if scenario.startswith("launch_fail_"):
+    if scenario in ("restore_crossed", "restore_owed"):
+        # Pryme, 2026-12-31: a healthy multi-file book opened at 0:00, and 0 was saved over its
+        # place. crossed: both threads look at the other's mark before either leaves its own.
+        # owed: the restore is stashed and nobody comes for it; the saved place must survive.
+        import threading
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+        from fabulor.player import Player
+        book = make_book("A - Book", 3, 100)
+        ScannerWorker(str(db.db_path)).run_scan()
+        save_position(book, 250.0)
+        if scenario == "restore_owed":
+            def stash(self, pos):
+                end = time.monotonic() + 5      # no event loop: its tick would save first
+                while not self._vt_file_loaded_awaiting_restore and time.monotonic() < end:
+                    time.sleep(0.01)
+                self._vt_restore_pending = pos
+            Player.defer_vt_restore = stash
+        else:
+            main_looked, mpv_looked = threading.Event(), threading.Event()
+
+            def pending(self):
+                value = self.__dict__.get("_pending")
+                if (sys._getframe(1).f_code.co_name == "_on_file_loaded"
+                        and not mpv_looked.is_set()):
+                    mpv_looked.set()
+                    main_looked.wait(1)
+                return value
+
+            def awaiting(self):
+                value = self.__dict__.get("_awaiting", False)
+                if (sys._getframe(1).f_code.co_name == "defer_vt_restore"
+                        and not main_looked.is_set()):
+                    main_looked.set()
+                    mpv_looked.wait(1)
+                return value
+
+            Player._vt_restore_pending = property(
+                pending, lambda self, v: self.__dict__.__setitem__("_pending", v))
+            Player._vt_file_loaded_awaiting_restore = property(
+                awaiting, lambda self, v: self.__dict__.__setitem__("_awaiting", v))
+        mw = start()
+        settle(3)
+        mw._save_current_progress()
+        out["pos"], out["stored"] = mw.player.time_pos, stored(book)
+        bar = mw.progress_slider
+        QTest.mouseClick(bar, Qt.LeftButton, Qt.NoModifier, QPoint(bar.width() // 2, 5))
+        settle(1)
+        mw._save_current_progress()
+        out["clicked"] = stored(book)
+
+    elif scenario.startswith("end_press_"):
+        # end_press_<vt|single>: a bar held at a finished book's end. The tick kept writing 100%
+        # to it under the mouse (Pryme, 2026-12-31: "blinks").
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+        vt = scenario.endswith("_vt")
+        book = make_book("A - Book", 3 if vt else 1, 100 if vt else 300)
+        ScannerWorker(str(db.db_path)).run_scan()
+        save_position(book, db.get_book(book).duration - 0.5)
+        for name in ("progress_slider", "chapter_progress_slider")[:2 if vt else 1]:
+            if name == "progress_slider":
+                mw = start()
+            else:
+                mw.player.seek_async(200.0)
+                settle(0.6)
+                mw.player._eof = True               # finished again, for the second bar
+            settle(1.5)
+            bar, seen = getattr(mw, name), []
+            r = out[name] = {"finished": bool(mw.player.eof_reached), "at_end": bar.value()}
+            bar.valueChanged.connect(seen.append)
+            at = QPoint(int(bar.width() * 0.4), 5)
+            QTest.mousePress(bar, Qt.LeftButton, Qt.NoModifier, at)
+            settle(1.1)                             # five ticks
+            r["held"], r["label"] = seen[:], mw.progress_percentage_label.text()
+            QTest.mouseRelease(bar, Qt.LeftButton, Qt.NoModifier, at)
+            settle(1)
+            r["after"], r["finished_after"] = bar.value(), bool(mw.player.eof_reached)
+
+    elif scenario.startswith("launch_fail_"):
         book = make_book("A - Book", 3, 100)
         ScannerWorker(str(db.db_path)).run_scan()
         book_id = save_position(book, 150.0)
@@ -3306,8 +3385,9 @@ def main():
         #        over the 40 MB from which a long seek loads the file again
         #   steps before opening: done (finished once), atend (saved at the end), late (mpv's
         #        length comes 1 s late). After: play, other and back (pick from the Library), bar30 (a
-        #        click at 30%), undo, right (a right click at 90%), sleep (arm the timer), next, mend,
-        #        soon58u350 (a click at 58%, Undo 350 ms later), hold (3 s), thru (until the next file plays), wait (the quiet time is over), reopen (close and start the app), end (wait for a
+        #        click at 30%), undo, expire (the Undo offer goes), right (a right click at 90%), sleep (arm the timer), next, mend,
+        #        soon58u350 (a click at 58%, Undo 350 ms later; soon58ru350: 5 s back in between), rew, fwd,
+        #        arrow (5 s back, on, back by the Left key), hold (3 s), thru (until the next file plays), wait (the quiet time is over), reopen (close and start the app), end (wait for a
         #        finished mark), close
         import subprocess
         import threading
@@ -3376,6 +3456,17 @@ def main():
                 Player._on_duration_change = lambda self, name, value: threading.Timer(
                     1.0, lambda: real_length(self, name, value)).start()
 
+        from fabulor.ui.controls import ClickSlider
+        bars = []                       # all that is written to the progress bar in a step
+        real_set = ClickSlider.setValue
+
+        def noted_set(self, value):
+            if self is getattr(self.window(), "progress_slider", None):
+                bars.append(value)
+            real_set(self, value)
+
+        ClickSlider.setValue = noted_set
+
         def damage():
             size = len(whole)
             data = {"zeros": bytes(size), "none": whole, "vbr": whole, "edge": whole,
@@ -3394,6 +3485,8 @@ def main():
             row = db.get_book_by_id(book_id)
             return {"pos": p.time_pos, "paused": bool(p.pause), "wants": mw._wants_playing,
                     "held": p.held_place is not None, "stored": stored(book_id),
+                    "chapter": mw.current_chapter_label.text(), "bars": bars[:],
+                    "chapters": [[c["time"], c["title"]] for c in p.chapter_list or []],
                     "loaded": mw.current_file == book, "eof": bool(p.eof_reached),
                     "counting": mw.session_recorder._session_segment_start is not None,
                     "bar": mw.progress_slider.value() / 1000 * (p.duration or 0),
@@ -3421,6 +3514,7 @@ def main():
         settle(3)
         log = [["open", state()]]
         for step in steps:
+            bars.clear()
             if step == "play":
                 QTest.mouseClick(mw.play_pause_button, Qt.LeftButton)
                 settle(4)
@@ -3449,12 +3543,24 @@ def main():
                 settle(2 if playing else 0)
             elif step == "undo":
                 mw._perform_undo()
+            elif step == "rew":
+                QTest.mouseClick(mw.rewind_button, Qt.LeftButton)
+            elif step == "fwd":
+                QTest.mouseClick(mw.forward_button, Qt.LeftButton)
+            elif step == "arrow":         # the Left key
+                QTest.keyClick(mw, Qt.Key_Left)
+            elif step == "expire":        # until the Undo offer is gone
+                wait_until(lambda: not mw.undo_overlay.isVisible(), 8)
             elif step.startswith("soon"):  # soon<%>u<ms>: click there, and Undo so soon after
                 x, ms = step[4:].split("u")
+                small, x = x.endswith("r"), x.rstrip("r")
                 bar = mw.progress_slider
                 QTest.mouseClick(bar, Qt.LeftButton, Qt.NoModifier,
                                  QPoint(round(bar.width() * int(x) / 100), bar.height() // 2))
                 settle(int(ms) / 1000)
+                if small:
+                    QTest.mouseClick(mw.rewind_button, Qt.LeftButton)
+                    settle(int(ms) / 1000)
                 mw._perform_undo()
                 settle(4)
             elif step == "right":         # a right click on the bar: go there and play
