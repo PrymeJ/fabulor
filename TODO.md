@@ -66,7 +66,8 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
   to its quota; all passed when run alone right after:
   - `test_realapp_open_recovery.py::test_a_book_relinked_in_time_opens_the_window_on_it` and
     `::test_a_scan_slower_than_the_limit_shows_the_carousel_then_restores`: over their time limits
-    (2.3s against 1.6s, 2.9s against 2.5s).
+    (2.3s against 1.6s, 2.9s against 2.5s). Both again on 2026-12-31 (2.6s and 2.9s), in a full run in three parts with
+    more real-window tests running beside it; both passed alone.
   - `test_watch_integration.py::test_a_flagged_book_coming_back_as_a_copy_waits_and_is_re_checked`: one
     book still in a dict that should have been empty. 3 of 3 passes alone. **Fails often, not only under
     load** (2026-12-30): 6 of 8 runs alone on `main` (`ef78b99`), and 1 of 3 alone on the branch.

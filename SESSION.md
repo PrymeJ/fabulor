@@ -1,6 +1,7 @@
 ## Session Summary — 2026-12-31 Session 2 — a file cut short keeps the book's place
 
-Branch `fix/short-file-keeps-position`, not merged. The "NEXT" entry of TODO.md; made-up books only. NOTES.md, 2026-12-31.
+Branch `fix/short-file-keeps-position`, merged as `26e9f93`. The "NEXT" entry of TODO.md; made-up books only. NOTES.md,
+2026-12-31. Pryme passed all six live checks (TESTING.md).
 
 - **A book whose file ends before its saved place** opens paused at that place with "Can't read this file." instead of
   at 0:00. The place stays stored, also after the scan accepts the shorter length and Fabulor is restarted.
@@ -15,6 +16,11 @@ Branch `fix/short-file-keeps-position`, not merged. The "NEXT" entry of TODO.md;
   now opens at its place with the banner, not at 100% with Restart. It stays finished.
 - **Tests:** `tests/test_realapp_cut_files.py` (real window; 16 of its 23 fail on the code before, the other 7 are healthy
   books and cases that were right already) and `tests/test_place_out_of_reach.py`.
+- **Full suite**, in three parallel parts, 23 minutes: 440 passed in one part; 96 passed, 1 skipped and 2 failed in another;
+  13 failed in the third. The 13 (`tests/test_restore_position_eof.py`) used a stand-in player without the new method;
+  with that corrected the whole third part passed (1903, 1 skipped, 7 minutes). The 2 are launch tests that went over
+  their time limits while other tests ran beside the suite; both passed alone (TODO.md, intermittent failures). The
+  suite wasn't run again after the merge: `main` had no other changes.
 - **Found on the way:** books at 0:00:00 under Progress in the Library (TODO.md).
 
 ## Session Summary — 2026-12-31 Session 1 — no seek target is left behind
