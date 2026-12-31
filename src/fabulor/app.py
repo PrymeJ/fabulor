@@ -6334,6 +6334,8 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         # Delegate undo seek logic to Player
         if self.player.undo_seek():
             # Not a seek: nothing else would save the place, and the click away has overwritten it.
+            if self.player.eof_reached:
+                self.unreadable_stopped()        # at the finished end: playback is over
             self._save_undone_place()
         self._forget_smart_rewind_if_silent()
         self._hide_undo_banner()

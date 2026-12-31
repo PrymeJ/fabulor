@@ -125,6 +125,20 @@ CASES = {
         (350, "rests"), (350, "stopped"), (350, "stopped"), (179.6, "plays")],
     "cut_half_in2_launch_play_soon5u500_play": [
         (350, "rests"), (350, "stopped"), (350, "stopped"), (350, "stopped")],
+    # Finished: Undo goes back to the end, without a seek or a second mark, and it stays there.
+    "cut_none_long_launch_done_atend_bar30_undo_reopen": [
+        (7183.6, "ended"), (2155, "rests"), (7183.6, "ended"), (7183.6, "ended")],
+    "cut_none_long_launch_done_atend_soon30u90_reopen": [
+        (7183.6, "ended"), (7183.6, "ended"), (7183.6, "ended")],
+    "cut_none_far2_launch_done_atend_soon30u90_reopen": [      # another file being opened
+        (598.6, "ended"), (598.6, "ended"), (598.6, "ended")],
+    "cut_none_far2_launch_done_atend_bar30_play_bar60_undo": [
+        (598.6, "ended"), (179.6, "rests"), (179.6, "plays"), (359, "plays"), (185, "plays")],
+    "cut_none_far2_launch_done_atend_bar30_undo_bar10_play": [
+        (598.6, "ended"), (179.6, "rests"), (598.6, "ended"), (59.9, "rests"), (59.9, "plays")],
+    "cut_none_long_launch_done_atend_right_undo_other_back": [  # a right click plays
+        (7183.6, "ended"), (6465, "plays"), (7183.6, "ended"), (7183.6, "gone"),
+        (7183.6, "ended")],
     # Healthy, playing and paused, in one file and across files, with and without a reload.
     "cut_none_far2_launch_play_soon58u90_bar58": [
         (50, "rests"), (50, "plays"), (55, "plays"), (347.2, "plays")],

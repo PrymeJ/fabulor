@@ -253,3 +253,29 @@ def test_only_a_seek_past_a_cut_lets_the_bars_move_before_it_lands(monkeypatch, 
     p._on_duration_change("duration", length)
     p.seek_async(110.0)
     assert p.is_seeking and p.seek_under_way is under_way
+
+
+@pytest.mark.parametrize("multi", [False, True])
+def test_undo_puts_a_finished_book_back_at_its_end_without_a_seek(monkeypatch, multi):
+    p = three_files(monkeypatch, at=2) if multi else player(180.0)
+    p.instance = _FakeMpv(path="2.mp3")
+    p._file_open, p._eof, p._logical_pos = True, True, 180.0
+    p.save_seek_position(180.0, 20.0, 3, threshold=0)
+    p.seek_async(20.0)
+    assert not p.eof_reached
+    asked = (list(p.instance.commands), list(p.instance.play_calls))
+    assert p.undo_seek() is True                     # 100 ms later: the seek is still under way
+    p._on_file_loaded(None)
+    p._on_time_pos_change("time-pos", 20.0)
+    assert (p.eof_reached, p.time_pos, p.is_seeking) == (True, 180.0, False)
+    assert (p.instance.commands, p.instance.play_calls) == asked and p.instance.pause is True
+
+
+def test_a_book_that_was_not_finished_gets_no_end_from_undo():
+    p = player(180.0)
+    p.instance = _FakeMpv(path="1.mp3")
+    p._logical_pos = 179.0
+    p.save_seek_position(179.0, 20.0, 3, threshold=0)
+    p.seek_async(20.0)
+    assert p.undo_seek() is False
+    assert not p.eof_reached and p.instance.commands[-1][1] == 20.0
