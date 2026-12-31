@@ -12,6 +12,8 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
 ### Worth fixing
 - [2026-12-31] **NEXT:** a varying-bitrate MP3 without a length header reads as much too short
 - [2026-12-31] Books at 0:00:00 in the Library still show a progress and stand under Progress
+- [2026-12-31] Single file: Undo after going back from a held place does nothing
+- [2026-12-31] Multi-file: the progress bar stays put after Undo to a place past a cut
 - [2026-12-30] A half-copied plain MP3 is marked finished where the copy ends
 
 
@@ -923,6 +925,10 @@ isolation.
   paused there with "Can't read this file.", although the file is fine, and Play can't go on from it; only going
   back into the first 47 s plays. Not looked into yet: how many real books are like this, and what counting the
   frames at a scan would cost.
+  The other way round (2026-12-31): a file with a quiet start reads as too long. A healthy 105 s file in a
+  multi-file book, stored as 417 s, that mpv takes for 118 s: playback stops where the sound ends, with "Can't
+  read this file.", instead of going on to the next file (`cut_vbrlo` in `tests/test_realapp_cut_files.py`
+  pins it as it is).
 
 - **[2026-12-31] Books at 0:00:00 in the Library still show a progress and stand under Progress.** The limit is one
   second of the book (`MIN_PROGRESS` in `ui/library.py`, `progress > 1.0` in `db.has_books_with_progress`), but the
@@ -930,11 +936,24 @@ isolation.
   like this. It doesn't need the seek-landing work: the limit should be one second of the time that is shown.
   Places: `BookDelegate._resolve_playback`, the Progress sort and filter, `_live_pos`, the database query.
 
+- **[2026-12-31] Single file: Undo after going back from a held place does nothing.** A half-copied MP3 opens held at
+  its saved place (80 s; it reads to 49.9 s). A click at 30 s ends the hold and offers Undo. Undo then asks for 80 s,
+  `seek_async` refuses it (within 2 s of mpv's end, or past it) and the book stays at 30 s. Either don't offer Undo
+  there, or have it hold the place again (`Player.hold_place`).
+
+- **[2026-12-31] Multi-file: the progress bar stays put after Undo to a place past a cut.** mpv 0.42 only. Saved at
+  550 s in a cut last file: click at 5%, then Undo. The position is right (9:10, kept, "Can't read this file." on
+  Play), but the bar stays at 5%: the seek never lands, and the bar waits for it (`is_seeking`). Not new.
+
 - **[2026-12-30] A half-copied plain MP3 is marked finished where the copy ends.** Same made-up file, saved at
   40 s: it plays to 49.7 s, then "Marked as finished.". A plain MP3 has no length in it, so to mpv this is a
   healthy shorter file and a real end. Files that are damaged rather than cut are not affected
   (`tests/test_realapp_unreadable.py`). Idea: at the end, compare with the stored length of a file the scan has
   marked as just shortened (`scanner.SHORTENED_MARK`).
+  - **Multi-file books too (2026-12-31).** Playing straight into the cut: in the last file the book is marked
+    finished, in an earlier one it goes on to the next file with no banner. Seeks past the cut are fixed
+    (`Player._sought`), this isn't: a healthy file whose stored length is too long looks the same there.
+  - It only matters before the scan accepts the shorter length. After that the cut end is the file's stored end.
 
 - **[2026-12-30] The scan banner: what's left.** The rest is fixed and merged (`1a4bfb7`, TODO_ARCHIVE.md).
   - **Not explained:** with Frosty on, one of three Full scan starts still had a 76 ms gap in the slide.

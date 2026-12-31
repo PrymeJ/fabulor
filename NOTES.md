@@ -1,3 +1,37 @@
+## 2026-12-31 — A seek past a cut file's end counted as landed, so the cut end was taken for the real one
+
+**Cause.** `_cut_before_the_seek` asked whether a seek was still under way. Two ways it wasn't any more, though the
+seek had never landed:
+- mpv 0.37 first reports the place asked for as its position: 151.6 in a file that ends at 100. The settle takes it
+  as landed. Every time (240 of 240, mpv alone); 0.42 never did (0 of 360).
+- A long seek in a file over 40 MB loads the file again (`_mp3_stop_and_load`), and `_on_file_loaded` clears the seek.
+  That one happens on 0.42 too.
+
+mpv then stood at the cut end with nothing under way: the last file marked the book finished, an earlier one went on
+to the next file and saved a place there. On 0.37, Play after a repair did nothing either, because the notice asked
+the same question.
+
+**Fix.** `Player._sought` is the last place asked for, whatever became of the seek. An end before it, in a file that
+reads as shorter than stored, isn't an end. The settle itself is unchanged.
+
+**Trap.** A healthy varying-bitrate file without a length header reads as much too short until it has been played
+(47 s for 131), and seeks past that do land. With a stored length that is too long, a seek to its last 2 s of sound
+would make its real end look like a cut. So `_sought` is dropped once a sample is past it; mpv's echo is exactly
+the place asked for, never past it.
+
+**Undo within about a second of the stop** (Pryme's live test, a big file; "sometimes worked and sometimes didn't").
+The place was right, but it stayed paused, with "Can't read this file." or with no banner. On the old code 12 of 14
+delays from 60 to 650 ms failed. Four faults, all in that second:
+- `UnreadableFileNotice` counts two or more ticks before the banner. It went on counting at the place Undo had gone
+  to, with mpv's answer about the place before. A question or an end now belongs to one place.
+- Nobody had pressed Pause, and nothing played on, because that was only done after the banner.
+  `Player.stopped_short` tells the notice of an end, also from `seek_async`: after a reload, that pause and mpv's own
+  at the cut can arrive as one event.
+- A long seek's reload pauses mpv while it still stands at the end it leaves. `_on_pause_test` took that for the
+  file's end and moved the index to the next file (1 run). It now ignores a pause during a reload.
+- After a reload the first samples could pull the position from the place asked for back to the cut
+  (`_at_a_cut_end` holds it). The first real-window tests for big files had even expected that number.
+
 ## 2026-12-31 — A file cut short before the saved place cost the book its place
 
 **Cause.** A plain MP3 without a length header reads as a healthy shorter file when it is cut. The restore asked for

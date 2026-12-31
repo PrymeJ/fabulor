@@ -47,6 +47,9 @@ class UnreadableFileNotice:
         self._unread = False         # the stored fingerprint says that a file couldn't be read
         self._ticks = 0
         self._question = None        # "is mpv at an end?", asked and not answered yet
+        self._asked_at = None        # where the position was then
+        self._end = None             # an end seen there, but not told about yet
+        self._end_book = None
         self._held = None            # the player's held place this notice has told about
         self._no_landing = False     # stopped by a seek that can't land in its file
 
@@ -76,7 +79,8 @@ class UnreadableFileNotice:
         book is opened again where it stopped, which shows the banner again if the file still
         can't be read."""
         p = self._player
-        if not (self.dead or p.held_place is not None or (self._no_landing and p.is_seeking)):
+        if not (self.dead or p.held_place is not None
+                or (self._no_landing and (p.is_seeking or p.seek_fell_short))):
             return False
         if p.held_place is None and self._host._current_book_id() != self._book_id:
             return False
@@ -114,8 +118,11 @@ class UnreadableFileNotice:
             self._held = held
             self._dead = False
             self._stop("the file ends before the saved place", self._host._wants_playing)
+        self._note_an_end()
         if self._stopped_at is not None:
             self._carry_on_after_a_skip()
+        elif self._end is not None and self._left(self._end):
+            self._carry_on_after_a_quick_skip()
         elif self._host._wants_playing and self._at_rest():
             self._look_for_a_stop(_STOPPED_TICKS)
         elif self._host._wants_playing and self._cannot_land():
@@ -134,10 +141,46 @@ class UnreadableFileNotice:
                 and self._host.audio_banner_text() is None:
             self._host.unreadable_show_banner(text)
 
+    def _spot(self):
+        return (self._player._current_vt_index, self._player.time_pos or 0.0)
+
+    def _left(self, spot):
+        index, pos = self._spot()
+        return index != spot[0] or abs(pos - spot[1]) > _MOVED_S
+
+    def _note_an_end(self):
+        """An end the player has reported, until it is told about, left, or Pause is pressed."""
+        p = self._player
+        end, p.stopped_short = p.stopped_short, None
+        book_id = self._host._current_book_id()
+        if end is not None:
+            self._end = end
+        elif self._end_book != book_id:
+            self._end = None
+        self._end_book = book_id
+        if not self._host._wants_playing or not p.pause:
+            self._end = None
+
+    def _carry_on_after_a_quick_skip(self):
+        """Undo, or a click, in the second between the sound stopping and the banner. The end was
+        counted on at the new place, which got the banner, or stayed silent without one."""
+        self._ticks = 0
+        if not self._at_rest() or self._player.sleep_fired:
+            return
+        at_end = self._mpv_at_end()
+        if at_end:
+            self._end = None                     # an end here too: counted from the next tick
+        elif at_end is False:
+            self._end = None
+            logger.warning(f"[UNREADABLE] skipped to {self._player.time_pos} before the banner; "
+                           f"playing on")
+            self._host._resume_playback()
+
     def _look_if_passed(self):
         p = self._player
         # Not p.settled: a target left behind by a seek once kept the text for good (2026-12-31).
-        if (p.is_seeking or p._is_vt_file_switch or p._pending_local_pos is not None
+        if (p.is_seeking or (self._no_landing and p.seek_fell_short)
+                or p._is_vt_file_switch or p._pending_local_pos is not None
                 or p._vt_restore_pending is not None or not p.position_known
                 or not self._host.unreadable_may_judge()):
             return
@@ -159,15 +202,15 @@ class UnreadableFileNotice:
                 or abs((p.time_pos or 0.0) - pos) > _MOVED_S)
 
     def _forget(self):
-        self._book_id = self._stopped_at = self._held = None
+        self._book_id = self._stopped_at = self._held = self._end = None
         self._dead = self._no_landing = False
         if self._due:
             self.dismissed()
 
     def _stop(self, why, playing):
         p = self._player
-        self._ticks, self._question = 0, None
-        self._no_landing = p.held_place is None and p.is_seeking
+        self._ticks, self._question, self._end = 0, None, None
+        self._no_landing = p.held_place is None and (p.is_seeking or p.seek_fell_short)
         if p.held_place is None:
             self._held = None
         self._book_id = self._host._current_book_id()
@@ -203,6 +246,7 @@ class UnreadableFileNotice:
         at_end = self._mpv_at_end()
         if at_end is not None:
             self._ticks = self._ticks + 1 if at_end else 0
+            self._end = self._spot() if at_end else None
         if self._ticks >= ticks:
             self._dead = False
             self._stop("mpv stopped before the file's end", True)
@@ -210,7 +254,10 @@ class UnreadableFileNotice:
     def _mpv_at_end(self):
         """mpv's own eof-reached, or None until it answers. Never waited for: mpv may be stuck
         opening its sound output, as after a change of file (Player.watch_output_open)."""
+        if self._question is not None and self._left(self._asked_at):
+            self._question = None                # its answer is about the place before
         if self._question is None:
+            self._asked_at = self._spot()
             self._question = self._player.instance.command_async(
                 "expand-text", "${=eof-reached}")
         if not self._question.done():

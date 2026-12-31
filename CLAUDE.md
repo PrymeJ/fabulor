@@ -593,6 +593,12 @@ open because mpv's length hasn't come. A restore that `seek_async` would refuse 
 the next save writes that over the place. Pinned by `tests/test_place_out_of_reach.py` and
 `tests/test_realapp_cut_files.py`.
 
+### Whether a file's end is real is asked of `Player._sought`, never of the seek state
+`_is_seeking`/`_seek_target` can say "landed" for a seek past a cut file's end: mpv 0.37 echoes the place asked for,
+and a big file is loaded again (added 2026-12-31). So every place in a multi-file book that sets `_seek_target` for a
+new seek sets `_sought` too, and only playback past it clears it (or a new book). Pinned by
+`tests/test_place_out_of_reach.py` and `tests/test_realapp_cut_files.py`.
+
 ### DO NOT let `_advance_or_finish`'s unpause clear a pause it didn't set
 `_advance_or_finish` (player.py, called only from `_on_pause_test`'s near-EOF probe and
 `_on_end_file`'s `reason_int == 0` EOF branch — confirmed no other caller, no UI/user-driven path

@@ -16,7 +16,8 @@ STOPPED = "Can't read this file."
 PASSED = "There was a file that couldn't be read."
 
 # After opening and after each step: the position, and "stopped" (paused, the banner), "plays",
-# "rests" (paused, no banner), "ended" (100%, Restart), "gone" (another book, this one's stored place).
+# "rests" (paused, no banner), "ended" (100%, Restart), "gone" (another book, this one's stored place),
+# "?" after it: asked for a place past a cut, where on mpv 0.42 the bar doesn't follow (TODO.md).
 # The position "saved" is the one stored at the step before.
 CASES = {
     # Healthy: nothing is held, whatever the place, and a finished book stays at its end.
@@ -61,6 +62,46 @@ CASES = {
         (170, "rests"), (170, "stopped"), (170, "stopped"), (170, "stopped")],
     "cut_half_last_launch_wait_reopen_play_mend": [
         (170, "rests"), (170, "stopped"), (170, "stopped"), (170, "stopped"), (170, "rests")],
+    # The same reached by a click or Undo, where mpv 0.37 reports the place asked for as its own.
+    "cut_half_far3_launch_play_bar92_hold_undo": [
+        (50, "rests"), (50, "plays"), (550.7, "stopped"), (550.7, "stopped"), (55, "plays")],
+    "cut_half_far3_launch_bar92_play_play_mend_play": [
+        (50, "rests"), (550.7, "rests?"), (550.7, "stopped"), (550.7, "stopped"),
+        (550.7, "rests"), (550.7, "plays")],
+    "cut_half_in3_launch_bar5_undo_play_hold": [
+        (550, "rests"), (29.9, "rests"), (550, "rests?"), (550, "stopped?"), (550, "stopped?")],
+    "cut_half_in2_launch_bar5_undo_play_hold": [
+        (350, "rests"), (29.9, "rests"), (350, "rests?"), (350, "stopped?"), (350, "stopped?")],
+    "cut_half_far2_launch_play_bar58_hold": [
+        (50, "rests"), (50, "plays"), (347.2, "stopped"), (347.2, "stopped")],
+    # Undo before the banner: it had started to count the end, and did so at the place gone back to.
+    "cut_half_far2_launch_play_soon58u100": [(50, "rests"), (50, "plays"), (55, "plays")],
+    "cut_half_far2_launch_play_soon58u500": [(50, "rests"), (50, "plays"), (55, "plays")],
+    "cut_half_far2_launch_play_soon58u1100": [(50, "rests"), (50, "plays"), (55, "plays")],
+    "cut_half_far3_launch_play_soon92u800": [(50, "rests"), (50, "plays"), (55, "plays")],
+    "cut_half_in2_launch_bar40_play_soon58u800": [
+        (350, "rests"), (239.4, "rests"), (239.4, "plays"), (244.5, "plays")],
+    "cut_half_big2_launch_play_bar40_soon60u300": [
+        (6500, "rests"), (6500, "plays"), (7183.6, "plays"), (7187, "plays")],
+    "cut_half_big2_launch_play_soon58u800": [
+        (6500, "rests"), (6500, "plays"), (6505, "plays")],
+    # Over 40 MB a long seek loads the file again, and lands on any mpv.
+    "cut_half_big3_launch_play_bar92_hold": [
+        (12500, "rests"), (12500, "plays"), (16522.2, "stopped"), (16522.2, "stopped")],
+    "cut_half_big2_launch_play_bar58_hold": [
+        (6500, "rests"), (6500, "plays"), (10416.2, "stopped"), (10416.2, "stopped")],
+    # Healthy, varying bitrate, no length header: mpv reads file 2 as much shorter than stored. A
+    # seek past what it reads plays, and where the sound ends the book goes on to file 3.
+    "cut_vbrhi_far2_launch_play_bar56_thru": [
+        (50, "rests"), (50, "plays"), (296.6, "plays"), (330.1, "plays")],
+    "cut_vbrhi_far2_launch_bar56_play_thru": [
+        (50, "rests"), (296.6, "rests"), (296.6, "plays"), (330.1, "plays")],
+    "cut_vbrfar_far2_launch_play_bar37_thru": [
+        (50, "rests"), (50, "plays"), (295.8, "plays"), (599.5, "plays")],
+    "cut_vbrfar_tail2_launch_play": [(328.7, "rests"), (599.5, "plays")],
+    # The same, but mpv takes it for longer than its sound: it stops there (TODO.md).
+    "cut_vbrlo_far2_launch_play_bar35_thru": [
+        (50, "rests"), (50, "plays"), (286.2, "plays"), (304.2, "stopped")],
     "cut_half_first_launch_play": [(170, "rests"), (170, "plays")],
     # Safe before as well.
     "cut_zeros_single_launch_play_other": [(None, "stopped"), (None, "stopped"), (80, "gone")],
@@ -101,7 +142,10 @@ def test_the_saved_place_survives(runs, scenario):
         assert s["loaded"] and s["events"] == finished, where
         if pos is not None:
             assert -0.7 <= s["pos"] - pos <= (7 if state == "plays" else 0.2), where
-            assert abs(s["bar"] - s["pos"]) < max(1.0, pos / 500), where
+            if not state.endswith("?"):
+                step_s = s["row_length"] / 1000
+                assert abs(s["bar"] - s["pos"]) < max(1.0, pos / 500, step_s), where
+        state = state.rstrip("?")
         assert s["eof"] is (state == "ended"), where
         assert s["paused"] is (state != "plays") and s["counting"] is (state == "plays"), where
         assert s["wants"] is (state == "plays"), where

@@ -693,6 +693,7 @@ class FakeMpv:
         self.sent = []
         self.path, self.pause, self.ao = "book.m4b", False, "pulse"
         self.chapter_list = []
+        self.duration = 100.0
         self.mpv_version_tuple = (0, 40, 0)
         self._event_thread = SimpleNamespace(is_alive=lambda: False)
 
