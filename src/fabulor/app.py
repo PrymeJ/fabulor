@@ -4747,7 +4747,8 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
                     if self.library_panel.isVisible():
                         self.library_panel.refresh()
                 self._paused_time = None
-                self.progress_slider.setValue(1000)
+                if not self.is_slider_dragging:      # else the bar blinks under the mouse
+                    self.progress_slider.setValue(1000)
                 # Force the percentage label alongside the slider — without this it can go
                 # stale at whatever transient value the live 200ms tick last computed right
                 # before is_eof flipped True (e.g. a near-zero pos sample during the book's
@@ -4776,7 +4777,8 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
                 # playback, unlike natural EOF (reached by playing forward, which
                 # already ticks the chapter slider to its end before EOF fires).
                 if self.player.chapter_list:
-                    self.chapter_progress_slider.setValue(1000)
+                    if not self.is_chapter_slider_dragging:
+                        self.chapter_progress_slider.setValue(1000)
                     last_chap = self.player.chapter_list[-1]
                     chap_dur = max(0.0, dur - last_chap.get('time', 0))
                     self.chap_elapsed_label.setText(self.player.format_time(chap_dur / speed))
@@ -5125,6 +5127,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
                 old_pos = self.player.time_pos or 0.0
                 new_pos = self.player.seek_within_chapter(self.chapter_progress_slider.value() / 1000)
                 if new_pos is None:
+                    self.is_chapter_slider_dragging = False
                     return
 
                 self._trigger_undo(old_pos, new_pos)

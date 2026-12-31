@@ -212,6 +212,34 @@ def main():
         mw._save_current_progress()
         out["clicked"] = stored(book)
 
+    elif scenario.startswith("end_press_"):
+        # end_press_<vt|single>: a bar held at a finished book's end. The tick kept writing 100%
+        # to it under the mouse (Pryme, 2026-12-31: "blinks").
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+        vt = scenario.endswith("_vt")
+        book = make_book("A - Book", 3 if vt else 1, 100 if vt else 300)
+        ScannerWorker(str(db.db_path)).run_scan()
+        save_position(book, db.get_book(book).duration - 0.5)
+        for name in ("progress_slider", "chapter_progress_slider")[:2 if vt else 1]:
+            if name == "progress_slider":
+                mw = start()
+            else:
+                mw.player.seek_async(200.0)
+                settle(0.6)
+                mw.player._eof = True               # finished again, for the second bar
+            settle(1.5)
+            bar, seen = getattr(mw, name), []
+            r = out[name] = {"finished": bool(mw.player.eof_reached), "at_end": bar.value()}
+            bar.valueChanged.connect(seen.append)
+            at = QPoint(int(bar.width() * 0.4), 5)
+            QTest.mousePress(bar, Qt.LeftButton, Qt.NoModifier, at)
+            settle(1.1)                             # five ticks
+            r["held"], r["label"] = seen[:], mw.progress_percentage_label.text()
+            QTest.mouseRelease(bar, Qt.LeftButton, Qt.NoModifier, at)
+            settle(1)
+            r["after"], r["finished_after"] = bar.value(), bool(mw.player.eof_reached)
+
     elif scenario.startswith("launch_fail_"):
         book = make_book("A - Book", 3, 100)
         ScannerWorker(str(db.db_path)).run_scan()
