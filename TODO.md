@@ -10,6 +10,9 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
 ## Summary index
 
 ### Worth fixing
+- [2026-12-31] **NEXT:** holding a skip in a big MP3 can hang the book for many seconds
+- [2027-01-01] A skip that is still running is taken for lost sound: "No sound. Press Play to retry."
+- [2026-12-31] Every skip in the second or later file of a book with big MP3 files loads the file again
 - [2026-12-31] **NEXT:** a varying-bitrate MP3 without a length header reads as much too short
 - [2026-12-31] Books at 0:00:00 in the Library still show a progress and stand under Progress
 - [2026-12-31] A right click on the progress bar can leave a long MP3 paused
@@ -925,6 +928,12 @@ isolation.
   times at byte 0, and decodes all of it up to the exact spot: over 12 s. The why of the landing isn't known. It doesn't take speed: with
   each skip waiting for the last one to land, single 10 s skips still took 7.6 s, 10 s and over 12 s. Seen in all five big files tried (78 MB to 1.5 GB).
   Idea, not tried: load the file again when a seek in place hasn't landed after some 0.3 s.
+
+- **[2027-01-01] A skip that is still running is taken for lost sound: "No sound. Press Play to retry.".** Separate from why the
+  skip is slow (the entry above): `FreezeDetector` in `audio_recovery.py` calls the output dead when the position stands still for
+  2 s, and doesn't ask whether a seek is running. It then reloads the output three times and shows the banner, though nothing is
+  wrong with the sound. Any slow seek can do this, so it is worth fixing even once that hang is gone. Mind that a real
+  lost output during a seek must still be found.
 
 - **[2026-12-31] Every skip in the second or later file of a book with big MP3 files loads the file again. Don't just fix the sum.**
   Pryme, "Test 9 - Big files": the total time keeps up, the chapter lags, stops and catches up. `seek_async` takes `_file_offset`

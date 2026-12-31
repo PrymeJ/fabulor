@@ -1,7 +1,8 @@
 ## Session Summary — 2026-12-31 Session 5 — a lost place at a book's opening, and a bar that blinked
 
-Branch `fix/undo-to-a-place-past-a-cut`, not merged. Both reported by Pryme while running Session 4's live checks, which all
-passed. Both were on `main` too. NOTES.md, 2026-12-31. Live checks: TESTING.md.
+Branch `fix/undo-to-a-place-past-a-cut`, merged 2027-01-01. Both reported by Pryme while running Session 4's live checks, which all
+passed. Both were on `main` too. NOTES.md, 2026-12-31. Live checks passed
+(TESTING.md).
 
 - **A healthy multi-file book could open at 0:00 and lose its place** ("Test 9 - Big files", 16616 s, at 20:11:16). The two threads
   that hand over the restore each waited for the other. Now they look and mark under one lock (`Player._restore_lock`), and
@@ -18,7 +19,7 @@ passed. Both were on `main` too. NOTES.md, 2026-12-31. Live checks: TESTING.md.
 
 ## Session Summary — 2026-12-31 Session 4 — Undo to a place past a cut, or to a finished book's end
 
-Branch `fix/undo-to-a-place-past-a-cut`, not merged. Made-up books only. NOTES.md, 2026-12-31. Live checks: TESTING.md.
+Branch `fix/undo-to-a-place-past-a-cut`, merged 2027-01-01. Made-up books only. NOTES.md, 2026-12-31. Live checks: TESTING.md.
 
 - **Single file, cut before the saved place:** Undo after a click away holds the old place again, with the banner, and
   saves it to the config and the database. Before, it did nothing, and the place was lost. Further seeks,

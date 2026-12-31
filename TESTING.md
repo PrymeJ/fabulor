@@ -1,14 +1,14 @@
-## A place kept at opening, and a bar that doesn't blink — 2026-12-31 Session 5
+## A place kept at opening, and a bar that doesn't blink — 2026-12-31 Session 5 — passed, Pryme, 2027-01-01
 
 For `fix/undo-to-a-place-past-a-cut`. No commands needed.
 
 **1. The bar at a finished end ("Test 1 - Healthy")**
-- [ ] Let it play to its end. The button says Restart. Press on the bar at about 50%, hold for two seconds, let go. The bar
+- [x] Let it play to its end. The button says Restart. Press on the bar at about 50%, hold for two seconds, let go. The bar
       stays at about 50% the whole time.
-- [ ] Click Undo. It is at 100%. Do the same on the chapter bar. It stays where you press.
+- [x] Click Undo. It is at 100%. Do the same on the chapter bar. It stays where you press.
 
 **2. The place at opening ("Test 9 - Big files")**
-- [ ] Click the bar at about 92%. Pick another book from the Library, then "Test 9 - Big files" again. It opens at about 92%.
+- [x] Click the bar at about 92%. Pick another book from the Library, then "Test 9 - Big files" again. It opens at about 92%.
       Do this five times. (The fault needs two things in the same millisecond, so this only shows that ordinary opening works.)
 
 ## Undo to a place past a cut, and to a finished end — 2026-12-31 Session 4 — passed, Pryme, 2026-12-31
