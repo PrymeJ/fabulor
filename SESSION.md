@@ -1,6 +1,7 @@
 ## Session Summary — 2027-01-01 Session 1 — a long skip back in a big MP3 no longer hangs
 
-Branch `fix/long-skips-back-in-big-mp3s`, not merged. Reported by Pryme ("Torpedo Juice"). NOTES.md, 2027-01-01. Live checks: TESTING.md.
+Branch `fix/long-skips-back-in-big-mp3s`, merged 2027-01-01. Reported by Pryme ("Torpedo Juice"). NOTES.md, 2027-01-01. Pryme passed all
+live checks (TESTING.md). The suite wasn't run again after the merge: `main` had no other changes.
 
 - **Holding Left in a big MP3** hung the book, then said "No sound." ffmpeg's list of places read was too small and got thinned out.
   mpv now gets a bigger limit for it, right after it is made. The constructor is unchanged.

@@ -930,8 +930,8 @@ isolation.
   Pryme, "Test 9 - Big files": the total time keeps up, the chapter lags, stops and catches up. `seek_async` takes `_file_offset`
   off `_cached_time_pos`, which is already the place within the file, so there a 5 s skip counts as a jump of hours, over the
   60 s limit. Since `89c9afb`. Taking that out stops the reloads, but puts these skips on mpv's seek in place: on 2026-12-31 that book's last file then
-  hung for 7 and 11 s in held skips, and a single paced skip took 11 s. A reload took 0.1-0.35 s in that file. That hang is fixed on
-  `fix/long-skips-back-in-big-mp3s` (NOTES.md, 2027-01-01), so this can be done next, as its own step.
+  hung for 7 and 11 s in held skips, and a single paced skip took 11 s. A reload took 0.1-0.35 s in that file. That hang is
+  fixed (NOTES.md, 2027-01-01), so this is next, as its own step.
   (A first measurement said 50 ms at worst: it never went far from where the file was opened.)
 
 - **[2026-12-31] NEXT: a varying-bitrate MP3 without a length header reads as much too short.** Such a file (VBR, no

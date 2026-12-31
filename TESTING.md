@@ -1,11 +1,11 @@
-## A long skip back in a big MP3 — 2027-01-01 Session 1
+## A long skip back in a big MP3 — 2027-01-01 Session 1 — passed, Pryme, 2027-01-01
 
 For `fix/long-skips-back-in-big-mp3s`. No commands needed.
 
-- [ ] Open "Torpedo Juice" near its end and play it at 2x. Hold Left for about 12 seconds, let go. The sound is back at once. Do this four
+- [x] Open "Torpedo Juice" near its end and play it at 2x. Hold Left for about 12 seconds, let go. The sound is back at once. Do this four
       times in a row. "No sound." never comes.
-- [ ] Click the bar at about 30%. It plays from there after a few seconds, as before.
-- [ ] Hold Left for a while in an M4B and in a book of many files. Nothing is different from before.
+- [x] Click the bar at about 30%. It plays from there after a few seconds, as before.
+- [x] Hold Left for a while in an M4B and in a book of many files. Nothing is different from before.
 
 ## A place kept at opening, and a bar that doesn't blink — 2026-12-31 Session 5 — passed, Pryme, 2027-01-01
 
