@@ -918,17 +918,20 @@ isolation.
 
 ## Pending
 
-- **[2026-12-31] NEXT: every skip in the second or later file of a book with big MP3 files loads the file again.**
-  Pryme, "Test 9 - Big files": tapping or holding a skip, the total time keeps up, but the chapter lags, stops and catches up. `seek_async`
-  loads the file again for a jump of over 60 s in a file over 40 MB. In a multi-file book it takes `_file_offset` off
-  `_cached_time_pos`, which is already the place within the file, so in every file but the first a 5 s skip counts as a jump of
-  hours. While the file reloads, the chapter line isn't updated: about 0.9 s without an update in the log (20:18:53).
-  Since `89c9afb`. Measured with files of 2750 s: no reload in 22 taps in the first file, 24 in 24 taps in each of the others.
-  With the subtraction gone: none in 22 in all three files. Reloading for long jumps is deliberate and stays. mpv alone, a 5 s
-  seek in place took 1-8 ms anywhere in the file, a reload 35-349 ms, slower further in (that book's last file, and two
-  90-minute varying-bitrate files with and without a length header; files likely in memory).
-  One line, but seek code: on its own branch, needs VT and Undo first, the full suite, and
-  a test that a real long jump there still reloads.
+- **[2026-12-31] NEXT: holding a skip in a big MP3 can hang the book for many seconds, then "No sound. Press Play to retry.".**
+  Pryme, "Torpedo Juice" (one MP3, 1.5 GB, 2x), Left held for 9 and 12 s, twice. Nothing is wrong with the sound: mpv's seek is still
+  running. `AudioRecovery` takes the standing position for a dead output. Reproduced with mpv 0.42 alone (`ao=null` too), so no
+  branch caused it. After some 10 to 60 minutes of skipping back, mpv's in-place seek lands ever further before the target, at
+  times at byte 0, and decodes all of it up to the exact spot: over 12 s. The why of the landing isn't known. It doesn't take speed: with
+  each skip waiting for the last one to land, single 10 s skips still took 7.6 s, 10 s and over 12 s. Seen in all five big files tried (78 MB to 1.5 GB).
+  Idea, not tried: load the file again when a seek in place hasn't landed after some 0.3 s.
+
+- **[2026-12-31] Every skip in the second or later file of a book with big MP3 files loads the file again. Don't just fix the sum.**
+  Pryme, "Test 9 - Big files": the total time keeps up, the chapter lags, stops and catches up. `seek_async` takes `_file_offset`
+  off `_cached_time_pos`, which is already the place within the file, so there a 5 s skip counts as a jump of hours, over the
+  60 s limit. Since `89c9afb`. Taking that out stops the reloads, but puts these skips on the seek in place of the entry above: that book's last file then
+  hung for 7 and 11 s in held skips, and a single paced skip took 11 s. A reload took 0.1-0.35 s in that file. So this waits for the entry above.
+  (A first measurement said 50 ms at worst: it never went far from where the file was opened.)
 
 - **[2026-12-31] NEXT: a varying-bitrate MP3 without a length header reads as much too short.** Such a file (VBR, no
   Xing header) states no length, so mpv works it out from the first frames. A healthy made-up one of 130 s reads as

@@ -9,7 +9,8 @@ passed. Both were on `main` too. NOTES.md, 2026-12-31. Live checks: TESTING.md.
 - **The bar blinked when clicked at a finished book's end.** The tick wrote 100% to it under the mouse. The progress bar and
   the chapter bar are now left alone while held.
 - **Skipping in "Test 9 - Big files": the chapter lags.** Cause found, not fixed: every skip in its second and third
-  files loads the file again (TODO.md, NEXT).
+  files loads the file again. The one-line fix is unsafe: it would bring in the hang below (TODO.md).
+- **Holding a skip in a big MP3 can hang the book,** then "No sound." (Pryme, "Torpedo Juice"). mpv's own seek; not fixed (TODO.md, NEXT).
 - **Tests:** `tests/test_realapp_restore_and_hold.py` (4) and one in `tests/test_vt_restore_race.py`; all five fail on the code before.
 - **Full suite,** on `4bdcbf0` (the final code): 2517 passed, 2 skipped, 1 failed, in three lanes, 36 minutes. The failure is a
   known occasional one (`test_a_single_mp3_restored_past_60s_comes_back_playing_at_the_target`, TODO.md); alone it passed 3 of 3, and
