@@ -112,10 +112,23 @@ CASES = {
         (6000, "plays")],
     "cut_half_long_launch_play_soon30u900_bar20": [        # it plays, or is about to
         (6000, "stopped"), (6000, "stopped"), (6000, "stopped"), (1436.7, "plays")],
-    # After another click Undo means the place before that one; nor is the held one kept
-    # once the offer is gone, or in another book.
+    # Further seeks while Undo is offered don't change where it goes, as in a healthy book.
+    "cut_half_long_launch_bar30_rew_undo_close": [
+        (6000, "stopped"), (2155, "passed"), (2150, "passed"), (6000, "stopped"),
+        (6000, "closed")],
+    "cut_half_long_launch_bar30_fwd_arrow_undo": [
+        (6000, "stopped"), (2155, "passed"), (2160, "passed"), (2155, "passed"),
+        (6000, "stopped")],
+    "cut_half_long_launch_play_soon30ru600": [
+        (6000, "stopped"), (6000, "stopped"), (6000, "stopped")],
     "cut_half_long_launch_bar30_bar10_undo": [
-        (6000, "stopped"), (2155, "passed"), (359.2, "passed"), (2155, "passed")],
+        (6000, "stopped"), (2155, "passed"), (359.2, "passed"), (6000, "stopped")],
+    "cut_none_long_launch_bar30_rew_undo": [
+        (6000, "rests"), (2155, "rests"), (2150, "rests"), (6000, "rests")],
+    # A new offer replaces it; nor is it kept once the offer is gone, or in another book.
+    "cut_half_long_launch_bar30_expire_bar10_undo": [
+        (6000, "stopped"), (2155, "passed"), (2155, "passed"), (359.2, "passed"),
+        (2155, "passed")],
     "cut_half_long_launch_bar30_expire_undo": [
         (6000, "stopped"), (2155, "passed"), (2155, "passed"), (2155, "passed")],
     "cut_half_long_launch_bar30_other_undo": [

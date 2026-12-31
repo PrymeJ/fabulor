@@ -3307,7 +3307,8 @@ def main():
         #   steps before opening: done (finished once), atend (saved at the end), late (mpv's
         #        length comes 1 s late). After: play, other and back (pick from the Library), bar30 (a
         #        click at 30%), undo, expire (the Undo offer goes), right (a right click at 90%), sleep (arm the timer), next, mend,
-        #        soon58u350 (a click at 58%, Undo 350 ms later), hold (3 s), thru (until the next file plays), wait (the quiet time is over), reopen (close and start the app), end (wait for a
+        #        soon58u350 (a click at 58%, Undo 350 ms later; soon58ru350: 5 s back in between), rew, fwd,
+        #        arrow (5 s back, on, back by the Left key), hold (3 s), thru (until the next file plays), wait (the quiet time is over), reopen (close and start the app), end (wait for a
         #        finished mark), close
         import subprocess
         import threading
@@ -3463,14 +3464,24 @@ def main():
                 settle(2 if playing else 0)
             elif step == "undo":
                 mw._perform_undo()
+            elif step == "rew":
+                QTest.mouseClick(mw.rewind_button, Qt.LeftButton)
+            elif step == "fwd":
+                QTest.mouseClick(mw.forward_button, Qt.LeftButton)
+            elif step == "arrow":         # the Left key
+                QTest.keyClick(mw, Qt.Key_Left)
             elif step == "expire":        # until the Undo offer is gone
                 wait_until(lambda: not mw.undo_overlay.isVisible(), 8)
             elif step.startswith("soon"):  # soon<%>u<ms>: click there, and Undo so soon after
                 x, ms = step[4:].split("u")
+                small, x = x.endswith("r"), x.rstrip("r")
                 bar = mw.progress_slider
                 QTest.mouseClick(bar, Qt.LeftButton, Qt.NoModifier,
                                  QPoint(round(bar.width() * int(x) / 100), bar.height() // 2))
                 settle(int(ms) / 1000)
+                if small:
+                    QTest.mouseClick(mw.rewind_button, Qt.LeftButton)
+                    settle(int(ms) / 1000)
                 mw._perform_undo()
                 settle(4)
             elif step == "right":         # a right click on the bar: go there and play

@@ -229,12 +229,22 @@ def test_undo_is_a_plain_seek_once_the_place_reads():
     assert p.held_place is None and p._seek_target == 80.0
 
 
-def test_the_place_is_dropped_by_another_seek_the_offers_end_and_another_book():
+@pytest.mark.parametrize("save_first", [True, False])        # the bar, and the skip buttons
+def test_a_small_seek_leaves_the_held_place_undos_target(save_first):
     p = left_a_held_place()
-    p.seek_async(49.0)                                       # refused: nothing has moved
-    assert p._left_place is not None
-    p.save_seek_position(30.0, 20.0, 3, threshold=0)
+    if save_first:
+        p.save_seek_position(30.0, 20.0, 3, threshold=0)
     p.seek_async(20.0)
+    if not save_first:
+        p.save_seek_position(30.0, 20.0, 3, threshold=0)
+    assert p.undo_seek() is True and p.held_place == (80.0, 100.0)
+
+
+def test_the_place_is_dropped_by_a_new_target_the_offers_end_and_another_book():
+    p = left_a_held_place()
+    p._last_undo_click_time -= 10                            # the window is over
+    p.seek_async(20.0)
+    p.save_seek_position(30.0, 20.0, 3, threshold=0)
     assert p._left_place is None
     p.undo_seek()
     assert (p.held_place, p.time_pos) == (None, 30.0), "back to where the second seek began"

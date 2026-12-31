@@ -256,7 +256,8 @@ class Player(QObject):
         # (hold_place). None in every other book.
         self._held_place: tuple | None = None
         # The held place the last seek left: Undo holds it again (undo_seek), since a seek there
-        # would be refused. Dropped by any later seek, another book, and the end of the Undo offer.
+        # would be refused. It lives as long as it is Undo's target: until a new Undo target replaces
+        # it, the offer ends, or another book. A later seek alone doesn't drop it.
         self._left_place: tuple | None = None
         # The position at a finished book's end that a seek left, for the same reason: mpv hangs in a
         # file's last 2 s, so Undo stands there again without a seek.
@@ -1677,11 +1678,6 @@ class Player(QObject):
                 self._logical_pos = self._held_place[0]
                 return
             self._left_place, self._held_place = self._held_place, None
-        elif self._left_place is not None and self._reaches(pos):
-            # Another seek since: Undo no longer means the held place, but where this one began.
-            if self._undo_pos == self._left_place[0]:
-                self._undo_pos = self.time_pos
-            self._left_place = None
         if self._eof:
             self._left_end = self.time_pos
         if self._silent:
@@ -2280,6 +2276,8 @@ class Player(QObject):
             # Spree just starting (or the prior one expired) — this seek's own
             # start position becomes the new anchor, captured unconditionally.
             self._undo_pos = old_pos
+            if self._left_place is not None and self._left_place[0] != old_pos:
+                self._left_place = None
         self._last_undo_click_time = now
         return abs(new_pos - self._undo_pos) > threshold
 
