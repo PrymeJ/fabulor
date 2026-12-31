@@ -91,6 +91,13 @@ _MP3_SEEK_THRESHOLD: float = 60.0  # long seeks on single VBR MP3 use stop-and-l
 _OUT_OF_REACH_S: float = 2.0       # the scanner and mpv measure one file this differently at most
 _VT_MP3_SIZE_THRESHOLD: int = 40 * 1024 * 1024  # 40 MB — VT files above this use stop-and-load
 
+# ffmpeg seeks in an MP3 (any file without its own index) to the nearest place it remembers
+# having read, and decodes from there. By default it remembers 1 MB of places, 19 minutes of
+# audio, and when that is full it throws away every second one. So after a lot of skipping back
+# in a big file a 10 s skip could take over a minute, and looked like lost sound. This is a
+# limit, not an amount: about 30 MB for an MP3 of 10 hours. NOTES.md, 2027-01-01.
+_SEEK_INDEX_BYTES: int = 256 * 1024 * 1024
+
 # _logical_pos delta-accumulation: sample-to-sample GLOBAL-position delta above which a
 # raw time-pos sample is treated as a discontinuity (VT file-switch, or a rapid-seek jump
 # that landed outside the is_seeking window) rather than continuous playback — on such a
@@ -293,6 +300,8 @@ class Player(QObject):
                 vo='null', ao='pulse', vid=False, ytdl=False, keep_open='always',
                 audio_client_name='fabulor'
             )
+            # Before the first file: it is read when a file is opened.
+            self.instance['demuxer-lavf-o'] = f'indexmem={_SEEK_INDEX_BYTES}'
             self.instance.observe_property('chapter', self._on_chapter_change)
             self.instance.observe_property('pause', self._on_pause_test)  # ADD
             self.instance.observe_property('time-pos', self._on_time_pos_change)
