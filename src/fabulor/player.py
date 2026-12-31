@@ -259,6 +259,9 @@ class Player(QObject):
         # it. Not _seek_target: that is cleared as "landed" too early for a place past a cut
         # file's end (_cut_before_the_seek).
         self._sought: float | None = None
+        # (file index, place) where mpv last stopped at a cut end, for UnreadableFileNotice, which
+        # takes it: a skip away may come before it has looked. Nobody pressed Pause then.
+        self.stopped_short: tuple | None = None
         self.restore_unchecked = None       # the book restored before mpv knew its length
 
     @staticmethod
@@ -401,6 +404,8 @@ class Player(QObject):
             global_value = value + (self._file_offset or 0)
             if settled_this_call:
                 pass                                       # settle branch owns _logical_pos this call
+            elif self._at_a_cut_end(value, global_value):
+                self._just_settled = False                 # the place asked for stands
             elif self._logical_pos is None or self._last_raw_global is None:
                 self._logical_pos = global_value          # first sample / post-reset — resync
             elif self._just_settled:
@@ -726,6 +731,15 @@ class Player(QObject):
         return bool(length and entry['duration'] - length > _OUT_OF_REACH_S
                     and length - (sought - entry['cumulative_start']) < 2.0)
 
+    def _at_a_cut_end(self, value, global_value):
+        """This sample is where a cut file ends, not where the last seek pointed (past it). It
+        would pull the position back there. mpv's length can come just after the sample."""
+        if (self._virtual_timeline is None or self._sought is None
+                or self._sought - global_value <= _LOGICAL_POS_RESYNC_THRESHOLD):
+            return False
+        length = self._cached_duration
+        return length is None or (length - value < 2.0 and self._ends_before_sought(length))
+
     @property
     def seek_fell_short(self):
         """_cut_before_the_seek for the main thread: it doesn't ask mpv, which may not answer."""
@@ -741,6 +755,7 @@ class Player(QObject):
         if self._cut_before_the_seek():
             logger.warning(f"[OUT-OF-REACH] file {self._current_vt_index} ends before "
                            f"{self._sought}: not its real end")
+            self.stopped_short = (self._current_vt_index, self._sought)
             return
         if self._virtual_timeline is not None:
             next_idx = self._current_vt_index + 1
@@ -766,7 +781,7 @@ class Player(QObject):
     def _on_pause_test(self, name, value):
         self._cached_pause = value
         if value and not self._silent and self._held_place is None:   # those aren't a file's end
-            if self._is_vt_file_switch:
+            if self._is_vt_file_switch or self._mp3_seek_reload_pending:
                 return  # transient pause during file load — ignore
             pos = self.instance.time_pos
             dur = self.instance.duration
@@ -915,6 +930,7 @@ class Player(QObject):
         self._reopening, self._reopen_pos = False, None
         self._was_loaded = False
         self._kept_duration = self._held_place = self.restore_unchecked = self._sought = None
+        self.stopped_short = None
         # Is there an output? Asked now, off the main thread: the panel's slide-out leaves
         # plenty of time for the answer (5-15 ms).
         self._output_check = OutputCheck()
@@ -1659,6 +1675,10 @@ class Player(QObject):
             if self._seek_target is None:
                 self._seek_from = self.time_pos
             pos = self._vt_keep_off_file_ends(pos)
+            if self.seek_fell_short:
+                # Leaving a cut end. mpv may not have reported its stop there: right after a
+                # reload that pause and the reload's own can arrive as one.
+                self.stopped_short = (self._current_vt_index, self._sought)
             target_idx = self._resolve_vt_index(pos)
             target_file = self._virtual_timeline[target_idx]
             local_pos = pos - target_file['cumulative_start']

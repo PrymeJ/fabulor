@@ -74,11 +74,22 @@ CASES = {
         (350, "rests"), (29.9, "rests"), (350, "rests?"), (350, "stopped?"), (350, "stopped?")],
     "cut_half_far2_launch_play_bar58_hold": [
         (50, "rests"), (50, "plays"), (347.2, "stopped"), (347.2, "stopped")],
+    # Undo before the banner: it had started to count the end, and did so at the place gone back to.
+    "cut_half_far2_launch_play_soon58u100": [(50, "rests"), (50, "plays"), (55, "plays")],
+    "cut_half_far2_launch_play_soon58u500": [(50, "rests"), (50, "plays"), (55, "plays")],
+    "cut_half_far2_launch_play_soon58u1100": [(50, "rests"), (50, "plays"), (55, "plays")],
+    "cut_half_far3_launch_play_soon92u800": [(50, "rests"), (50, "plays"), (55, "plays")],
+    "cut_half_in2_launch_bar40_play_soon58u800": [
+        (350, "rests"), (239.4, "rests"), (239.4, "plays"), (244.5, "plays")],
+    "cut_half_big2_launch_play_bar40_soon60u300": [
+        (6500, "rests"), (6500, "plays"), (7183.6, "plays"), (6505, "plays")],
+    "cut_half_big2_launch_play_soon58u800": [
+        (6500, "rests"), (6500, "plays"), (6505, "plays")],
     # Over 40 MB a long seek loads the file again, and lands on any mpv.
     "cut_half_big3_launch_play_bar92_hold": [
-        (12500, "rests"), (12500, "plays"), (14972.7, "stopped"), (14972.7, "stopped")],
+        (12500, "rests"), (12500, "plays"), (16522.2, "stopped"), (16522.2, "stopped")],
     "cut_half_big2_launch_play_bar58_hold": [
-        (6500, "rests"), (6500, "plays"), (8986.4, "stopped"), (8986.4, "stopped")],
+        (6500, "rests"), (6500, "plays"), (10416.2, "stopped"), (10416.2, "stopped")],
     # Healthy, varying bitrate, no length header: mpv reads file 2 as much shorter than stored. A
     # seek past what it reads plays, and where the sound ends the book goes on to file 3.
     "cut_vbrhi_far2_launch_play_bar56_thru": [

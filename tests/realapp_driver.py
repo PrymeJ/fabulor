@@ -3307,7 +3307,7 @@ def main():
         #   steps before opening: done (finished once), atend (saved at the end), late (mpv's
         #        length comes 1 s late). After: play, other and back (pick from the Library), bar30 (a
         #        click at 30%), undo, right (a right click at 90%), sleep (arm the timer), next, mend,
-        #        hold (3 s), thru (until the next file plays), wait (the quiet time is over), reopen (close and start the app), end (wait for a
+        #        soon58u350 (a click at 58%, Undo 350 ms later), hold (3 s), thru (until the next file plays), wait (the quiet time is over), reopen (close and start the app), end (wait for a
         #        finished mark), close
         import subprocess
         import threading
@@ -3449,6 +3449,14 @@ def main():
                 settle(2 if playing else 0)
             elif step == "undo":
                 mw._perform_undo()
+            elif step.startswith("soon"):  # soon<%>u<ms>: click there, and Undo so soon after
+                x, ms = step[4:].split("u")
+                bar = mw.progress_slider
+                QTest.mouseClick(bar, Qt.LeftButton, Qt.NoModifier,
+                                 QPoint(round(bar.width() * int(x) / 100), bar.height() // 2))
+                settle(int(ms) / 1000)
+                mw._perform_undo()
+                settle(4)
             elif step == "right":         # a right click on the bar: go there and play
                 mw._on_slider_right_clicked(0.9)
                 settle(2)
