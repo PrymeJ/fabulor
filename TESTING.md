@@ -7,6 +7,8 @@ For `fix/undo-to-a-place-past-a-cut`. Test books in `/mnt/DriveD/Audiobooks from
 - [ ] Play it from about three quarters, then Pause. Close Fabulor. Run `damage 8`. Start Fabulor. It stands there, paused:
       "Can't read this file."
 - [ ] Click the bar at about 10%. Click Undo. It is back at the old place, paused, same banner.
+- [ ] Click the bar at about 10%. While Undo is showing, click the short skip-back button once. Click Undo. It is back at the
+      old place again.
 - [ ] Close Fabulor. Start it. It opens at the old place.
 - [ ] Run `repair 8`. The banner goes. Press Play. It plays from there.
 

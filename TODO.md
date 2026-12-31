@@ -12,6 +12,7 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
 ### Worth fixing
 - [2026-12-31] **NEXT:** a varying-bitrate MP3 without a length header reads as much too short
 - [2026-12-31] Books at 0:00:00 in the Library still show a progress and stand under Progress
+- [2026-12-31] A right click on the progress bar can leave a long MP3 paused
 - [2026-12-30] A half-copied plain MP3 is marked finished where the copy ends
 
 
@@ -933,6 +934,14 @@ isolation.
   Library shows the time at the playback speed: at 2.1x, 1.04 s and 1.35 s both read 0:00:00. Three real books are
   like this. It doesn't need the seek-landing work: the limit should be one second of the time that is shown.
   Places: `BookDelegate._resolve_playback`, the Progress sort and filter, `_live_pos`, the database query.
+
+- **[2026-12-31] A right click on the progress bar can leave a long MP3 paused.** It should go there and play. Healthy
+  books, and on `main` too. Failed in a test run on mpv 0.37 (`cut_none_long_launch_done_atend_right_undo_other_back`, a
+  finished book at its end), twice, the second time under load; not in 16 runs of just that step. It is a race: a seek of over 60 s loads the
+  file again (`_mp3_stop_and_load`), and `_on_slider_right_clicked` unpauses at once. If the reload finishes after
+  that, `_on_file_loaded` puts back the pause from before the click (`_mp3_seek_was_playing`). With `_on_file_loaded` held
+  up by 0.5 s it stays paused every time (8 of 8, mpv 0.42), also in a book that isn't finished. The session counts
+  listening meanwhile. Likely the same in multi-file books with files over 40 MB, which reload too (not tried).
 
 - **[2026-12-30] A half-copied plain MP3 is marked finished where the copy ends.** Same made-up file, saved at
   40 s: it plays to 49.7 s, then "Marked as finished.". A plain MP3 has no length in it, so to mpv this is a

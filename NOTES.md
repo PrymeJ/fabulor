@@ -6,9 +6,8 @@ Now a seek that leaves either remembers it, and `undo_seek` stands there again (
 paused wherever it is, nothing asked of it.
 - **Within 100 ms of the click** a reload or another file is still opening. `_stand` clears what
   `_on_file_loaded` would act on: `_seek_target`, `_pending_local_pos`, and `_mp3_seek_was_playing`, which would unpause.
-- **A later seek drops the held place** (Pryme), also within Undo's 3 s window, where the anchor would still be the held
-  place, and Undo would do nothing again. The anchor moves to where that later seek began. A finished book's end is
-  different: it stays the spree's start, as in any other spree.
+- **A later seek doesn't drop the held place.** It did at first, with the anchor moved to where that seek began: a 5 s skip
+  after the click away then lost the place. It is kept for as long as it is Undo's target, like a finished book's end.
 
 **The bar.** It waits for `is_seeking`, and a seek past a cut never settles on mpv 0.42. `Player.seek_under_way` leaves
 such a seek out. The position is the place asked for all along, so the bar can't show anything else. The chapter name
