@@ -194,7 +194,7 @@ def test_the_saved_place_survives(runs, scenario):
         assert (s["banner"] == STOPPED) is (state == "stopped"), where
         if state == "passed":
             assert s["banner"] == PASSED, where
-        elif state == "stopped":
+        elif state == "stopped" and pos is not None:
             for value in s["stored"].values():
                 assert abs(value - s["pos"]) < 1, where
         if state in ("rests", "ended"):

@@ -4983,8 +4983,8 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
             f"_sync_chapter_ui: syncing to chapter={curr_chap} pos={pos} "
             f"prev_ui_row={self.chapter_list_widget.currentRow()}"
         )
-        if self.player.seek_fell_short:
-            # No sample will name this chapter: mpv stands at the cut. Once only: it also selects
+        if self.player.stands_elsewhere:
+            # No sample will name this chapter. Once only: it also selects
             # the row in an open chapter list.
             title = chap_list[curr_chap].get('title') or f"Chapter {curr_chap + 1}"
             if self.current_chapter_label.text() != title:
@@ -5566,8 +5566,8 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         # causing visible VU-meter oscillation between chapter names. The final
         # time_pos event that settles the seek clears _is_seeking and fires one
         # clean chapter_changed with the correct index.
-        if self.player.seek_fell_short:
-            # mpv's samples name the chapter where the cut file ends, not the place asked for.
+        if self.player.stands_elsewhere:
+            # mpv's samples name the chapter where it stands, not the book's place.
             chaps, pos = self.player.chapter_list or [], self.player.time_pos or 0.0
             index = max((i for i, c in enumerate(chaps)
                          if c.get('time', 0) <= pos + _CHAPTER_WALK_TOLERANCE), default=0)

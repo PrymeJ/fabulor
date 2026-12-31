@@ -753,6 +753,12 @@ class Player(QObject):
         return self._is_seeking and not self.seek_fell_short
 
     @property
+    def stands_elsewhere(self):
+        """mpv isn't at time_pos and won't get there, so its samples say nothing about the book's
+        place: that is past a cut."""
+        return self._held_place is not None or self.seek_fell_short
+
+    @property
     def seek_fell_short(self):
         """_cut_before_the_seek for the main thread: it doesn't ask mpv, which may not answer."""
         return (self._pending_local_pos is None and not self._is_vt_file_switch
