@@ -56,15 +56,81 @@ def test_a_held_place_stands_until_a_seek_that_can_land():
     assert (p.time_pos, p.duration, p.held_place) == (30.0, 50.0, None) and p.is_seeking
 
 
+def three_files(monkeypatch, stored=60.0, at=0, size=1000):
+    monkeypatch.setattr("os.path.exists", lambda path: True)
+    monkeypatch.setattr("os.path.getsize", lambda path: size)
+    p = player()
+    p._virtual_timeline = [{"file_path": f"{n}.mp3", "cumulative_start": n * stored,
+                            "duration": stored} for n in range(3)]
+    p._book_duration = 3 * stored
+    p._current_vt_index, p._file_offset = at, at * stored
+    p.instance = _FakeMpv(path=f"{at}.mp3")
+    p._file_open, p._chapter_list = True, []
+    return p
+
+
+def ends(p, length, at):
+    """mpv stands at the end of the open file, paused."""
+    p.instance.duration, p.instance.pause = length, True
+    p._on_duration_change("duration", length)
+    p._on_time_pos_change("time-pos", at)
+    p._advance_or_finish()
+
+
 @pytest.mark.parametrize("length, target, goes_on", [(30.0, 110.0, False), (30.0, 80.0, True),
                                                      (60.0, 110.0, True), (59.0, 118.5, True)])
-def test_only_a_cut_file_with_the_seek_past_its_end_is_no_end(length, target, goes_on):
-    p = player()
-    p._virtual_timeline = [{"file_path": f"{n}.mp3", "cumulative_start": n * 60.0,
-                            "duration": 60.0} for n in range(3)]
-    p._current_vt_index, p._file_offset = 1, 60.0
-    p.instance = _FakeMpv(path="1.mp3")
-    p.instance.duration, p.instance.pause = length, True
-    p._is_seeking, p._seek_target = True, target
-    p._advance_or_finish()
+@pytest.mark.parametrize("echo", [False, True])
+def test_only_a_cut_file_with_the_seek_past_its_end_is_no_end(monkeypatch, echo, length, target,
+                                                              goes_on):
+    """echo: mpv 0.37 first reports the place asked for as its position, so the seek settles."""
+    p = three_files(monkeypatch, at=1)
+    p._sought = p._seek_target = target
+    p._is_seeking = True
+    if echo:
+        p._on_time_pos_change("time-pos", target - 60.0)
+        assert not p.is_seeking
+    ends(p, length, length)
     assert (p._current_vt_index == 2) is goes_on
+    assert p.seek_fell_short is not goes_on
+
+
+@pytest.mark.parametrize("target, index", [(110.0, 1), (170.0, 2)])
+def test_a_seek_from_another_file_past_a_cut_settles_on_the_echo(monkeypatch, target, index):
+    p = three_files(monkeypatch)
+    p.seek_async(target)
+    p._on_time_pos_change("time-pos", 55.0)          # a late sample of the file before
+    p.instance.path = f"{index}.mp3"
+    p._on_file_loaded(None)
+    p._on_time_pos_change("time-pos", 50.0)
+    assert not p.is_seeking and p._seek_target is None
+    ends(p, 30.0, 30.0)
+    assert (p._current_vt_index, p.eof_reached, p.time_pos) == (index, False, target)
+    p.seek_async(target - 40.0)                      # into what is there: its end is an end
+    p._on_time_pos_change("time-pos", 10.0)
+    ends(p, 30.0, 30.0)
+    assert p._current_vt_index == 2 and p.eof_reached is (index == 2)
+
+
+def test_a_long_seek_in_a_big_cut_file_lands_when_it_is_loaded_again(monkeypatch):
+    p = three_files(monkeypatch, stored=6000.0, at=2, size=96_000_000)
+    p.instance.mpv_version_tuple = (0, 42, 0)
+    p.instance.command = lambda *args: None
+    p._on_time_pos_change("time-pos", 500.0)
+    p.seek_async(16500.0)
+    assert p.mp3_seek_reload_pending
+    p._on_file_loaded(None)
+    assert not p.is_seeking
+    ends(p, 3000.0, 3000.0)
+    assert (p.eof_reached, p.time_pos, p.seek_fell_short) == (False, 16500.0, True)
+
+
+def test_a_healthy_file_that_reads_as_too_short_ends_where_its_sound_does(monkeypatch):
+    """Varying bitrate, no length header: 417 s stored, mpv says 118, and it is 104.7. A seek to
+    its last 2 s is played, so what follows is a real end though mpv's length is short of it."""
+    p = three_files(monkeypatch, stored=417.0, at=1)
+    p.seek_async(417.0 + 103.5)
+    p._on_time_pos_change("time-pos", 103.5)
+    p._on_time_pos_change("time-pos", 103.48)        # the landing
+    p._on_time_pos_change("time-pos", 104.1)
+    ends(p, 104.7, 104.7)
+    assert p._current_vt_index == 2 and not p.seek_fell_short

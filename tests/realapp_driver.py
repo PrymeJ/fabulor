@@ -3297,13 +3297,17 @@ def main():
         # another book plays (pick), then opened at its saved place.
         #   how: half, near (cut 1 s past the place), old (half, and the quiet time is over), zeros,
         #        none (healthy), xing (half of a file that states its length), vbr (healthy, 130 s,
-        #        reads as 47 s), edge (healthy, states 0.05 s less than the scanner measures)
+        #        reads as 47 s), vbrlo (file 2 healthy: 105 s, stored as 417, mpv says 118), vbrhi
+        #        (file 2 healthy: 131 s, and stored so, mpv says 47), vbrfar (the same, stored as 400), edge (healthy, states 0.05 s less than the scanner measures)
         #   where: single (100 s, saved at 80), long (2 h, 6000), and of 3 x 60 s: second (110),
-        #        last (170), first (saved at 170, the first file is damaged)
+        #        last (170), first (saved at 170, the first file is damaged); of 3 x 200 s, the
+        #        damaged file's number last: far (saved at 50), in (saved inside it), tail (in the last 2 s
+        #        of vbrfar's sound); big: 3 x 6000 s,
+        #        over the 40 MB from which a long seek loads the file again
         #   steps before opening: done (finished once), atend (saved at the end), late (mpv's
         #        length comes 1 s late). After: play, other and back (pick from the Library), bar30 (a
         #        click at 30%), undo, right (a right click at 90%), sleep (arm the timer), next, mend,
-        #        wait (the quiet time is over), reopen (close and start the app), end (wait for a
+        #        hold (3 s), thru (until the next file plays), wait (the quiet time is over), reopen (close and start the app), end (wait for a
         #        finished mark), close
         import subprocess
         import threading
@@ -3311,8 +3315,13 @@ def main():
         from PySide6.QtTest import QTest
         _, how, where, entry, *steps = scenario.split("_")
         parts, bad, pos = {"single": (1, 1, 80.0), "second": (3, 2, 110.0), "last": (3, 3, 170.0),
-                           "first": (3, 1, 170.0), "long": (1, 1, 6000.0)}[where]
-        length = 7200 if where == "long" else 100 if parts == 1 else 60
+                           "first": (3, 1, 170.0), "long": (1, 1, 6000.0),
+                           "far3": (3, 3, 50.0), "far2": (3, 2, 50.0),
+                           "in3": (3, 3, 550.0), "in2": (3, 2, 350.0),
+                           "tail2": (3, 2, 328.7),
+                           "big3": (3, 3, 12500.0), "big2": (3, 2, 6500.0)}[where]
+        length = (7200 if where == "long" else 6000 if where in ("big2", "big3")
+                  else 200 if where[-1] in "23" else 100 if parts == 1 else 60)
         if how in ("xing", "edge"):
             book = os.path.join(lib, "A - Book")
             os.makedirs(book)
@@ -3327,9 +3336,27 @@ def main():
                 for index, kb, n in ((14, 320, 1000), (5, 64, 4000)):
                     fh.write((bytes([0xFF, 0xFB, index << 4, 0])
                               + bytes(int(144 * kb * 1000 / 44100) - 4)) * n)
+        if how in ("vbrlo", "vbrhi", "vbrfar"):   # file 2, healthy: mpv reads much less than is stored
+            runs = (((1, 32, 8), (9, 128, 4000)) if how == "vbrlo"
+                    else ((14, 320, 1000), (5, 64, 4000)))
+            with open(os.path.join(book, "02.mp3"), "wb") as fh:
+                for index, kb, n in runs:
+                    fh.write((bytes([0xFF, 0xFB, index << 4, 0])
+                              + bytes(int(144 * kb * 1000 / 44100) - 4)) * n)
         if how == "old":
             ScannerWorker.UNREADABLE_QUIET_S = 0.0
         ScannerWorker(str(db.db_path)).run_scan()
+        if how in ("vbrhi", "vbrfar"):   # as another reader stored it
+            ms = 130612 if how == "vbrhi" else 400000
+            with db._get_conn() as conn:
+                was = conn.execute("SELECT duration_ms FROM book_files WHERE book_path = ? "
+                                   "AND sort_order = 1", (book,)).fetchone()[0]
+                conn.execute("UPDATE book_files SET duration_ms = ? WHERE book_path = ? "
+                             "AND sort_order = 1", (ms, book))
+                conn.execute("UPDATE book_files SET cumulative_start_ms = cumulative_start_ms + ? "
+                             "WHERE book_path = ? AND sort_order = 2", (ms - was, book))
+                conn.execute("UPDATE books SET duration = duration + ? WHERE path = ?",
+                             ((ms - was) / 1000, book))
         path = os.path.join(book, f"{bad:02}.mp3")
         with open(path, "rb") as fh:
             whole = fh.read()
@@ -3352,6 +3379,7 @@ def main():
         def damage():
             size = len(whole)
             data = {"zeros": bytes(size), "none": whole, "vbr": whole, "edge": whole,
+                    "vbrlo": whole, "vbrhi": whole, "vbrfar": whole,
                     "near": whole[:int(size * (local + 1) / length)]}.get(how, whole[:size // 2])
             with open(path, "wb") as fh:
                 fh.write(data)
@@ -3408,10 +3436,17 @@ def main():
                 settle(7)
             elif step == "end":
                 wait_until(lambda: rows("SELECT 1 FROM book_events"), 60)
+            elif step == "hold":
+                settle(3)
+            elif step == "thru":          # until the next file plays (vbrlo, vbrhi)
+                at = mw.player._current_vt_index
+                wait_until(lambda: mw.player._current_vt_index != at, 40)
             elif step.startswith("bar"):
                 bar = mw.progress_slider
+                playing = not mw.player.pause
                 QTest.mouseClick(bar, Qt.LeftButton, Qt.NoModifier,
                                  QPoint(round(bar.width() * int(step[3:]) / 100), bar.height() // 2))
+                settle(2 if playing else 0)
             elif step == "undo":
                 mw._perform_undo()
             elif step == "right":         # a right click on the bar: go there and play

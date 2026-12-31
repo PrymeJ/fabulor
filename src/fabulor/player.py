@@ -255,6 +255,10 @@ class Player(QObject):
         # read as too short. The position stays there, and mpv paused, until a seek that can land
         # (hold_place). None in every other book.
         self._held_place: tuple | None = None
+        # The last place (global) a seek in a multi-file book asked for, until playback gets past
+        # it. Not _seek_target: that is cleared as "landed" too early for a place past a cut
+        # file's end (_cut_before_the_seek).
+        self._sought: float | None = None
         self.restore_unchecked = None       # the book restored before mpv knew its length
 
     @staticmethod
@@ -303,6 +307,10 @@ class Player(QObject):
         logger.debug(f"_on_time_pos_change: raw time_pos={value}")
         self._cached_time_pos = value            # raw mirror — unconditional, every sample, never frozen
         settled_this_call = False
+        if (self._sought is not None and value is not None and self._pending_local_pos is None
+                and not self._is_vt_file_switch
+                and value + (self._file_offset or 0) > self._sought + 0.05):
+            self._sought = None                  # reached, and played past: not mpv's echo of it
         if self._is_seeking and value is not None and self._seek_target is not None:
             global_value = value + (self._file_offset or 0)
             # TEMPORARY (Bug 2, 2026-07-16): log every settle EVALUATION, not just the taken
@@ -587,7 +595,7 @@ class Player(QObject):
         if local < 0 or not length or length - local < 2.5:
             return                               # mpv hangs on a seek into a file's last 2 s
         self._is_seeking = True
-        self._seek_target = self._logical_pos = pos
+        self._seek_target = self._logical_pos = self._sought = pos
         if self._is_embedded_m4b:
             local += _PAUSED_SEEK_UNDERSHOOT_COMP
         self.instance.command_async('seek', local, 'absolute+exact')
@@ -700,16 +708,29 @@ class Player(QObject):
             self._cached_speed = value
 
     def _cut_before_the_seek(self):
-        """mpv is at the end of a multi-file book's file because the seek under way points past
-        it: the file was cut short. Not an end: going on would lose the place, or in the last
-        file mark the book finished (2 of 4 runs, 2026-12-31). On mpv's thread."""
-        if (self._virtual_timeline is None or not self._is_seeking or self._seek_target is None
-                or self._pending_local_pos is not None):
+        """mpv is at the end of a multi-file book's file because the last seek pointed past it: the
+        file was cut short. Not an end: going on would lose the place, or in the last file mark
+        the book finished. On mpv's thread.
+
+        Whether that seek still counts as under way says nothing: mpv 0.37 first reports the
+        place asked for as its position, and a long seek in a big file reloads it, so both
+        look landed (2026-12-31)."""
+        return (self._sought is not None and self._pending_local_pos is None
+                and self._ends_before_sought(self.instance.duration))
+
+    def _ends_before_sought(self, length):
+        sought = self._sought                    # once: a new book clears it on the main thread
+        if self._virtual_timeline is None or sought is None:
             return False
         entry = self._virtual_timeline[self._current_vt_index]
-        length = self.instance.duration
         return bool(length and entry['duration'] - length > _OUT_OF_REACH_S
-                    and length - (self._seek_target - entry['cumulative_start']) < 2.0)
+                    and length - (sought - entry['cumulative_start']) < 2.0)
+
+    @property
+    def seek_fell_short(self):
+        """_cut_before_the_seek for the main thread: it doesn't ask mpv, which may not answer."""
+        return (self._pending_local_pos is None and not self._is_vt_file_switch
+                and self._ends_before_sought(self._cached_duration))
 
     def _advance_or_finish(self):
         """Called when current file/stream reaches its end.
@@ -719,7 +740,7 @@ class Player(QObject):
             return                               # a restore past a cut file's end, not the book's
         if self._cut_before_the_seek():
             logger.warning(f"[OUT-OF-REACH] file {self._current_vt_index} ends before "
-                           f"{self._seek_target:.2f}: not its real end")
+                           f"{self._sought}: not its real end")
             return
         if self._virtual_timeline is not None:
             next_idx = self._current_vt_index + 1
@@ -893,7 +914,7 @@ class Player(QObject):
         self.output_was_open = False
         self._reopening, self._reopen_pos = False, None
         self._was_loaded = False
-        self._kept_duration = self._held_place = self.restore_unchecked = None
+        self._kept_duration = self._held_place = self.restore_unchecked = self._sought = None
         # Is there an output? Asked now, off the main thread: the panel's slide-out leaves
         # plenty of time for the answer (5-15 ms).
         self._output_check = OutputCheck()
@@ -1469,7 +1490,7 @@ class Player(QObject):
         self._mp3_seek_was_playing = was_playing
         self._eof = False
         self._is_seeking = True
-        self._seek_target = target_pos
+        self._seek_target = self._sought = target_pos
         self._logical_pos = target_pos    # GLOBAL, same as _seek_target (independent of _cached_time_pos)
         self._cached_time_pos = local_pos if local_pos is not None else target_pos
         self._mp3_seek_visual_lock = True
@@ -1690,7 +1711,7 @@ class Player(QObject):
                         next_file = self._virtual_timeline[target_idx + 1]
                         self._eof = False
                         self.is_seeking = True
-                        self._seek_target = next_file['cumulative_start']
+                        self._seek_target = self._sought = next_file['cumulative_start']
                         self._logical_pos = next_file['cumulative_start']
                         self._pending_local_pos = 0.0
                         self._current_vt_index = target_idx + 1
@@ -1705,7 +1726,7 @@ class Player(QObject):
                     return  # last file in the timeline — genuinely too close to EOF
                 self._eof = False
                 self.is_seeking = True
-                self._seek_target = pos
+                self._seek_target = self._sought = pos
                 self._logical_pos = pos    # GLOBAL, same as _seek_target
                 self._seek_state_trace("seek_async_VT_samefile_SET_is_seeking")
                 if not os.path.exists(target_file['file_path']):
@@ -1726,7 +1747,7 @@ class Player(QObject):
             else:
                 self._eof = False
                 self.is_seeking = True
-                self._seek_target = pos
+                self._seek_target = self._sought = pos
                 self._logical_pos = pos    # GLOBAL, same as _seek_target
                 self._pending_local_pos = local_pos
                 self._current_vt_index = target_idx

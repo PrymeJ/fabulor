@@ -76,7 +76,8 @@ class UnreadableFileNotice:
         book is opened again where it stopped, which shows the banner again if the file still
         can't be read."""
         p = self._player
-        if not (self.dead or p.held_place is not None or (self._no_landing and p.is_seeking)):
+        if not (self.dead or p.held_place is not None
+                or (self._no_landing and (p.is_seeking or p.seek_fell_short))):
             return False
         if p.held_place is None and self._host._current_book_id() != self._book_id:
             return False
@@ -137,7 +138,8 @@ class UnreadableFileNotice:
     def _look_if_passed(self):
         p = self._player
         # Not p.settled: a target left behind by a seek once kept the text for good (2026-12-31).
-        if (p.is_seeking or p._is_vt_file_switch or p._pending_local_pos is not None
+        if (p.is_seeking or (self._no_landing and p.seek_fell_short)
+                or p._is_vt_file_switch or p._pending_local_pos is not None
                 or p._vt_restore_pending is not None or not p.position_known
                 or not self._host.unreadable_may_judge()):
             return
@@ -167,7 +169,7 @@ class UnreadableFileNotice:
     def _stop(self, why, playing):
         p = self._player
         self._ticks, self._question = 0, None
-        self._no_landing = p.held_place is None and p.is_seeking
+        self._no_landing = p.held_place is None and (p.is_seeking or p.seek_fell_short)
         if p.held_place is None:
             self._held = None
         self._book_id = self._host._current_book_id()
