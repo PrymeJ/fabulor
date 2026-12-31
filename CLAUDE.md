@@ -585,6 +585,14 @@ on the VT seek path that reads it must do exactly what it did before when it is 
 current VT file must check it: that file isn't open. Pinned by `tests/test_vt_failed_file.py` and the
 `skip_*` walks in `tests/test_realapp_unreadable.py` (two of them healthy books).
 
+### `Player._held_place` is set only for a saved place the book's files don't reach; mpv stands somewhere else
+From a restore past the end of a cut (or too short reading) file until a seek that can land (added 2026-12-31).
+While it is set, `time_pos` and `duration` are the held ones, so what is saved stays right. New code that reads
+mpv's own position or end, or unpauses it, must check it first; `restore_unchecked` means the same question is still
+open because mpv's length hasn't come. A restore that `seek_async` would refuse must never leave the book at 0:00:
+the next save writes that over the place. Pinned by `tests/test_place_out_of_reach.py` and
+`tests/test_realapp_cut_files.py`.
+
 ### DO NOT let `_advance_or_finish`'s unpause clear a pause it didn't set
 `_advance_or_finish` (player.py, called only from `_on_pause_test`'s near-EOF probe and
 `_on_end_file`'s `reason_int == 0` EOF branch — confirmed no other caller, no UI/user-driven path

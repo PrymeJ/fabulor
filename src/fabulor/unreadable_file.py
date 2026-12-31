@@ -5,6 +5,12 @@ Two ways it stops, both seen in the real window with damaged test files (2026-12
 - the file was already open: mpv plays the part that reads, then pauses itself well before the
   file's length. Nothing reports that, so ``tick`` looks for it.
 
+Two more, when the file was cut short, so that it no longer reaches the place (2026-12-31):
+- the book opens at a saved place past what can be read: the player holds it there, paused
+  (Player.hold_place), and ``tick`` sees that;
+- a multi-file book's file opens, but the seek into it can't land: mpv stands at its end, and Play
+  did nothing.
+
 The banner stays until its ✕ is clicked: no timeout, and it comes back after any other message
 (Pryme, 2026-12-30). It goes with the book, too. Skipping is the listener's: once a seek has left
 the spot, playback carries on, because nobody pressed Pause. It never marks a book finished.
@@ -24,6 +30,7 @@ TEXTS = (TEXT, TEXT_PASSED)
 MPV_REASONS = ("unrecognized file format", "no audio or video data played", "loading failed")
 
 _STOPPED_TICKS = 2       # mpv's pause and its other properties arrive one after another
+_NO_LANDING_TICKS = 5    # a seek still on its way can leave an end it is about to leave
 _MOVED_S = 0.5
 
 
@@ -40,6 +47,8 @@ class UnreadableFileNotice:
         self._unread = False         # the stored fingerprint says that a file couldn't be read
         self._ticks = 0
         self._question = None        # "is mpv at an end?", asked and not answered yet
+        self._held = None            # the player's held place this notice has told about
+        self._no_landing = False     # stopped by a seek that can't land in its file
 
     @property
     def due(self):
@@ -63,9 +72,13 @@ class UnreadableFileNotice:
         return True
 
     def play_pressed(self):
-        """Play while no file is open. True if taken: the book is opened again where it stopped,
-        which shows the banner again if the file still can't be read."""
-        if not self.dead or self._host._current_book_id() != self._book_id:
+        """Play while no file is open, or the open one doesn't reach the place. True if taken: the
+        book is opened again where it stopped, which shows the banner again if the file still
+        can't be read."""
+        p = self._player
+        if not (self.dead or p.held_place is not None or (self._no_landing and p.is_seeking)):
+            return False
+        if p.held_place is None and self._host._current_book_id() != self._book_id:
             return False
         self._stopped_at = None
         self._host.unreadable_try_again()
@@ -95,10 +108,18 @@ class UnreadableFileNotice:
     def tick(self):
         if self._book_id is not None and self._host._current_book_id() != self._book_id:
             self._forget()
+        held = self._player.held_place
+        if held is not None and self._host.unreadable_may_judge() \
+                and (held is not self._held or self._host._wants_playing):
+            self._held = held
+            self._dead = False
+            self._stop("the file ends before the saved place", self._host._wants_playing)
         if self._stopped_at is not None:
             self._carry_on_after_a_skip()
         elif self._host._wants_playing and self._at_rest():
-            self._look_for_a_stop()
+            self._look_for_a_stop(_STOPPED_TICKS)
+        elif self._host._wants_playing and self._cannot_land():
+            self._look_for_a_stop(_NO_LANDING_TICKS)
         else:
             self._ticks, self._question = 0, None
         if not self._due:
@@ -121,20 +142,34 @@ class UnreadableFileNotice:
                 or not self._host.unreadable_may_judge()):
             return
         index, pos = self._bad
+        if p.held_place is not None:
+            return
         if self._dead and p._current_vt_index == index:
             self._fixed("it opens again")
-        elif p._current_vt_index != index or abs((p.time_pos or 0.0) - pos) > _MOVED_S:
+        elif (self._held is not None or self._no_landing) and not self._moved(index, pos):
+            self._fixed("it reaches the place again")
+        elif self._moved(index, pos):
             self._passed = True
 
+    def _moved(self, index, pos):
+        """Has the position left the spot it stopped at? The file only counts if it was the
+        spot's: while a place is held, mpv stands in the first one."""
+        p = self._player
+        return ((self._held is None and p._current_vt_index != index)
+                or abs((p.time_pos or 0.0) - pos) > _MOVED_S)
+
     def _forget(self):
-        self._book_id = self._stopped_at = None
-        self._dead = False
+        self._book_id = self._stopped_at = self._held = None
+        self._dead = self._no_landing = False
         if self._due:
             self.dismissed()
 
     def _stop(self, why, playing):
         p = self._player
         self._ticks, self._question = 0, None
+        self._no_landing = p.held_place is None and p.is_seeking
+        if p.held_place is None:
+            self._held = None
         self._book_id = self._host._current_book_id()
         self._due = True
         self._bad = (p._current_vt_index, p.time_pos or 0.0)
@@ -152,13 +187,23 @@ class UnreadableFileNotice:
                     and p.settled and p.position_known and not p.eof_reached
                     and self._host.unreadable_may_judge())
 
-    def _look_for_a_stop(self):
+    def _cannot_land(self):
+        """A seek inside the open file of a multi-file book, asked for and not landed, with mpv
+        paused: past the end of a file that was cut short, it never will."""
+        p = self._player
+        return bool(p.instance and p.pause and not p.silent and p._virtual_timeline is not None
+                    and p.is_seeking and p._seek_target is not None and p.position_known
+                    and not p.eof_reached and not p._is_vt_file_switch
+                    and p._pending_local_pos is None and p._vt_restore_pending is None
+                    and not p.mp3_seek_reload_pending and self._host.unreadable_may_judge())
+
+    def _look_for_a_stop(self, ticks):
         """mpv paused at the end of what it can read, though playback is wanted. A real end is
         the player's: it has moved to the next file, or says eof_reached."""
         at_end = self._mpv_at_end()
         if at_end is not None:
             self._ticks = self._ticks + 1 if at_end else 0
-        if self._ticks >= _STOPPED_TICKS:
+        if self._ticks >= ticks:
             self._dead = False
             self._stop("mpv stopped before the file's end", True)
 
@@ -183,10 +228,10 @@ class UnreadableFileNotice:
         if not self._at_rest() or self._player.sleep_fired:
             return
         index, pos = self._stopped_at
-        moved = (self._player._current_vt_index != index
-                 or abs((self._player.time_pos or 0.0) - pos) > _MOVED_S)
-        if not moved:
+        if not self._moved(index, pos):
             self._question = None
+            if self._held is not None and self._player.held_place is None:
+                self._stopped_at = None          # opened again, not skipped: it waits for Play
         elif self._mpv_at_end() is False:
             self._stopped_at = None
             logger.warning(f"[UNREADABLE] book_id={self._book_id}: skipped to "

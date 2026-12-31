@@ -5,6 +5,17 @@ list scannable. Kept, not deleted, per the project's normal practice of not thro
 that isn't fully duplicated in NOTES.md/SESSION.md/a commit message. Order is the same relative
 order these entries had in TODO.md before the split (2026-07-30).
 
+- [2026-12-30, DONE 2026-12-31] **A half-copied plain MP3 loses the saved position at a launch or a pick.** Fixed with
+  Pryme's OK on `fix/short-file-keeps-position`; NOTES.md, 2026-12-31. The entry as it stood:
+
+  - **[2026-12-30] NEXT: a half-copied plain MP3 opened at a launch or a pick starts at 0:00 and loses the saved
+    position.** Real window, a made-up 100 s MP3 saved at 80 s and cut in half while the app was closed. The book
+    opens at the start, before any scan; 80 stays stored for the moment (Play goes on from the start with 80
+    still stored), and picking another book writes 0.05 over it. The scan is not the cause: it keeps the old
+    length and the position (`ScannerWorker._keep_stored`). What is known: the restore asks for 80 s, and mpv
+    reads the cut file as 49.9 s long. The step that then stores 0 isn't traced. A header (Xing) or an M4B with
+    its index in front is safe: mpv knows the real length.
+
 - [2026-12-31, DONE 2026-12-31] **A seek target left over after a skip into another file.** Fixed as proposed, with
   Pryme's OK, on `fix/unreadable-file-keeps-position`. It also happened when a book opened at a place in a file's
   first second. The entry as it stood:
