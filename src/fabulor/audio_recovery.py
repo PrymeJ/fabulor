@@ -97,6 +97,7 @@ class AudioRecovery(QObject):
     UNSETTLED_S = 10.0           # a seek that takes longer than this no longer holds it up
     RESEEK_TICKS = 15            # 3 s: longer than an exact seek in a long VBR file takes
     MAX_RESEEKS = 2              # an mpv that is stuck gets nothing out of more
+    SLOW_SEEK_TICKS = 75         # 15 s: how long a seek excuses a position that stands still
     QUIET_TICKS = 2              # the theme fade starts just after the flow ends
 
     _checked = Signal(int, str)
@@ -108,6 +109,7 @@ class AudioRecovery(QObject):
         self._check = check or self._check_on_thread
         self._clock = clock
         self._detector = FreezeDetector()
+        self._seek_ticks = 0         # how long mpv has been busy with a seek
         self._token = 0
         self.state, self.kind = IDLE, None
         self._tries = self._checks = 0
@@ -239,6 +241,12 @@ class AudioRecovery(QObject):
                     self._start_check()      # the banner is up: find out if the sound is back
             elif self.state == REOPENING and self._clock() >= self._due:
                 self._finish("the output was reopened; nothing plays")
+            return
+        # A slow seek stands still like a dead stream. Only for so long: whether mpv ever ends a
+        # seek on a dead one isn't known, and then the loss must still be found.
+        self._seek_ticks = self._seek_ticks + 1 if self._player.mpv_seeking else 0
+        if self.state == IDLE and 0 < self._seek_ticks <= self.SLOW_SEEK_TICKS:
+            self._detector.reset()
             return
         self._detector.feed(self._player.raw_position)
         if self._detector.moving:

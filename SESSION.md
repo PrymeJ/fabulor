@@ -1,3 +1,23 @@
+## Session Summary — 2027-01-01 Session 5 — three leftovers of playback
+
+Branch `fix/playback-leftovers`, built on `fix/last-chapter-notch`, not merged. Done while Pryme was away. NOTES.md, 2027-01-01. Live checks:
+TESTING.md, open.
+
+- **A slow skip no longer shows "No sound. Press Play to retry."** mpv's own word that a seek is running is asked too, for 15 s at most. Sound
+  really lost during a skip is still found.
+- **Play after an unreadable file is repaired** starts at the place shown. It used the one last stored, 10 s off in a 5-hour book.
+- **Undo right after a jump of over a minute in a big MP3** isn't lost any more. It took split-second timing.
+- **Tapping `u` after an Undo no longer brings the banner back** (found by Pryme while testing this branch). It counts as shown until it has slid
+  out, and every tap started the slide from the beginning. Now it finishes the slide it is in. A new jump still brings it back.
+  `tests/test_undo_banner_slides_out_once.py`. The full suite hasn't run on this change; it runs before the merge.
+- **A `u` pressed before the mouse button is let go** does nothing, also found while testing. Left as it is on Pryme's decision: TODO.md.
+- **Tests:** `tests/test_slow_seek_is_not_lost_sound.py` (real mpv), four cases in `tests/test_audio_recovery.py`, `tests/test_undo_during_a_reload.py`, and
+  four cases in `tests/test_realapp_cut_files.py`, which now also compares mpv's own position after such an Undo. They fail on the code before, except
+  the two with 20 ms between jump and Undo, which depend on timing.
+- **Full suite:** on `454cbd6`: 2658 passed, 4 skipped, 2 failed. Both failures were a mistake in the new check of mpv's own position: at a finished book's end the app
+  stands there without moving mpv, on purpose. Corrected in `afbb108`, and both pass. The app's code is the same in both commits.
+- **mpv 0.37** (an Ubuntu 24.04 container): the new tests pass, except one of those two, for the same reason. It wasn't run there again.
+
 ## Session Summary — 2027-01-01 Session 4 — the last chapter's notch is drawn
 
 Branch `fix/last-chapter-notch`, not merged yet. Reported by Pryme ("Test 9 - Big files": nothing at 66.7%). Live checks: TESTING.md, open.
@@ -7,7 +27,9 @@ Branch `fix/last-chapter-notch`, not merged yet. Reported by Pryme ("Test 9 - Bi
   of such a request. In many M4Bs the last chapter starts at 99 to 100%, so it didn't show.
 - **Now** every chapter start but the book's own gets one, unless it falls within 3 pixels (1%) of either end of the bar. Top and bottom
   alternate by chapter, so one left out doesn't flip the others. A right click still goes to all of them.
-- **Tests:** `tests/test_chapter_notches.py` reads the painted pixels; 9 of its cases fail on the code before. The full suite wasn't run.
+- **Tests:** `tests/test_chapter_notches.py` reads the painted pixels; 9 of its cases fail on the code before.
+- **Full suite:** on `9bc5d5e`: 2631 passed, 2 skipped, 1 failed. `test_the_held_hint_stays_in_the_blur_at_its_place` (the chapter hint in the Themes tab's blur): the
+  first of its samples came out faint. It passed in 15 of 15 repeats, also under load, and this branch only changes how notches are drawn. Why it failed isn't known.
 
 ## Session Summary — 2027-01-01 Session 3 — a right click on the bar plays, also in a big MP3
 

@@ -3154,8 +3154,14 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
 
     def unreadable_try_again(self):
         book_id = self._current_book_id()
+        p = self.player
+        # From the place shown: the stored one is up to 0.1% of the book behind a skip. Not when
+        # a file didn't open: then the guard's is the one to trust.
+        shown = (p.time_pos if self._load_pos_known and p.position_known
+                 and self._position_trusted() and not self._guard_on_for(book_id) else None)
         self._set_open_guard(book_id)
-        self._reload_current(self.current_file, True, self._open_guard["pos"])
+        self._reload_current(self.current_file, True,
+                             self._open_guard["pos"] if shown is None else shown)
 
     def _show_failed_open(self, reason, playing):
         if not self.unreadable_file.failed_to_open(reason, playing):
@@ -6361,6 +6367,8 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
     def _hide_undo_banner(self):
         if not self.undo_overlay.isVisible():
             return
+        if self._undo_sliding_in is False:
+            return      # already on its way out: starting again would put it back in full view
 
         width = self.width()
         overlay_w = 32

@@ -25,6 +25,11 @@ CASES = {
     "cut_none_single_launch_play_other_back": [
         (80, "rests"), (80, "plays"), (85, "gone"), ("saved", "rests")],
     "cut_none_long_launch_late_play": [(6000, "rests"), (6000, "plays")],
+    # Undo while the jump's own reload is still opening the file.
+    "cut_none_long_launch_soon90u0_play": [(6000, "rests"), (6000, "rests"), (6000, "plays")],
+    "cut_none_long_launch_play_soon90u20": [(6000, "rests"), (6000, "plays"), (6005, "plays")],
+    "cut_none_big2_launch_soon58u0_play": [(6500, "rests"), (6500, "rests"), (6500, "plays")],
+    "cut_none_big2_launch_play_soon58u20": [(6500, "rests"), (6500, "plays"), (6505, "plays")],
     "cut_none_single_launch_done_atend_other_back": [
         (99.8, "ended"), (99.8, "gone"), (99.8, "ended")],
     "cut_edge_single_launch_other": [(98, "rests"), (98, "gone")],
@@ -98,7 +103,7 @@ CASES = {
         (16512.2, "stopped"), (16517.2, "stopped"), (12571.2, "plays")],
     "cut_half_big2_launch_bar58_rew_play_arrow_mend_play": [
         (6500, "rests"), (10416.2, "rests"), (10411.2, "rests"), (10411.2, "stopped"),
-        (10406.2, "stopped"), (10406.2, "rests"), (10416.2, "plays")],   # the place last stored (TODO.md)
+        (10406.2, "stopped"), (10406.2, "rests"), (10406.2, "plays")],   # from the place shown, not the one last stored
     "cut_half_far2_launch_play_bar58_rew_fwd_undo": [
         (50, "rests"), (50, "plays"), (347.2, "stopped"), (342.2, "stopped"),
         (347.2, "stopped"), (347.2, "stopped")],   # that offer is over: to where the skips began
@@ -216,6 +221,9 @@ def test_the_saved_place_survives(runs, scenario):
             assert -0.7 <= s["pos"] - pos <= (7 if state == "plays" else 0.2), where
             step_s = s["row_length"] / 1000
             assert abs(s["bar"] - s["pos"]) < max(1.0, pos / 500, step_s), where
+        # A finished book stands at its end without mpv, which hangs in a file's last 2 s.
+        if step.startswith("soon") and scenario.startswith("cut_none") and state != "ended":
+            assert abs(s["mpv_at"] - s["pos"]) < 1, where     # the sound is where the bar is
         if s["chapters"]:
             assert s["chapter"] == [t for at, t in s["chapters"] if at <= s["pos"] + 0.5][-1], where
         assert s["eof"] is (state == "ended"), where

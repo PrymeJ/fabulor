@@ -10,9 +10,6 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
 ## Summary index
 
 ### Worth fixing
-- [2027-01-01] A skip that is still running is taken for lost sound: "No sound. Press Play to retry."
-- [2027-01-01] Undo right after a jump of over a minute in a big MP3 can be lost
-- [2027-01-01] Play after a stop at a bad file starts at the place last stored, up to 0.1% of the book off
 - [2026-12-31] **NEXT:** a varying-bitrate MP3 without a length header reads as much too short
 - [2026-12-31] Books at 0:00:00 in the Library still show a progress and stand under Progress
 - [2026-12-30] A half-copied plain MP3 is marked finished where the copy ends
@@ -791,6 +788,12 @@ correctly — the contrast is what made these visible, so they are not regressio
 - [2026-07-21] `SUSPECT_MASKED_STASH` diagnostic marker has a false-positive gap (diagnostic-only)
 
 ### VT / seek / progress tracking
+- [2027-01-01] A `u` pressed before the mouse button is let go does nothing — not to be fixed now (Pryme). A click on the
+  progress bar jumps when the button is released, and `u` works only while Undo shows, so the key is ignored, then the
+  jump happens and Undo slides in. Seen on very fast tries; reproduced 3 of 3 in a test window. Pressing `u` again works.
+  - The fix would be to remember a `u` pressed while the button is down and undo that jump right after the release.
+  - Why not: the app would have to remember a key press and handle every way the click can end, such as dragging off
+    the bar. That is more moving parts in Undo, to save one key press.
 - [2026-12-28] LOW PRIORITY: nothing says that a file of a multi-file book is gone. The app picks up
   the change and plays on with the files that are left (see TODO_ARCHIVE.md, "VT missing-file
   handling"), so the book is a chapter shorter without a word. The 2026-09-17 design asked for a
@@ -919,22 +922,6 @@ isolation.
 - [2026-07-14] App-start flow-animation baseline roughness (Regime A) — standalone ~70ms hitch
 
 ## Pending
-
-- **[2027-01-01] A skip that is still running is taken for lost sound: "No sound. Press Play to retry.".** Separate from why the
-  skip is slow (fixed 2027-01-01, NOTES.md): `FreezeDetector` in `audio_recovery.py` calls the output dead when the position stands still for
-  2 s, and doesn't ask whether a seek is running. It then reloads the output three times and shows the banner, though nothing is
-  wrong with the sound. Any slow seek can do this, so it is worth fixing even once that hang is gone. Mind that a real
-  lost output during a seek must still be found.
-
-- **[2027-01-01] Undo right after a jump of over a minute in a big MP3 can be lost.** On `main` too, single MP3s included. The jump loads the
-  file again (`_mp3_stop_and_load`), and a second seek while that runs is sent to mpv, which has no file yet: the bar shows the old
-  place, and the sound plays from the jump's. Seen when Undo came 0 or 20 ms after the jump, never at 50 ms, so not by hand; a slow drive may
-  widen it. Idea: remember the newest place, as is done since 2027-01-01 while another file of the book opens (`_pending_local_pos`).
-
-- **[2027-01-01] Play after a stop at a bad file starts at the place last stored, up to 0.1% of the book off.** Older than the skip fix.
-  Stopped at a cut file's end, one skip back (shown), the file repaired, Play: a book of 5 hours started 10 s after the place shown.
-  `unreadable_try_again` takes `_set_open_guard`'s place, which is the stored one, and `_sync_persistence` stores in steps of 0.1%. Idea: store the place
-  shown first (`_save_current_progress`). Pinned as it is in `cut_half_big2_launch_bar58_rew_play_arrow_mend_play` (`tests/test_realapp_cut_files.py`).
 
 - **[2026-12-31] NEXT: a varying-bitrate MP3 without a length header reads as much too short.** Such a file (VBR, no
   Xing header) states no length, so mpv works it out from the first frames. A healthy made-up one of 130 s reads as

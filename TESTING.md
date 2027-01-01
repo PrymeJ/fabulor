@@ -1,11 +1,30 @@
-## The last chapter's notch — 2027-01-01 Session 4
+## Leftovers of playback — 2027-01-01 Session 5
+
+For `fix/playback-leftovers`. No commands needed.
+
+**1. Undo right after a jump ("Torpedo Juice")**
+- [ ] Play. Click the bar far away, let go, then press `u` as fast as you can. It goes back, and the sound is from there. Do this five times.
+- [ ] The same while paused. It stays paused at the old place. Play goes on from there.
+- [ ] In "Test 9 - Big files", with a click inside the same chapter: the same.
+
+**The banner ("Torpedo Juice")**
+- [ ] Click the bar far away. Press `u`, then keep tapping it quickly. The banner slides out once and stays away. Try it while playing and while paused.
+- [ ] Click the bar, press `u`, and click the bar again at once. The banner comes back, and `u` undoes that click.
+
+**2. Skips and sound**
+- [ ] "Torpedo Juice": hold Left for about 10 s, several times. No "No sound" message.
+- [ ] Play, Pause and a change of book work as before, with sound.
+
+Not for a live check: Play after a repaired file, and a skip slow enough for the false message. Both need made-up files; the tests cover them.
+
+## The last chapter's notch — 2027-01-01 Session 4 — passed, Pryme, 2027-01-01
 
 For `fix/last-chapter-notch`. No commands needed.
 
-- [ ] "Test 9 - Big files": notches at 33.3% (bottom half) and 66.7% (top half).
-- [ ] "The Two Towers": one notch at 56.6%.
-- [ ] "Ash and Bones": no line at the right edge of the bar.
-- [ ] Switch between two books: the notches still appear one after another.
+- [x] "Test 9 - Big files": notches at 33.3% (bottom half) and 66.7% (top half).
+- [x] "The Two Towers": one notch at 56.6%.
+- [x] "Ash and Bones": no line at the right edge of the bar.
+- [x] Switch between two books: the notches still appear one after another.
 
 ## A right click on the bar plays — 2027-01-01 Session 3 — passed, Pryme, 2027-01-01
 
