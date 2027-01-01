@@ -17,6 +17,7 @@ from ..models.book import Book
 from .icon_utils import render_logo_placeholder, render_logo_placeholder_bordered
 from .line_edit_dragfix import DragSafeLineEdit
 from . import scrollbar_jump
+from .cover_memory import COVERS
 from PySide6.QtGui import QPixmap, QImage, QColor, QFont, QFontMetrics, QPolygon, QPainter, QValidator, QCursor
 from PIL import Image, ImageFilter
 
@@ -168,7 +169,10 @@ PRELOAD_BATCH_SIZE  = 4    # covers dispatched per tick (~80/s). Chosen by measu
                            # without re-measuring the real two-slot path (an isolated one-slot sweep
                            # under-measures it and will mislead you toward a higher number).
 
-_cover_cache: dict = {}  # module-level singleton {book_id (int): QPixmap}, shared by BookModel and idle preloader
+# {book_id (int): QPixmap}, shared by BookModel, the idle preloader, Stats and Tags. Over the memory
+# limit a full picture may be gone while its shrunk copy is still there: to draw a cover, ask
+# COVERS.for_library or COVERS.any_size, not this.
+_cover_cache = COVERS.full
 
 # A year in a filter expression: optional leading minus (BCE — the DB stores negative years,
 # see db.parse_year), then 1-4 digits. The 4-digit cap mirrors the Year field's own validator;
@@ -631,6 +635,7 @@ class LibraryPanel(QFrame):
         # leaves the window (checked live 2026-12-23), so a position alone can't tell.
         self._pointer_in_list = False
         self._evict_sized_on_load: set = set()
+        self._last_scrolled = 0.0                  # time.monotonic(), for at_rest
         # Books whose cover changed on disk, reloaded in place a few at a time.
         self._cover_reload_queue: list = []
         self._cover_reload_timer = QTimer(self)
@@ -808,6 +813,10 @@ class LibraryPanel(QFrame):
         self._list_view.verticalScrollBar().valueChanged.connect(self._drop_kept_anchor)
         self._book_model.modelReset.connect(self._drop_kept_anchor)
         self._list_view.verticalScrollBar().valueChanged.connect(self._load_visible_covers)
+        scrollbar_jump.page_on_next_turn(self._list_view.verticalScrollBar())
+        COVERS.set_limit(self.config.get_cover_memory_mb())
+        COVERS.cell = self._current_sized_key_dims
+        COVERS.in_use.append(self._ids_on_screen)
         self._list_view.viewport().setMouseTracking(True)
         self.main_layout.addWidget(self._list_view)
         self._delegate.set_viewport(self._list_view.viewport())
@@ -2007,12 +2016,14 @@ class LibraryPanel(QFrame):
                 hi = mid
         return lo
 
-    def _load_visible_covers(self):
+    def _rows_to_cover(self) -> Optional[tuple]:
+        """(first, last) row whose cover has to be there: the visible ones and 5 on each side.
+        None if the panel is hidden or not laid out yet."""
         if not self.isVisible():
-            return
+            return None
         first_row = self._first_visible_row()
         if first_row is None:  # layout not ready
-            return
+            return None
         # Use visualRect to find the true visible row range — indexAt(bottomRight)
         # is unreliable in IconMode (grid) because it lands in inter-cell gutters.
         viewport_rect = self._list_view.viewport().rect()
@@ -2025,9 +2036,19 @@ class LibraryPanel(QFrame):
                 hi = mid - 1
             else:
                 lo = mid
-        last_row = lo
-        first_row = max(0, first_row - 5)
-        last_row  = min(row_count - 1, last_row + 5)
+        return max(0, first_row - 5), min(row_count - 1, lo + 5)
+
+    def _ids_on_screen(self) -> list:
+        """Books whose covers the memory limit must not drop (see cover_memory.py)."""
+        rows = self._rows_to_cover()
+        return [b.id for b in self._book_model._filtered[rows[0]:rows[1] + 1]] if rows else []
+
+    def _load_visible_covers(self):
+        self._last_scrolled = time.monotonic()
+        rows = self._rows_to_cover()
+        if rows is None:
+            return
+        first_row, last_row = rows
         in_flight = {getattr(w, '_book_id', None) for w in self._active_workers}
         dispatched = 0
         skipped_cached = 0
@@ -2037,7 +2058,7 @@ class LibraryPanel(QFrame):
             book  = index.data(ROLE_BOOK)
             if not book:
                 continue
-            if _cover_cache.get(book.id):
+            if COVERS.for_library(book.id):
                 skipped_cached += 1
                 continue
             if book.id in in_flight:
@@ -2402,7 +2423,14 @@ class LibraryPanel(QFrame):
             # no natural library sort position and are lower priority than the
             # visible library. get_stats_history_only_books() is a cheap indexed
             # query (measured sub-ms), safe to call every queue rebuild.
-            books = list(books) + self.db.get_stats_history_only_books()
+            history_only = self.db.get_stats_history_only_books()
+            books = list(books) + history_only
+            room = COVERS.room_for(len(books))
+            if room < len(books):
+                # Not all of them fit in memory: what is around the list's position.
+                shown, at = self._book_model._filtered, self._first_visible_row() or 0
+                near = sorted(range(len(shown)), key=lambda row: abs(row - at))
+                books = [shown[row] for row in near[:max(0, room - len(history_only))]] + history_only
             self._preload_queue = [b for b in books if self._needs_preload(b.id)]
 
         if not self._preload_queue:
@@ -2419,7 +2447,7 @@ class LibraryPanel(QFrame):
         """A book needs a preload pass if its raw cover is not cached, OR (for the current
         view mode) its sized entry is not cached. Sized target None (e.g. List mode) means
         only the raw cover matters."""
-        if book_id not in _cover_cache:
+        if COVERS.for_library(book_id) is None:
             return True
         target = self._current_sized_key_dims()
         if target is None:
@@ -2444,7 +2472,7 @@ class LibraryPanel(QFrame):
             # Look the book up by id: a relink since the queue was built changed its path
             # and cover path, and the old thumbnail is gone (spec 5.3, plan item 3).
             book = self._book_model.book_for_id(book.id) or book
-            raw_needed = book.id not in _cover_cache
+            raw_needed = COVERS.for_library(book.id) is None
             sized_needed = (
                 sized_target is not None
                 and (book.id, sized_target[0], sized_target[1]) not in self._delegate._sized_cover_cache
@@ -2544,7 +2572,19 @@ class LibraryPanel(QFrame):
         self._delegate.evict_sized_cover(book_id)
 
     def get_cached_cover(self, book_id: int):
-        return _cover_cache.get(book_id)
+        return _cover_cache.get(book_id)        # the full picture or nothing: the player shows it large
+
+    def at_rest(self) -> bool:
+        """Nothing moves or fades in the list: no scroll for a second, no highlight or hover
+        fade, no scrolling title. Freed memory may be given back while this is so."""
+        delegate = self._delegate
+        target = delegate._list_hover_bg_color.alpha()
+        return (time.monotonic() - self._last_scrolled > 1
+                and not delegate._scroll_timer.isActive()
+                and all(path == delegate._list_hovered_path and alpha >= target
+                        for path, alpha in delegate._hover_fade.items())
+                and not any(a is not None and a.state() == QVariantAnimation.State.Running
+                            for a in (self._kbd_fade_anim, self._kbd_quick_fade_anim)))
 
 
 ROLE_BOOK     = Qt.UserRole + 0
@@ -2588,7 +2628,7 @@ class BookModel(QAbstractListModel):
         if role == ROLE_BOOK:
             return book
         if role == ROLE_COVER:
-            return self._covers.get(book.id)
+            return COVERS.for_library(book.id)
         if role == ROLE_HOVERED:
             return self._hovered_path == book.id
         if role == ROLE_SHOW_REM:
@@ -3100,7 +3140,7 @@ class BookDelegate(QStyledItemDelegate):
         # never re-runs. Only initialized here (not reset) so BookDelegate.__init__'s first call
         # still creates the dict before any lookup.
         if not hasattr(self, '_sized_cover_cache'):
-            self._sized_cover_cache: dict = {}  # (book_id, w, h) → QPixmap, pre-scaled to one cell size
+            self._sized_cover_cache = COVERS.new_scaled()  # (book_id, w, h) → QPixmap, pre-scaled to one cell size
         self._color_elapsed  = qc(theme.get('library_elapsed',    '#cccccc'))
         self._color_total    = qc(theme.get('library_total',      '#cccccc'))
         self._color_pct      = qc(theme.get('library_percentage', '#aaaaaa'))

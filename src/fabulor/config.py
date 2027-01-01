@@ -418,6 +418,14 @@ class Config:
     def set_library_view_mode(self, mode):
         self.settings.setValue("library_view_mode", mode)
 
+    def get_cover_memory_mb(self):
+        """The limit for covers in memory in MB (ui/cover_memory.py), or None for the automatic
+        one. Settings file only: nothing in the app shows or writes it."""
+        try:
+            return max(0, self._safe_int("cover_memory_mb", 0)) or None
+        except (TypeError, ValueError):             # "automatic", or a typo
+            return None
+
     def get_voice_boost_enabled(self):
         return self.settings.value("voice_boost_enabled", "false") == "true"
 

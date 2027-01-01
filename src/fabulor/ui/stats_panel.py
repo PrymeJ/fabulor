@@ -17,6 +17,7 @@ from PySide6.QtCore import (
 from PySide6.QtGui import QPainter, QColor, QFont, QFontMetrics, QPixmap, QImage, QIcon, QPen, QPainterPath, QKeyEvent, QCursor, QPolygon
 from PySide6.QtWidgets import QAbstractScrollArea
 from .cover_loader import CoverLoaderWorker, to_grayscale
+from .cover_memory import COVERS
 from .library import _cover_cache
 from .icon_utils import render_logo_placeholder_bordered as _render_svg_placeholder_bordered
 from .icon_utils import load_currentcolor_icon
@@ -476,7 +477,7 @@ class FinishedBookThumb(QWidget):
         load_path = active_cover_path or cover_path
         book_id = row_data.get("book_id")
         self._book_id = book_id
-        cached = _cover_cache.get(book_id)
+        cached = COVERS.any_size(book_id)
         if cached:
             self._apply_cover(cached)
         else:
@@ -1011,7 +1012,7 @@ class StatsRowDelegate(QStyledItemDelegate):
     # the model for the dataChanged emit); this method only reads the cache.
 
     def _cover_pixmap(self, book_id, is_archived: bool):
-        pm = _cover_cache.get(book_id)
+        pm = COVERS.any_size(book_id)
         if pm is None:
             return None
         if not is_archived:
@@ -3639,6 +3640,7 @@ class StatsPanel(QWidget):
         self._assets_dir: str = os.path.join(os.path.dirname(__file__), "..", "assets")
         self._assets_dir = os.path.normpath(self._assets_dir)
         self._build_ui()
+        COVERS.in_use.append(self._ids_in_lists)
         self._eager_warm_stats_history_covers()
         self._streak_rollover_timer: QTimer | None = None
         self._arm_streak_rollover_timer()
@@ -5301,7 +5303,7 @@ class StatsPanel(QWidget):
         """The Library replaced this book's picture in the shared _cover_cache in place (its
         cover changed on disk): repaint it here from the cache, with no placeholder in
         between (unlike on_cover_changed, which evicts and loads)."""
-        pixmap = _cover_cache.get(book_id)
+        pixmap = COVERS.any_size(book_id)
         if pixmap is None or pixmap.isNull():
             return
         for prefix in self._STATS_DELEGATE_PREFIXES:
@@ -5504,9 +5506,15 @@ class StatsPanel(QWidget):
             load_path = active_cover_path or cover_path
             if not (book_id and book_path and load_path and os.path.exists(load_path)):
                 continue
-            if book_id in _cover_cache:
+            if COVERS.any_size(book_id) is not None:
                 continue
             self._dispatch_cover_load(book_id, book_path, cover_path, active_cover_path)
+
+    def _ids_in_lists(self) -> list:
+        """Books in the Day, Week and Month lists. The memory limit must not drop their covers:
+        they are asked for only when a list is rebuilt, by _ensure_covers_loaded."""
+        return [row.get("book_id") for prefix in self._STATS_DELEGATE_PREFIXES
+                for row in getattr(getattr(self, f'{prefix}_model', None), '_rows', ())]
 
     def _ensure_covers_loaded(self, rows: list[dict]) -> None:
         """Dispatch a raw CoverLoaderWorker for every row not already in
@@ -5524,7 +5532,7 @@ class StatsPanel(QWidget):
             load_path = active_cover_path or cover_path
             if not (book_id and book_path and load_path and os.path.exists(load_path)):
                 continue
-            if book_id in _cover_cache:
+            if COVERS.any_size(book_id) is not None:
                 continue
             self._dispatch_cover_load(book_id, book_path, cover_path, active_cover_path)
 
