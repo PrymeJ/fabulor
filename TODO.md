@@ -956,12 +956,16 @@ isolation.
   Places: `BookDelegate._resolve_playback`, the Progress sort and filter, `_live_pos`, the database query.
 
 - **[2026-12-31] A right click on the progress bar can leave a long MP3 paused.** It should go there and play. Healthy
-  books, and on `main` too. Failed in a test run on mpv 0.37 (`cut_none_long_launch_done_atend_right_undo_other_back`, a
-  finished book at its end), twice, the second time under load; not in 16 runs of just that step. It is a race: a seek of over 60 s loads the
-  file again (`_mp3_stop_and_load`), and `_on_slider_right_clicked` unpauses at once. If the reload finishes after
-  that, `_on_file_loaded` puts back the pause from before the click (`_mp3_seek_was_playing`). With `_on_file_loaded` held
-  up by 0.5 s it stays paused every time (8 of 8, mpv 0.42), also in a book that isn't finished. The session counts
-  listening meanwhile. Likely the same in multi-file books with files over 40 MB, which reload too (not tried).
+  books, and on `main` too. It is a race: a seek of over 60 s loads the file again (`_mp3_stop_and_load`), and `_on_slider_right_clicked`
+  unpauses at once. If the reload finishes after that, `_on_file_loaded` puts back the pause from before the click
+  (`_mp3_seek_was_playing`). The session counts listening meanwhile. Likely the same in multi-file books with files over 40 MB,
+  which reload too (not tried).
+  **How often** (2027-01-01, mpv 0.37, `cut_none_long_launch_done_atend_right_undo_other_back`, a finished book at its end): it depends on
+  the machine, and there it can be every time. 6 of 6 in the review sandbox, with `/tmp` on disk (ext4). In an Ubuntu 24.04 container 3 of 3 with
+  the test's files in RAM (unpaused 4 ms after the click, loaded after 16 to 19), 0 of 7 on that container's disk (loaded after 11 to 24 ms,
+  unpaused after 26 to 192). So RAM isn't required; what sets the order in each place isn't known.
+  **To make it fail every time:** hold `_on_file_loaded` up by 0.5 s (8 of 8, mpv 0.42), also in a book that isn't finished. Letting the
+  reload remember that the click wants to play cured it (2 of 2, a throwaway version).
 
 - **[2026-12-30] A half-copied plain MP3 is marked finished where the copy ends.** Same made-up file, saved at
   40 s: it plays to 49.7 s, then "Marked as finished.". A plain MP3 has no length in it, so to mpv this is a
