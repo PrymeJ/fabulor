@@ -1,3 +1,13 @@
+## Less memory — 2027-01-01 Session 7
+
+For `fix/memory-read-ahead-and-trim`. No commands needed. "Memory" is what the system monitor shows for the app (`python`).
+
+- [ ] Note the memory. Open six different books from DriveD, a few seconds each. It stays well under 1 GB. It was 1.5 GB and more.
+- [ ] Hold Left, then Right, in "Torpedo Juice" and "Shadow Country". The sound is back at once, as before.
+- [ ] "Shadow Country": skip over the end of a file and back again. As fast as before.
+- [ ] Switch books and open and close the Library, Settings and Stats right after, for about 10 s. Nothing stutters that didn't before.
+- [ ] Listen to a book for a while, as usual. No gaps.
+
 ## 0:00:00 is no progress in the Library — 2027-01-01 Session 6 — passed, Pryme, 2027-01-01
 
 For `fix/zero-time-is-not-progress`. No commands needed.

@@ -17,6 +17,23 @@ look at. With the limit, a real loss is found either way: 2 s after the seek is 
 place now waits in `Player._reload_then`, and `_on_file_loaded` goes there, under `_restore_lock` up to and including the seek, like
 `_pending_local_pos` for a change of file.
 
+## 2027-01-01 — The app held 1 to 2 GB: mpv reads hours ahead, and freed memory stays with the C library
+
+**Cause.** Two things, measured with `tools/memory_probe.py`:
+- mpv's limits are 150 MB ahead and 50 MB behind. For a book on DriveD (NTFS through FUSE) it fills them. The same file on `/home` is read 1 second ahead.
+- At a change of book mpv frees that, but glibc keeps it, mostly in per-thread pools the next book doesn't use.
+
+**Fix.** `demuxer-max-bytes` 32 MiB and `demuxer-max-back-bytes` 16 MiB, set on the instance in `_ensure_mpv` next to `demuxer-lavf-o`; the
+constructor is unchanged. And `malloc_trim(0)` 3 s after `book_ready` (`memory_trim.py`). Six books: 1643 MB before, 334 MB after.
+
+**When the trim runs.** On the main thread, so nothing can start to move meanwhile; 9 to 14 ms. `in_motion` holds it back during a change of book, any slide
+or fade of the window, and while a panel or the sidebar is open, since panels have fades of their own. It asks again every 0.5 s. So with the
+Library left open, the memory is returned once it closes. The 4 s pulse of a running Sleep timer or Sprint doesn't count: it never ends.
+A list can miss an animation, so the real-window test looks for running ones itself, through every animation object in the process.
+
+**Not slower.** Old and new in turns, five DriveD books: the numbers are in `review/Report_270101_memory_use.md`. One first pass looked slower across files (0.74 s
+against 0.93 s, 6 samples); with 24 samples it was 0.84 s against 0.87 s. Six samples are too few for a time that varies by half a second.
+
 ## 2027-01-01 — A right click on the bar left a big MP3 paused: the reload put back the pause from before the click
 
 **Symptom.** Paused, right click on the progress bar over a minute away in a long MP3: it goes there but stays paused, while the listening session

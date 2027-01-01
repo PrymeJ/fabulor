@@ -5,6 +5,14 @@ list scannable. Kept, not deleted, per the project's normal practice of not thro
 that isn't fully duplicated in NOTES.md/SESSION.md/a commit message. Order is the same relative
 order these entries had in TODO.md before the split (2026-07-30).
 
+- [2027-01-01, DONE 2027-01-01] **The app holds 1 to 2 GB of memory.** The first step is built on `fix/memory-read-ahead-and-trim` (NOTES.md, 2027-01-01). The second, a limit on the cover caches, has its own
+  entry in TODO.md. The entry as it stood:
+
+  - **[2027-01-01] NEXT: the app holds 1 to 2 GB of memory.** Measured, with a proposal, in `review/Report_270101_memory_use.md`. mpv reads 150 MB ahead
+    for a book on DriveD, and what it frees at a change of book isn't returned to the system. Two mpv options and a `malloc_trim` after a change of book brought six
+    books from 2082 to 346 MB. The options go into `_ensure_mpv`, so they need Pryme's explicit OK. Second step: a limit on the cover caches, which would take 2.9 GB
+    at 5,000 books.
+
 - [2026-09-17, DONE 2027-01-01] **Cover test gap.** `tests/test_realapp_bad_covers.py`: nine kinds of damaged picture, in every view that shows one. The app copes. The entry as it stood:
 
   - [2026-09-17] TEST, minor: add a deliberately corrupted image file as a book's cover and confirm
