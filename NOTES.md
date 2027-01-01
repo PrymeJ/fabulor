@@ -1,3 +1,17 @@
+## 2027-01-01 — A right click on the bar left a big MP3 paused: the reload put back the pause from before the click
+
+**Symptom.** Paused, right click on the progress bar over a minute away in a long MP3: it goes there but stays paused, while the listening session
+counts. On mpv 0.37 on some machines every time (6 of 6 in the review sandbox), on others never.
+
+**Cause.** Such a seek loads the file again. `_mp3_stop_and_load` notes whether the book was playing, and `_on_file_loaded`, on mpv's thread,
+sets that when the file is open. The click seeks first and unpauses a few milliseconds later. Unpaused before the file was open, the old
+pause was put back over it. Which comes first is down to the machine: in containers, 4 ms against 16 to 19 (paused), or 26 to 192 against 11 to 24 (plays).
+Multi-file books with files over 40 MB do the same, but only with the chapter notches off: with them a right click goes to a chapter's start.
+
+**Fix.** `Player.pause`'s setter also updates what the reload puts back (`_mp3_seek_was_playing`), before it writes to mpv. `_on_file_loaded` reads
+it, writes mpv's pause, and looks again: a Play or Pause in between is then seen by one side or is the later write. No lock: both writes
+wait for mpv. The Sleep timer's pause during a reload was lost in the same way, and holds now.
+
 ## 2027-01-01 — Short skips loaded a big file again in every file but the first, and a skip was lost while a file opened
 
 **Symptom.** Pryme, "Test 9 - Big files" (3 files of 96 MB): while skipping, the total time keeps up, the chapter lags, stops and catches up. Only

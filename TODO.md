@@ -15,7 +15,6 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
 - [2027-01-01] Play after a stop at a bad file starts at the place last stored, up to 0.1% of the book off
 - [2026-12-31] **NEXT:** a varying-bitrate MP3 without a length header reads as much too short
 - [2026-12-31] Books at 0:00:00 in the Library still show a progress and stand under Progress
-- [2026-12-31] A right click on the progress bar can leave a long MP3 paused
 - [2026-12-30] A half-copied plain MP3 is marked finished where the copy ends
 
 
@@ -955,18 +954,6 @@ isolation.
   like this. It doesn't need the seek-landing work: the limit should be one second of the time that is shown.
   Places: `BookDelegate._resolve_playback`, the Progress sort and filter, `_live_pos`, the database query.
 
-- **[2026-12-31] A right click on the progress bar can leave a long MP3 paused.** It should go there and play. Healthy
-  books, and on `main` too. It is a race: a seek of over 60 s loads the file again (`_mp3_stop_and_load`), and `_on_slider_right_clicked`
-  unpauses at once. If the reload finishes after that, `_on_file_loaded` puts back the pause from before the click
-  (`_mp3_seek_was_playing`). The session counts listening meanwhile. Likely the same in multi-file books with files over 40 MB,
-  which reload too (not tried).
-  **How often** (2027-01-01, mpv 0.37, `cut_none_long_launch_done_atend_right_undo_other_back`, a finished book at its end): it depends on
-  the machine, and there it can be every time. 6 of 6 in the review sandbox, with `/tmp` on disk (ext4). In an Ubuntu 24.04 container 3 of 3 with
-  the test's files in RAM (unpaused 4 ms after the click, loaded after 16 to 19), 0 of 7 on that container's disk (loaded after 11 to 24 ms,
-  unpaused after 26 to 192). So RAM isn't required; what sets the order in each place isn't known.
-  **To make it fail every time:** hold `_on_file_loaded` up by 0.5 s (8 of 8, mpv 0.42), also in a book that isn't finished. Letting the
-  reload remember that the click wants to play cured it (2 of 2, a throwaway version).
-
 - **[2026-12-30] A half-copied plain MP3 is marked finished where the copy ends.** Same made-up file, saved at
   40 s: it plays to 49.7 s, then "Marked as finished.". A plain MP3 has no length in it, so to mpv this is a
   healthy shorter file and a real end. Files that are damaged rather than cut are not affected
@@ -1056,6 +1043,8 @@ isolation.
   `test_a_single_mp3_restored_past_60s_comes_back_playing_at_the_target`: 2 of 24 runs at `ad049db`,
   3 of 23 at `082ed24`; without the delays none in 15. Pressing Play works around it. Idea: let the
   reload's play state be set in one place, after the stop-and-load has finished.
+  2027-01-01: an unpause during the reload is remembered now (the right-click fix), which should cover this order. Not checked
+  with those delays; one just before the reload starts can still be missed.
 
 - **[2026-11-02] README screenshots from a legal demo library.** The README (`72106c5`) has no
   screenshots. Pryme won't publish them with his real library, even self-made audiobooks: real

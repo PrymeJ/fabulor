@@ -1,3 +1,18 @@
+## Session Summary — 2027-01-01 Session 3 — a right click on the bar plays, also in a big MP3
+
+Branch `fix/right-click-plays`, not merged yet. NOTES.md, 2027-01-01. Pryme passed all live checks (TESTING.md).
+
+- **A right click on the progress bar while paused** could leave a big MP3 paused. A jump of over a minute loads the file again, and the reload put
+  back the pause from before the click if it finished after the unpause. A Play or Pause during the reload now updates what it puts back.
+- **Multi-file books with files over 40 MB** had it too, but only with the chapter notches off.
+- **An ordinary click** keeps the state: paused stays paused, playing plays on.
+- **The Sleep timer's pause** during such a reload was lost in the same way. It holds now.
+- **Tests:** `tests/test_right_click_plays.py` (34) forces both orders, for a single file and for several, with fakes and in the real window with 44 MB
+  files. The cases with the unpause first fail on the code before.
+- **mpv 0.37** (an Ubuntu 24.04 container): the new tests pass, and `cut_none_long_launch_done_atend_right_undo_other_back`, which failed there, passes
+  6 of 6, in RAM and on disk.
+- **Full suite:** on `1eb3f6d` (the final code): 2616 passed, 2 skipped, none failed, in three lanes, 37 minutes.
+
 ## Session Summary — 2027-01-01 Session 2 — short skips in big multi-file books don't load the file again
 
 Branch `fix/short-skips-dont-reload`, merged 2027-01-01. Reported by Pryme ("Test 9 - Big files"). NOTES.md, 2027-01-01. Pryme passed all
