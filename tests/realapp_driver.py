@@ -212,6 +212,102 @@ def main():
         mw._save_current_progress()
         out["clicked"] = stored(book)
 
+    elif scenario.startswith("held_skips_"):
+        # Three files over the 40 MB from which a long seek loads the file again. Skips are held by
+        # the arrow keys (25 a second) and the skip buttons, inside a file and over a boundary,
+        # with Undo after and while the next file opens, playing or paused.
+        from PySide6.QtCore import QEvent, QPoint, Qt
+        from PySide6.QtGui import QKeyEvent
+        from PySide6.QtTest import QTest
+        from fabulor.player import Player
+        part_of, playing = scenario.split("_")[2], scenario.endswith("_playing")
+        book = make_book("A - Book", 3, 2750)
+        ScannerWorker(str(db.db_path)).run_scan()
+        starts = [r["cumulative_start_ms"] / 1000 for r in db.get_book_files(book)]
+        save_position(book, starts[1] + 60)
+        reloads, seeks = [], []
+        real_load, real_seek = Player._mp3_stop_and_load, Player.seek_async
+        Player._mp3_stop_and_load = lambda self, *a, **k: (
+            reloads.append(1), real_load(self, *a, **k))[1]
+        Player.seek_async = lambda self, *a, **k: (seeks.append(1), real_seek(self, *a, **k))[1]
+        mw = start()
+        settle(2)
+        p = mw.player
+        if playing:
+            QTest.mouseClick(mw.play_pause_button, Qt.LeftButton)
+            wait_playing(mw)
+        step = config.get_skip_duration()
+        log = out["log"] = []
+
+        def go(pos):
+            p.seek_async(pos)
+            wait_until(lambda: p.settled, 5)
+            settle(0.5)
+            wait_until(lambda: time.time() - p._last_undo_click_time > config.get_undo_duration(), 6)
+            reloads.clear()
+            seeks.clear()
+            return p.time_pos
+
+        def note(name, asked, took):
+            quiet = wait_until(lambda: p.settled, 5)
+            shown = p.time_pos
+            settle(1)
+            raw = p.instance.time_pos + starts[[os.path.basename(f["file_path"]) for f in
+                                                p._virtual_timeline].index(
+                                                os.path.basename(p.instance.path))]
+            log.append({"what": name, "asked": asked, "shown": shown, "took": took, "settled": quiet,
+                        "mpv": raw, "now": p.time_pos, "file": p._current_vt_index + 1,
+                        "paused": bool(p.instance.pause), "reloads": len(reloads),
+                        "skips": len(seeks), "chapter": mw.current_chapter_label.text(),
+                        "bar": mw.progress_slider.value() / 1000 * p.duration})
+
+        def held(key, n, stop=lambda: False):
+            t0 = time.monotonic()
+            for i in range(n):
+                app.sendEvent(mw, QKeyEvent(QEvent.KeyPress, key, Qt.NoModifier, "", i > 0))
+                settle(0.04)
+                if stop():
+                    break
+            app.sendEvent(mw, QKeyEvent(QEvent.KeyRelease, key, Qt.NoModifier))
+            return (i + 1) * step * (1 if key == Qt.Key_Right else -1), time.monotonic() - t0
+
+        def undo(name, to, took):
+            offered = mw.undo_overlay.isVisible()
+            seeks.clear()
+            mw._perform_undo()
+            note(name, to, 0)
+            log[-1]["offered"] = offered
+
+        if part_of == "inside":
+            for part in (0, 1, 2):
+                for key in (Qt.Key_Left, Qt.Key_Right):
+                    at = go(starts[part] + 1200)
+                    moved, took = held(key, 40)
+                    note(f"inside {part + 1}", at + moved, took)
+            at = go(starts[1] + 30)
+            t0 = time.monotonic()
+            QTest.mousePress(mw.rewind_button, Qt.LeftButton)
+            settle(2)
+            QTest.mouseRelease(mw.rewind_button, Qt.LeftButton)
+            note("button", at - len(seeks) * step, time.monotonic() - t0)
+            go(starts[2] + 1200)
+            bar = mw.progress_slider
+            QTest.mouseClick(bar, Qt.LeftButton, Qt.NoModifier,
+                             QPoint(round(bar.width() * .9), 5))
+            note("jump", p.time_pos, 0)
+        else:
+            for key, at in ((Qt.Key_Left, starts[1] + 60), (Qt.Key_Right, starts[1] - 60),
+                            (Qt.Key_Left, starts[2] + 60)):
+                at = go(at)
+                moved, took = held(key, 40)
+                note("across", at + moved, took)
+                undo("undo after", at, 0)
+                at = go(at)
+                index = p._current_vt_index
+                held(key, 40, lambda: p._current_vt_index != index)
+                undo("undo while opening", at, 0)
+        mw.close()
+
     elif scenario.startswith("end_press_"):
         # end_press_<vt|single>: a bar held at a finished book's end. The tick kept writing 100%
         # to it under the mouse (Pryme, 2026-12-31: "blinks").

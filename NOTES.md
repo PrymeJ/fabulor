@@ -1,3 +1,36 @@
+## 2027-01-01 — Short skips loaded a big file again in every file but the first, and a skip was lost while a file opened
+
+**Symptom.** Pryme, "Test 9 - Big files" (3 files of 96 MB): while skipping, the total time keeps up, the chapter lags, stops and catches up. Only
+in the second and third file.
+
+**Cause.** A jump of over 60 s in an MP3 over 40 MB loads the file again. The distance was taken from `_cached_time_pos`, which is the place
+within the file, minus `_file_offset`: in the second file that is hours off, so a 5 s skip counted as a jump. Skips made during a reload are
+ignored by the buttons and keys, so about two of three were lost in a held key.
+
+**The second fault, behind it.** With only the sum put right, a skip made while the book's next file was still opening went to mpv, which had no
+file yet, and was dropped; `_on_file_loaded` then went to the place asked for first, and the bar hopped back. Usually one skip per boundary, once 22.
+The reload had hidden it.
+
+**Fix** (`player.py`).
+- The distance is counted from the place shown (`time_pos`), in single files as well: mpv's own position also lags behind held skips, and
+  stands elsewhere at a held place. A dropped file that is opened again passes `moved_from`: there the place shown is already the target.
+- While a file opens, `seek_async` leaves the newest place in `_pending_local_pos`, and `_on_file_loaded` goes there.
+
+**Traps.**
+- Taking that place and marking the file as open in one hold of `_restore_lock` isn't enough. The seek has to be sent in the same hold: a skip
+  after the mark goes straight to mpv, and the older place sent after it would win. The other side is the same: `seek_async` sets
+  its target and looks at the mark in one hold. `test_a_skip_during_the_hand_over_is_never_lost` forces a skip in at each point.
+- A seek into another file during a reload used to leave `_is_vt_file_switch` set for good: `_on_file_loaded` returned early for the reload. That was
+  harmless; with skips now waiting while it is set, it would have frozen the book. `_reload_gave_way` tells the two files apart by path.
+- At a cut file's end `is_seeking` never clears, so `_sync_persistence` took a skip back for a seek under way and didn't store it. The reload hid
+  that too, for the first skip in a big file. It asks `seek_under_way` now.
+- Eight measuring runs at once on one drive made a skip take 11 s to sound. Alone it took 0.05 s. The first numbers for the old code (a hold that
+  wasn't playing after 30 s) came from such a run as well.
+
+**Measured,** 10 s skips, 25 a second, at 2x, on "Test 9 - Big files" and "Shadow Country" (5 files of 230 MB): no reload, none of 100 to 150
+skips lost, inside a file and over a boundary both ways, sound back within 0.05 s, Undo within 0.3 s of the place. Before: 46 to 53 reloads in 6 s, and about
+100 of 150 skips lost.
+
 ## 2027-01-01 — A skip back in a big MP3 could hang for over a minute: ffmpeg thins out its list of places
 
 **Symptom.** "Torpedo Juice" (one MP3, 1.5 GB, 2x), Left held for some 10 s: silence, then "No sound. Press Play to retry." The sound was

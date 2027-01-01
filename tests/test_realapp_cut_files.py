@@ -91,6 +91,23 @@ CASES = {
         (12500, "rests"), (12500, "plays"), (16522.2, "stopped"), (16522.2, "stopped")],
     "cut_half_big2_launch_play_bar58_hold": [
         (6500, "rests"), (6500, "plays"), (10416.2, "stopped"), (10416.2, "stopped")],
+    # Short skips from a cut end: still past it, so the book stays stopped, where the skip went. Then
+    # back into the part that is there. Over 40 MB, and below.
+    "cut_half_big3_launch_play_bar92_rew_arrow_fwd_bar70": [
+        (12500, "rests"), (12500, "plays"), (16522.2, "stopped"), (16517.2, "stopped"),
+        (16512.2, "stopped"), (16517.2, "stopped"), (12571.2, "plays")],
+    "cut_half_big2_launch_bar58_rew_play_arrow_mend_play": [
+        (6500, "rests"), (10416.2, "rests"), (10411.2, "rests"), (10411.2, "stopped"),
+        (10406.2, "stopped"), (10406.2, "rests"), (10416.2, "plays")],   # the place last stored (TODO.md)
+    "cut_half_far2_launch_play_bar58_rew_fwd_undo": [
+        (50, "rests"), (50, "plays"), (347.2, "stopped"), (342.2, "stopped"),
+        (347.2, "stopped"), (347.2, "stopped")],   # that offer is over: to where the skips began
+    # Short skips from a held place: back into what is there, or not far enough.
+    "cut_near_single_launch_rew_undo": [
+        (80, "stopped"), (75, "passed"), (80, "stopped")],
+    "cut_half_long_launch_rew_arrow_fwd_other_back": [
+        (6000, "stopped"), (6000, "stopped"), (6000, "stopped"), (6000, "stopped"),
+        (6000, "gone"), (6000, "stopped")],
     # Healthy, varying bitrate, no length header: mpv reads file 2 as much shorter than stored. A
     # seek past what it reads plays, and where the sound ends the book goes on to file 3.
     "cut_vbrhi_far2_launch_play_bar56_thru": [
@@ -208,8 +225,11 @@ def test_the_saved_place_survives(runs, scenario):
         if state == "passed":
             assert s["banner"] == PASSED, where
         elif state == "stopped" and pos is not None:
-            for value in s["stored"].values():
-                assert abs(value - s["pos"]) < 1, where
+            if step in ("rew", "fwd", "arrow"):   # the config follows by 0.1%, the database later
+                assert abs(s["stored"]["config"] - s["pos"]) < 1 + s["row_length"] / 1000, where
+            else:
+                for value in s["stored"].values():
+                    assert abs(value - s["pos"]) < 1, where
         if state in ("rests", "ended"):
             assert s["banner"] is None, where
 

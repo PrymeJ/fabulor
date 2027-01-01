@@ -601,6 +601,14 @@ there is none; the second one makes the seek (added 2026-12-31). Any code that r
 Without it both can find nothing: the book stays at 0:00, and that is saved. `_position_trusted` stays False while a restore
 is owed. Pinned by `tests/test_vt_restore_race.py` and `tests/test_realapp_restore_and_hold.py`.
 
+### A place asked for while a multi-file book's file opens is handed over under `Player._restore_lock` too
+mpv drops a seek until the file is open, so `seek_async` leaves the newest place in `_pending_local_pos` and `_on_file_loaded` goes
+there (added 2027-01-01). Each side does its whole part in one hold: `_on_file_loaded` takes the place, clears `_is_vt_file_switch`,
+sets the target **and sends the seek**; `seek_async` sets the target and looks at `_is_vt_file_switch`. Split either one, and a skip that lands
+in between is lost. A new way to open a file goes through `_begin_opening`; one that sets `_is_vt_file_switch` and never clears it freezes
+every later skip. Nothing that waits for mpv inside the hold (`command_async` is fine). Pinned by `tests/test_skips_across_files.py`
+and `tests/test_realapp_held_skips.py`.
+
 ### Whether a file's end is real is asked of `Player._sought`, never of the seek state
 `_is_seeking`/`_seek_target` can say "landed" for a seek past a cut file's end: mpv 0.37 echoes the place asked for,
 and a big file is loaded again (added 2026-12-31). So every place in a multi-file book that sets `_seek_target` for a

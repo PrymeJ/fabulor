@@ -11,7 +11,8 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
 
 ### Worth fixing
 - [2027-01-01] A skip that is still running is taken for lost sound: "No sound. Press Play to retry."
-- [2026-12-31] Every skip in the second or later file of a book with big MP3 files loads the file again
+- [2027-01-01] Undo right after a jump of over a minute in a big MP3 can be lost
+- [2027-01-01] Play after a stop at a bad file starts at the place last stored, up to 0.1% of the book off
 - [2026-12-31] **NEXT:** a varying-bitrate MP3 without a length header reads as much too short
 - [2026-12-31] Books at 0:00:00 in the Library still show a progress and stand under Progress
 - [2026-12-31] A right click on the progress bar can leave a long MP3 paused
@@ -926,13 +927,15 @@ isolation.
   wrong with the sound. Any slow seek can do this, so it is worth fixing even once that hang is gone. Mind that a real
   lost output during a seek must still be found.
 
-- **[2026-12-31] Every skip in the second or later file of a book with big MP3 files loads the file again. Don't just fix the sum.**
-  Pryme, "Test 9 - Big files": the total time keeps up, the chapter lags, stops and catches up. `seek_async` takes `_file_offset`
-  off `_cached_time_pos`, which is already the place within the file, so there a 5 s skip counts as a jump of hours, over the
-  60 s limit. Since `89c9afb`. Taking that out stops the reloads, but puts these skips on mpv's seek in place: on 2026-12-31 that book's last file then
-  hung for 7 and 11 s in held skips, and a single paced skip took 11 s. A reload took 0.1-0.35 s in that file. That hang is
-  fixed (NOTES.md, 2027-01-01), so this is next, as its own step.
-  (A first measurement said 50 ms at worst: it never went far from where the file was opened.)
+- **[2027-01-01] Undo right after a jump of over a minute in a big MP3 can be lost.** On `main` too, single MP3s included. The jump loads the
+  file again (`_mp3_stop_and_load`), and a second seek while that runs is sent to mpv, which has no file yet: the bar shows the old
+  place, and the sound plays from the jump's. Seen when Undo came 0 or 20 ms after the jump, never at 50 ms, so not by hand; a slow drive may
+  widen it. Idea: remember the newest place, as is done since 2027-01-01 while another file of the book opens (`_pending_local_pos`).
+
+- **[2027-01-01] Play after a stop at a bad file starts at the place last stored, up to 0.1% of the book off.** Older than the skip fix.
+  Stopped at a cut file's end, one skip back (shown), the file repaired, Play: a book of 5 hours started 10 s after the place shown.
+  `unreadable_try_again` takes `_set_open_guard`'s place, which is the stored one, and `_sync_persistence` stores in steps of 0.1%. Idea: store the place
+  shown first (`_save_current_progress`). Pinned as it is in `cut_half_big2_launch_bar58_rew_play_arrow_mend_play` (`tests/test_realapp_cut_files.py`).
 
 - **[2026-12-31] NEXT: a varying-bitrate MP3 without a length header reads as much too short.** Such a file (VBR, no
   Xing header) states no length, so mpv works it out from the first frames. A healthy made-up one of 130 s reads as
