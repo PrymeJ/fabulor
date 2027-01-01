@@ -1,3 +1,14 @@
+## Session Summary — 2027-01-01 Session 4 — the last chapter's notch is drawn
+
+Branch `fix/last-chapter-notch`, not merged yet. Reported by Pryme ("Test 9 - Big files": nothing at 66.7%). Live checks: TESTING.md, open.
+
+- **The last chapter's notch was missing in every book**, and a two-chapter book had none, since notches exist (`d11d10f`). The drawing skipped the
+  first and last marker "as requested", but each marker is a chapter's start, so the last one isn't the end of the book. Pryme doesn't know
+  of such a request. In many M4Bs the last chapter starts at 99 to 100%, so it didn't show.
+- **Now** every chapter start but the book's own gets one, unless it falls within 3 pixels (1%) of either end of the bar. Top and bottom
+  alternate by chapter, so one left out doesn't flip the others. A right click still goes to all of them.
+- **Tests:** `tests/test_chapter_notches.py` reads the painted pixels; 9 of its cases fail on the code before. The full suite wasn't run.
+
 ## Session Summary — 2027-01-01 Session 3 — a right click on the bar plays, also in a big MP3
 
 Branch `fix/right-click-plays`, merged 2027-01-01. NOTES.md, 2027-01-01. Pryme passed all live checks (TESTING.md).

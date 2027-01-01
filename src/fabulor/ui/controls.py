@@ -31,6 +31,9 @@ _GRADIENT_STOPS = {
     },
 }
 
+_NOTCH_EDGE_PX = 3   # a chapter start this close to the bar's end gets no notch
+
+
 class ClickSlider(QWidget):
     valueChanged = Signal(int)
     sliderPressed = Signal()
@@ -171,8 +174,17 @@ class ClickSlider(QWidget):
         else:
             self._start_reveal(skip_animation=skip_animation)
 
+    def _notches(self):
+        """(chapter index, x) of every notch to draw. Each marker is a chapter's START, so the
+        last one is a real boundary too; only the book's own start is none. A start closer than
+        _NOTCH_EDGE_PX to either end (a short intro, the end credits) gets no notch: it would
+        stick to the bar's edge. Right-click snapping uses all markers."""
+        w = self.width()
+        xs = ((i, int(ratio * w)) for i, ratio in enumerate(self._markers) if i > 0)
+        return [(i, x) for i, x in xs if _NOTCH_EDGE_PX <= x < w - _NOTCH_EDGE_PX]
+
     def _start_reveal(self, skip_animation=False):
-        num_notches = max(0, len(self._markers) - 2)
+        num_notches = len(self._notches())
         if num_notches == 0:
             self._revealed_count = 0.0
             self.update()
@@ -464,35 +476,26 @@ class ClickSlider(QWidget):
             mid = self.width() // 2
             p.drawLine(mid, 0, mid, self.height())
 
-        if self._markers and len(self._markers) > 2:
-            mid_y = self.height() // 2
-            # Draw subtle markers for internal chapter boundaries
-            # Skip first (0) and last (len-1) as requested
-            m_len = len(self._markers)
-            for i, ratio in enumerate(self._markers):
-                if i == 0 or i == m_len - 1:
-                    continue
-                
-                # Determine the reveal sequence order based on flow direction
-                if self._reveal_from_left:
-                    order = i
-                else:
-                    order = m_len - 1 - i
+        notches = self._notches()
+        mid_y = self.height() // 2
+        for n, (i, x) in enumerate(notches):
+            # Determine the reveal sequence order based on flow direction
+            order = n if self._reveal_from_left else len(notches) - 1 - n
 
-                # Organic individual notch fade-in using easing curve
-                progress = max(0.0, min(1.0, self._revealed_count - (order - 1)))
-                if progress <= 0:
-                    continue
-                opacity_ratio = self._notch_easing.valueForProgress(progress)
+            # Organic individual notch fade-in using easing curve
+            progress = max(0.0, min(1.0, self._revealed_count - order))
+            if progress <= 0:
+                continue
+            opacity_ratio = self._notch_easing.valueForProgress(progress)
 
-                x = int(ratio * self.width())
-                c = QColor(self._notch_color)
-                c.setAlpha(int(self._notch_opacity * opacity_ratio))
-                p.setPen(c)
-                if i % 2 == 1:
-                    p.drawLine(x, mid_y, x, self.height()) # Center to Bottom
-                else:
-                    p.drawLine(x, mid_y, x, 0)             # Center to Top
+            c = QColor(self._notch_color)
+            c.setAlpha(int(self._notch_opacity * opacity_ratio))
+            p.setPen(c)
+            # By chapter, not by notch: one left out at the edge doesn't flip the others
+            if i % 2 == 1:
+                p.drawLine(x, mid_y, x, self.height()) # Center to Bottom
+            else:
+                p.drawLine(x, mid_y, x, 0)             # Center to Top
         p.end()
 
 class FreezableLabel(QLabel):

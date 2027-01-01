@@ -1,3 +1,12 @@
+## The last chapter's notch — 2027-01-01 Session 4
+
+For `fix/last-chapter-notch`. No commands needed.
+
+- [ ] "Test 9 - Big files": notches at 33.3% (bottom half) and 66.7% (top half).
+- [ ] "The Two Towers": one notch at 56.6%.
+- [ ] "Ash and Bones": no line at the right edge of the bar.
+- [ ] Switch between two books: the notches still appear one after another.
+
 ## A right click on the bar plays — 2027-01-01 Session 3 — passed, Pryme, 2027-01-01
 
 For `fix/right-click-plays`. No commands needed.
