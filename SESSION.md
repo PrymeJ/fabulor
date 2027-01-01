@@ -1,6 +1,7 @@
 ## Session Summary — 2027-01-01 Session 2 — short skips in big multi-file books don't load the file again
 
-Branch `fix/short-skips-dont-reload`, not merged. Reported by Pryme ("Test 9 - Big files"). NOTES.md, 2027-01-01. Live checks: TESTING.md.
+Branch `fix/short-skips-dont-reload`, merged 2027-01-01. Reported by Pryme ("Test 9 - Big files"). NOTES.md, 2027-01-01. Pryme passed all
+live checks (TESTING.md), and tried an M4B too. The suite wasn't run again after the merge: `main` had no other changes.
 
 - **Short skips in the second and later files** loaded the file again each time, and most held skips were ignored meanwhile. The distance was
   worked out wrongly. It is now counted from the place shown. Jumps of over 60 s still load the file again.
