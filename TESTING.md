@@ -1,13 +1,13 @@
-## A limit on covers in memory, and the scrollbar click — 2027-01-01 Session 8
+## A limit on covers in memory, and the scrollbar click — 2027-01-01 Session 8 — passed, Pryme, 2027-01-01
 
 For `feat/cover-memory-limit`. No commands needed. Your library fits in the limit, so the first two should be exactly as before.
 
-- [ ] Start the app, open the Library right away and scroll fast. No more placeholders than before.
-- [ ] Switch through all the views, then open Stats and Tags. Every cover is there.
-- [ ] Square view, right after a start: click beside the scrollbar's handle several times. The pages don't flash.
-- [ ] Hold the mouse button there. It keeps paging and stops when the handle reaches the pointer.
-- [ ] Drag the handle and use the wheel. Both are as before.
-- [ ] Change a book's cover in Book Detail. The new one shows in the Library, Stats and Tags.
+- [x] Start the app, open the Library right away and scroll fast. No more placeholders than before.
+- [x] Switch through all the views, then open Stats and Tags. Every cover is there.
+- [x] Square view, right after a start: click beside the scrollbar's handle several times. The pages don't flash.
+- [x] Hold the mouse button there. It keeps paging and stops when the handle reaches the pointer.
+- [x] Drag the handle and use the wheel. Both are as before.
+- [x] Change a book's cover in Book Detail. The new one shows in the Library, Stats and Tags.
 
 ## Less memory — 2027-01-01 Session 7 — passed, Pryme, 2027-01-01
 

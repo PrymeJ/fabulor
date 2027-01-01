@@ -1,6 +1,6 @@
 ## Session Summary — 2027-01-01 Session 8 — a limit on covers in memory, and a calmer scrollbar click
 
-Branch `feat/cover-memory-limit`, not merged. Measurements and decisions: `review/Report_270101_cover_memory.md`.
+Branch `feat/cover-memory-limit`, merged the same day (`35db785`). Pryme passed all live checks (TESTING.md). Measurements and decisions: `review/Report_270101_cover_memory.md`.
 
 - **Covers now have a limit: an eighth of the computer's memory** (`ui/cover_memory.py`). About 1,000 books fit with 8 GB, 2,000 with 16 GB. Below it nothing is dropped and the app
   behaves as before.
