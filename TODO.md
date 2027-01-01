@@ -10,7 +10,7 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
 ## Summary index
 
 ### Worth fixing
-- [2027-01-01] **NEXT:** the app holds 1 to 2 GB of memory; two thirds of it can go with a small change
+- [2027-01-01] Covers are never dropped from memory: 2.9 GB at 5,000 books
 - [2026-12-31] A varying-bitrate MP3 without a length header reads as much too short (one real book)
 - [2026-12-30] A half-copied plain MP3 is marked finished where the copy ends
 
@@ -90,6 +90,11 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
   third of the suite run beside the other two (every second test file by name). The same files up to
   that one, alone, didn't crash: 3 runs on `fix/scan-banner-in-place`, 4 on `main`. No backtrace beyond
   Python's.
+
+- [2027-01-01] Another crash, perhaps unrelated, and this one can be reproduced: `test_cover_panel_nav.py` passes all 17 tests, then Python crashes while
+  shutting down, inside PySide's own cleanup (`Shiboken::Object::removeParent`). Only when run alone and not compiled yet: with
+  `PYTHONDONTWRITEBYTECODE=1` and its `.pyc` in `tests/__pycache__` deleted, 19 of 20 runs crash on `9b22086` and 20 of 20 on `b55735b`; with the `.pyc`, none
+  in about 170. The tests leave their panels open without deleting them, which may be why (not checked). Not seen in the app.
 
 ### A hovered Speed or Next button flickers when Settings tabs are switched with the keys — not to be fixed now (Pryme)
 - [2026-12-29] With the mouse parked on the Speed or Next button, switching Settings tabs with the
@@ -929,10 +934,9 @@ isolation.
 
 ## Pending
 
-- **[2027-01-01] NEXT: the app holds 1 to 2 GB of memory.** Measured, with a proposal, in `review/Report_270101_memory_use.md`. mpv reads 150 MB ahead
-  for a book on DriveD, and what it frees at a change of book isn't returned to the system. Two mpv options and a `malloc_trim` after a change of book brought six
-  books from 2082 to 346 MB. The options go into `_ensure_mpv`, so they need Pryme's explicit OK. Second step: a limit on the cover caches, which would take 2.9 GB
-  at 5,000 books.
+- **[2027-01-01] Covers are never dropped from memory.** 333 MB for 584 pictures, 2.9 GB at 5,000 books, and up to 1.2 GB more for the scaled ones. Second step of
+  `review/Report_270101_memory_use.md`, which says what to settle first. Left for later (Pryme, 2027-01-01). The first step, mpv's read-ahead and
+  returning freed memory, is done.
 
 - **[2026-12-31] A varying-bitrate MP3 without a length header reads as much too short.** Such a file (VBR, no
   Xing header) states no length, so mpv works it out from the first frames. A healthy made-up one of 130 s reads as

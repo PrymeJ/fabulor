@@ -34,7 +34,7 @@ offscreen and silent. The real files are only read.
 | `cache=no` | 485 MB | no protection against a slow drive |
 | `MALLOC_ARENA_MAX=2` | 865 MB | has to be set before the process starts |
 
-## Proposal (not built)
+## Proposal (step 1 built later the same day, see the end)
 
 - **Step 1, small:** both options from the "both" row. The two mpv options go next to `demuxer-lavf-o` in `_ensure_mpv`, so they need Pryme's explicit
   OK. The trim runs once, a while after a book has loaded, and only where `malloc_trim` exists (glibc). To check first: held skips and
@@ -45,3 +45,34 @@ offscreen and silent. The real files are only read.
   around the place the list stands.
 
 Not measured: the app on the real screen, and a session of hours.
+
+## Step 1 as built (`fix/memory-read-ahead-and-trim`, `b55735b`)
+
+Memory with the app's own trim, 3 s after each book (`tools/memory_probe.py`, with and without `--before`), after each of six books:
+
+| | 1 | 2 | 3 | 4 | 5 | 6 |
+|---|---|---|---|---|---|---|
+| before | 832 MB | 1000 MB | 1246 MB | 1195 MB | 1395 MB | 1643 MB |
+| after | 425 MB | 310 MB | 320 MB | 384 MB | 308 MB | 334 MB |
+
+The trim took 9 to 14 ms. "Before" is lower than the 2082 MB above; each book stays open longer here, but whether that is why wasn't checked.
+
+**Skips.** From the command until mpv plays on at the new place. Median, old and new in turns, at 1x, the real window on real DriveD books, offscreen and silent.
+mpv's position comes every 50 ms or so, so smaller differences mean nothing.
+
+| | before | after |
+|---|---|---|
+| Left or Right held 4 s, then let go (all five books) | 0.03 to 0.05 s | 0.05 s |
+| one long skip back, 1 minute | 0.05 to 0.08 s | 0.05 s |
+| long skip back held | 0.03 to 0.05 s | 0.03 to 0.05 s |
+| 15 to 90 minutes, M4B ("Against the Day", "Solenoid") | 0.05 to 0.10 s | 0.05 to 0.08 s |
+| 15 to 90 minutes, one big MP3 ("Torpedo Juice", loads the file again) | 0.28 to 0.83 s | 0.28 to 0.85 s |
+| 15 to 90 minutes, several MP3s ("Shadow Country") | 0.55 to 0.85 s | 0.62 to 0.81 s |
+| 15 to 90 minutes, many small MP3s ("The Tunnel") | 0.06 to 0.22 s | 0.06 to 0.20 s |
+| over a file's end, "Shadow Country" (24 each) | 0.08 s | 0.07 s |
+| back over it, "Shadow Country" (24 each) | 0.84 s | 0.87 s |
+| over and back, "The Tunnel" (24 each) | 0.07 and 0.19 s | 0.07 and 0.17 s |
+| over and back, "Against the Day" (4 each) | 0.63 and 0.57 s | 0.55 and 0.59 s |
+
+The books were dropped from the system's file cache before each run, which helped only in part: a second read after it was still faster than the first.
+

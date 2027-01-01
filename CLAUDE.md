@@ -923,6 +923,7 @@ src/fabulor/
 ├── session_recorder.py       # SessionRecorder — session open/pause/resume/close, checkpoint, furthest-pos tracking
 ├── audio_output.py           # Is there a real sound output (pactl)? OutputCheck: the same on a thread. StuckWatch: frees mpv when opening an output hangs it. Never calls mpv
 ├── audio_recovery.py         # AudioRecovery: keeps the book on the silent output while there is none, and brings the sound back
+├── memory_trim.py            # MemoryTrim: gives freed memory back to the system after a change of book (glibc only), never while anything slides or fades
 ├── unreadable_file.py        # UnreadableFileNotice: playback stopped at a file that can't be read; its banner, and carrying on after a skip
 ├── sprint_ledger.py          # HeardLedger — audio heard before and during a Listening Sprint, for backward-seek compensation (pure, no Qt)
 ├── book_switch.py            # BookSwitchState — single authority for the book-switch transition lifecycle (phase, deadzone, pre-switch captures, deferred flags)
