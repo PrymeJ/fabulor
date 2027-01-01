@@ -1,3 +1,17 @@
+## A right click on the bar plays — 2027-01-01 Session 3
+
+For `fix/right-click-plays`. No commands needed.
+
+**1. One big MP3 ("Torpedo Juice")**
+- [ ] Pause. Right click the bar far from where it stands. It goes there and plays. Do this five times, pausing each time.
+- [ ] Pause. Left click the bar far away. It goes there and stays paused.
+- [ ] Play. Left click the bar far away. It goes there and plays on.
+
+**2. Several big files ("Test 9 - Big files")**
+- [ ] Pause. Right click the bar. It goes to a chapter's start and plays.
+- [ ] Turn the chapter notches off in Settings. Pause. Right click the bar in the middle of the chapter it stands in. It goes there and plays.
+- [ ] Pause. Left click the bar in the same chapter. It stays paused. Turn the notches on again.
+
 ## Short skips in a book of big MP3s — 2027-01-01 Session 2 — passed, Pryme, 2027-01-01
 
 For `fix/short-skips-dont-reload`. No commands needed. "Test 9 - Big files"; each file is a chapter.
