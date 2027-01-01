@@ -2,7 +2,7 @@
 offscreen and silent, opening six books. The real database and settings are only read.
 
     python tools/memory_probe.py                       as the app is
-    python tools/memory_probe.py --small --trim        mpv reads 32 MB ahead, freed memory returned
+    python tools/memory_probe.py --before              as it was until 2027-01-01: mpv's own limits, no trim
     python tools/memory_probe.py --covers              also warm every cover and scroll every view
 
 "live" and "big" are what the C library has handed out, "kept free" what was freed but not given
@@ -68,10 +68,12 @@ def inner():
 
     import fabulor.player as player_mod
     real_mpv = player_mod.MPV
-    extra_options = ({"demuxer_max_bytes": "32MiB", "demuxer_max_back_bytes": "16MiB"}
-                     if "--small" in sys.argv else {})
-    player_mod.MPV = lambda *a, **k: real_mpv(*a, **{**k, "ao": "null", **extra_options})
-    from fabulor import audio_output
+    player_mod.MPV = lambda *a, **k: real_mpv(*a, **{**k, "ao": "null"})
+    from fabulor import audio_output, memory_trim
+    if "--before" in sys.argv:
+        player_mod._READ_AHEAD_BYTES = 150 * 1024 * 1024
+        player_mod._KEEP_BEHIND_BYTES = 50 * 1024 * 1024
+        memory_trim.find_malloc_trim = lambda: None
     audio_output.check_output = lambda: audio_output.READY
     from PySide6.QtCore import QEventLoop, QTimer
     from PySide6.QtWidgets import QApplication
@@ -94,10 +96,21 @@ def inner():
     show("last book open")
     player, panel = mw.player, mw.library_panel
 
+    real_trim, trims = mw.memory_trim._trim, []
+
+    def timed_trim(keep):
+        t = time.perf_counter()
+        real_trim(keep)
+        trims.append(f"{(time.perf_counter() - t) * 1000:.0f} ms")
+
+    if real_trim is not None:
+        mw.memory_trim._trim = timed_trim
+
     random.seed(2)
     books = [b for b in mw.db.get_all_books() if b.duration and os.path.isdir(b.path)]
     panel._preload_paused = lambda: True
     for book in random.sample(books, min(6, len(books))):
+        opened = time.monotonic()
         mw._on_book_play_requested(book.path)
         settle(6, lambda: mw.current_file == book.path and player.duration
                and mw._load_pos_known and not mw._switch.in_deadzone)
@@ -106,13 +119,10 @@ def inner():
             if player.duration:
                 player.seek_async(player.duration * part)
             settle(0.6)
-        took = ""
-        if "--trim" in sys.argv:
-            t = time.perf_counter()
-            libc.malloc_trim(0)
-            took = f"returned in {(time.perf_counter() - t) * 1000:.0f} ms, "
+        settle(8 - (time.monotonic() - opened))      # the app's own trim has run by then
         held = (player.instance.demuxer_cache_state or {}).get("total-bytes", 0)
-        show("another book", f"{took}mpv holds {held / 1e6:.0f} MB")
+        show("another book", f"mpv holds {held / 1e6:.0f} MB, trims {trims}")
+        trims.clear()
 
     if "--covers" in sys.argv:
         def pictures(cache):

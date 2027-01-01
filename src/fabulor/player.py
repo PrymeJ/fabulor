@@ -98,6 +98,12 @@ _VT_MP3_SIZE_THRESHOLD: int = 40 * 1024 * 1024  # 40 MB — VT files above this 
 # limit, not an amount: about 30 MB for an MP3 of 10 hours. NOTES.md, 2027-01-01.
 _SEEK_INDEX_BYTES: int = 256 * 1024 * 1024
 
+# mpv's own limits are 150 MB ahead and 50 MB behind, and for a book on a slow kind of drive
+# (DriveD) it fills them: three hours of audio for every book. 32 MB is still 30 minutes or more
+# at 128 kbps. NOTES.md, 2027-01-01 (memory).
+_READ_AHEAD_BYTES: int = 32 * 1024 * 1024
+_KEEP_BEHIND_BYTES: int = 16 * 1024 * 1024
+
 # _logical_pos delta-accumulation: sample-to-sample GLOBAL-position delta above which a
 # raw time-pos sample is treated as a discontinuity (VT file-switch, or a rapid-seek jump
 # that landed outside the is_seeking window) rather than continuous playback — on such a
@@ -310,6 +316,8 @@ class Player(QObject):
             )
             # Before the first file: it is read when a file is opened.
             self.instance['demuxer-lavf-o'] = f'indexmem={_SEEK_INDEX_BYTES}'
+            self.instance['demuxer-max-bytes'] = _READ_AHEAD_BYTES
+            self.instance['demuxer-max-back-bytes'] = _KEEP_BEHIND_BYTES
             self.instance.observe_property('chapter', self._on_chapter_change)
             self.instance.observe_property('pause', self._on_pause_test)  # ADD
             self.instance.observe_property('time-pos', self._on_time_pos_change)

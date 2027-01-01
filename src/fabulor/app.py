@@ -40,6 +40,7 @@ from .ui.sidebar_hotspot import SidebarHotspot
 from .ui import main_window_builders as builders
 from . import audio_recovery
 from .audio_recovery import AudioRecovery
+from .memory_trim import MemoryTrim, in_motion
 from .unreadable_file import UnreadableFileNotice
 from . import unreadable_file
 from .db import LibraryDB
@@ -611,6 +612,9 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         self.ui_timer.timeout.connect(self._update_ui_sync)
         self.player.chapter_changed.connect(self._update_chapter_label_from_index, Qt.ConnectionType.QueuedConnection)
         self.player.book_ready.connect(self._on_file_ready, Qt.ConnectionType.QueuedConnection)
+        self.memory_trim = MemoryTrim(lambda: in_motion(self), parent=self)
+        self.player.book_ready.connect(self.memory_trim.after_book_change,
+                                       Qt.ConnectionType.QueuedConnection)
         self.player.book_ready.connect(self._on_file_loaded_populate_chapters, Qt.ConnectionType.QueuedConnection)
         self.player.file_switched.connect(self._on_vt_file_switched, Qt.ConnectionType.QueuedConnection)
         self.player.load_failed.connect(self._on_load_failed, Qt.ConnectionType.QueuedConnection)
@@ -8946,6 +8950,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         if self._media_controls is not None:
             self._media_controls.stop()
         self.ui_timer.stop()
+        self.memory_trim.stop()
         self.quote_timer.stop()
         self._undo_timer.stop()
         self.status_hide_timer.stop()
