@@ -11,6 +11,9 @@ Branch `fix/zero-time-is-not-progress`, built on `fix/playback-leftovers`, not m
 - **Damaged cover pictures are tested now** (`tests/test_realapp_bad_covers.py`): noise, an empty file, half a JPG or PNG, a web page named .png, a
   picture claiming 50000 x 50000 pixels, and a damaged one inside the MP3. Such a book is added, opens, and shows the placeholder everywhere. Half
   a JPG shows the half that is there. Adding one by hand says "Could not read image.". No fix was needed. One small oddity went into TODO.md, "Covers".
+- **Memory, measured only** (`review/Report_270101_memory_use.md`): mpv reads 150 MB ahead for a book on DriveD, and freed memory isn't returned. Six books: 1 to 2 GB. A small change would
+  bring that to about 350 MB. Covers would take 2.9 GB at 5,000 books. Both are in TODO.md.
+- **MP3s that read too short, measured only** (`review/Report_270101_mp3_length_check.md`): one real book, "Creature", 10 min 44 s short. A cheap check exists.
 
 ## Session Summary — 2027-01-01 Session 5 — three leftovers of playback
 

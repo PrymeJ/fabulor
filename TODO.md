@@ -10,7 +10,8 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
 ## Summary index
 
 ### Worth fixing
-- [2026-12-31] **NEXT:** a varying-bitrate MP3 without a length header reads as much too short
+- [2027-01-01] **NEXT:** the app holds 1 to 2 GB of memory; two thirds of it can go with a small change
+- [2026-12-31] A varying-bitrate MP3 without a length header reads as much too short (one real book)
 - [2026-12-30] A half-copied plain MP3 is marked finished where the copy ends
 
 
@@ -635,6 +636,8 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
   Library, Stats and Tags. They show the placeholder; the player shows the one inside. The scanner looks inside
   only if the folder has no picture (`_extract_metadata` in `library/scanner.py`), not if that one can't be read.
   Found while closing the cover test gap; `tests/test_realapp_bad_covers.py` pins it as it is. Not seen in real books.
+- [2027-01-01] Minor: the picture inside "Against the Day" is a TIFF, which Qt can't read here, so the book has no cover. Pillow reads it (500 x 500), and the scanner
+  has Pillow already: when `QImage` can't read a picture, try Pillow before giving up. Found while measuring memory.
 
 ### Not-yet-decided small features (batch logged 2026-09-17)
 - [2026-12-25] A screen for `book_copy_candidates` (identity spec section 7: deferred Book
@@ -917,13 +920,19 @@ isolation.
 
 ## Pending
 
-- **[2026-12-31] NEXT: a varying-bitrate MP3 without a length header reads as much too short.** Such a file (VBR, no
+- **[2027-01-01] NEXT: the app holds 1 to 2 GB of memory.** Measured, with a proposal, in `review/Report_270101_memory_use.md`. mpv reads 150 MB ahead
+  for a book on DriveD, and what it frees at a change of book isn't returned to the system. Two mpv options and a `malloc_trim` after a change of book brought six
+  books from 2082 to 346 MB. The options go into `_ensure_mpv`, so they need Pryme's explicit OK. Second step: a limit on the cover caches, which would take 2.9 GB
+  at 5,000 books.
+
+- **[2026-12-31] A varying-bitrate MP3 without a length header reads as much too short.** Such a file (VBR, no
   Xing header) states no length, so mpv works it out from the first frames. A healthy made-up one of 130 s reads as
   47 s, to mpv and to the scanner. The Library and the player show the wrong length, and the book reaches its "end"
   at 47 s. A place saved past that (from an older build or another length) is kept since 2026-12-31: the book opens
   paused there with "Can't read this file.", although the file is fine, and Play can't go on from it; only going
-  back into the first 47 s plays. Not looked into yet: how many real books are like this, and what counting the
-  frames at a scan would cost.
+  back into the first 47 s plays. **Measured 2027-01-01** (`review/Report_270101_mp3_length_check.md`): one
+  real book, John Saul's "Creature", 10 min 44 s short. A check at the scan costs under 10 ms a file. The player half is harder: mpv
+  says the short length too until the first seek.
   The other way round (2026-12-31): a file with a quiet start reads as too long. A healthy 105 s file in a
   multi-file book, stored as 417 s, that mpv takes for 118 s: playback stops where the sound ends, with "Can't
   read this file.", instead of going on to the next file (`cut_vbrlo` in `tests/test_realapp_cut_files.py`
