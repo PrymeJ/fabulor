@@ -53,7 +53,7 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
   the pointer's position. Passed alone 2 of 2 times on 2026-12-30 with `QT_QPA_PLATFORM=offscreen`; not
   tried on the real display, where a test can't place the pointer the same way (a guess at the cause).
 
-### Seven intermittent test failures, cause unknown — not to be investigated now (Pryme)
+### Nine intermittent test failures, cause unknown — not to be investigated now (Pryme)
 - [2026-12-29] Both in `tests/test_realapp_open_recovery.py`, each seen once, on 2026-12-28, in a
   full run with several test processes at once:
   - `test_a_single_mp3_restored_past_60s_comes_back_playing_at_the_target`: the seek didn't reach
@@ -77,6 +77,11 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
 - [2027-01-01] `test_realapp_themes_blur.py::test_the_held_hint_stays_in_the_blur_at_its_place`: the chapter hint in the
   Themes tab's blur came out faint in the first of its samples, once, in a full run on `9bc5d5e`. It passed in 15 of 15
   repeats, also under load. That branch only changed how notches are drawn, so it isn't the likely cause. Not known why.
+
+- [2027-01-02] `test_realapp_unreadable.py::test_skipping_around_files_that_do_not_open`, the walks
+  `skip_1_30_play_bar50_prev_next_undo` and `skip_4_397_pause_play_list2`: no slide-in of the banner was counted
+  ("one slide-in"). In a full run on `feat/drawn-tag-grid`; then, with one other test run beside it, in 2 of 3 runs there
+  and 1 of 3 on `main` (`ba6831c`). Both pass alone.
 
 ### The test run can segfault with the test files in a certain order
 - [2026-12-29] Running these in this order crashes in `test_book_watch.py`'s `pump()`, on `main`
