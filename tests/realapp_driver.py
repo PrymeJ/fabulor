@@ -212,6 +212,88 @@ def main():
         mw._save_current_progress()
         out["clicked"] = stored(book)
 
+    elif scenario.startswith("right_click_"):
+        # A right click on the bar over 60 s away, in files over 40 MB: the seek loads the file
+        # again, and the click unpauses. Each step forces one order of the two, by making the
+        # later one wait for the other. Ordinary clicks in between keep the play state.
+        # Notches off: with them a right click goes to a chapter, here the start of a file.
+        import threading
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+        from fabulor.player import Player
+        parts = 3 if scenario.endswith("_multi") else 1
+        book = make_book("A - Book", parts, 2750)
+        ScannerWorker(str(db.db_path)).run_scan()
+        save_position(book, 100.0)
+        config.set_chapter_notches_enabled(False)
+        order, events = [None], []
+        unpaused, loaded = threading.Event(), threading.Event()
+        real_loaded, real_pause, real_load = (
+            Player._on_file_loaded, Player.pause, Player._mp3_stop_and_load)
+
+        def file_loaded(self, event):
+            if order[0] == "unpause first":
+                unpaused.wait(3)
+            real_loaded(self, event)
+            events.append("loaded")
+            loaded.set()
+
+        def set_pause(self, value):
+            if order[0] == "reload first" and not value:
+                loaded.wait(3)
+            real_pause.fset(self, value)
+            if not value:
+                events.append("unpaused")
+                unpaused.set()
+
+        Player._on_file_loaded = file_loaded
+        Player.pause = property(real_pause.fget, set_pause)
+        Player._mp3_stop_and_load = lambda self, *a, **k: (
+            events.append("reload"), real_load(self, *a, **k))[1]
+        mw = start()
+        settle(2)
+        p, bar = mw.player, mw.progress_slider
+        log = out["log"] = []
+
+        def click(name, percent, button, forced=None):
+            events.clear()
+            unpaused.clear()
+            loaded.clear()
+            order[0] = forced
+            at = QPoint(round(bar.width() * percent / 100), bar.height() // 2)
+            QTest.mouseClick(bar, button, Qt.NoModifier, at)
+            settle(1.5)
+            order[0] = None
+            pos, seen = p.time_pos, events[:]
+            settle(0.6)
+            log.append({"what": name, "order": forced, "events": seen, "pos": pos,
+                        "asked": at.x() / bar.width() * p.duration, "moved": p.time_pos - pos,
+                        "paused": bool(p.instance.pause), "shown": bool(p.pause),
+                        "wants": mw._wants_playing, "file": p._current_vt_index + 1,
+                        "counting": mw.session_recorder._session_segment_start is not None})
+
+        def pause():
+            if not p.pause:
+                QTest.mouseClick(mw.play_pause_button, Qt.LeftButton)
+                wait_until(lambda: p.pause, 3)
+
+        L, R = Qt.LeftButton, Qt.RightButton
+        spots = (10, 20, 30) if parts == 3 else (30, 60, 90)      # all in the first file
+        for forced in ("unpause first", "reload first"):
+            click("left, paused", spots[0], L)
+            click("right, paused", spots[1], R, forced)
+            click("left, playing", spots[2], L)
+            click("right, playing", spots[1], R)
+            pause()
+        if parts == 3:
+            for forced in ("unpause first", "reload first"):
+                click("right, paused, another file", 50, R, forced)
+                click("right, playing, another file", 20, R)
+                pause()
+                click("left, paused, another file", 80, L)
+                click("left, paused, back", 20, L)
+        mw.close()
+
     elif scenario.startswith("held_skips_"):
         # Three files over the 40 MB from which a long seek loads the file again. Skips are held by
         # the arrow keys (25 a second) and the skip buttons, inside a file and over a boundary,
