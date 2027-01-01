@@ -6367,6 +6367,8 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
     def _hide_undo_banner(self):
         if not self.undo_overlay.isVisible():
             return
+        if self._undo_sliding_in is False:
+            return      # already on its way out: starting again would put it back in full view
 
         width = self.width()
         overlay_w = 32
