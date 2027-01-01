@@ -14,6 +14,8 @@ Branch `fix/zero-time-is-not-progress`, built on `fix/playback-leftovers`, not m
 - **Memory, measured only** (`review/Report_270101_memory_use.md`): mpv reads 150 MB ahead for a book on DriveD, and freed memory isn't returned. Six books: 1 to 2 GB. A small change would
   bring that to about 350 MB. Covers would take 2.9 GB at 5,000 books. Both are in TODO.md.
 - **MP3s that read too short, measured only** (`review/Report_270101_mp3_length_check.md`): one real book, "Creature", 10 min 44 s short. A cheap check exists.
+- **Full suite:** on `7edd8bb`: 2754 passed, 4 skipped, 1 failed. `cut_half_in2_launch_bar40_play_soon58u800` went back to the right place but was 0.3 s further on than the check
+  allows, with three lanes running at once and a gap of almost 2 s in its samples. It passes 6 of 6 on its own.
 
 ## Session Summary — 2027-01-01 Session 5 — three leftovers of playback
 

@@ -1,6 +1,6 @@
 # Report: what the app's memory goes to (2027-01-01)
 
-Measured at `00f4243` (`fix/zero-time-is-not-progress`), mpv 0.42, no app code changed. Pryme's running app held 1.5 GB after about
+Measured at `ce1226a` (`fix/zero-time-is-not-progress`), mpv 0.42, no app code changed. Pryme's running app held 1.5 GB after about
 25 minutes. Script: `tools/memory_probe.py`, the real window on a scratch copy of the library (584 pictures, hidden books included),
 offscreen and silent. The real files are only read.
 

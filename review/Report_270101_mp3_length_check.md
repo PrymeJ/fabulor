@@ -1,6 +1,6 @@
 # Report: MP3s that read as too short or too long, and what a check costs (2027-01-01)
 
-Measured at `00f4243`, no app code changed. Every MP3 in the library's 485 visible books was read, and nothing written: 744 files, 12.2 GB, 5 of them Pryme's
+Measured at `ce1226a`, no app code changed. Every MP3 in the library's 485 visible books was read, and nothing written: 744 files, 12.2 GB, 5 of them Pryme's
 made-up unreadable ones.
 
 ## Findings
