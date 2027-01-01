@@ -1,6 +1,6 @@
 ## Session Summary — 2027-01-01 Session 3 — a right click on the bar plays, also in a big MP3
 
-Branch `fix/right-click-plays`, not merged yet. NOTES.md, 2027-01-01. Live checks: TESTING.md, open.
+Branch `fix/right-click-plays`, not merged yet. NOTES.md, 2027-01-01. Pryme passed all live checks (TESTING.md).
 
 - **A right click on the progress bar while paused** could leave a big MP3 paused. A jump of over a minute loads the file again, and the reload put
   back the pause from before the click if it finished after the unpause. A Play or Pause during the reload now updates what it puts back.
