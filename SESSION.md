@@ -7,6 +7,10 @@ TESTING.md, open.
   really lost during a skip is still found.
 - **Play after an unreadable file is repaired** starts at the place shown. It used the one last stored, 10 s off in a 5-hour book.
 - **Undo right after a jump of over a minute in a big MP3** isn't lost any more. It took split-second timing.
+- **Tapping `u` after an Undo no longer brings the banner back** (found by Pryme while testing this branch). It counts as shown until it has slid
+  out, and every tap started the slide from the beginning. Now it finishes the slide it is in. A new jump still brings it back.
+  `tests/test_undo_banner_slides_out_once.py`. The full suite hasn't run on this change; it runs before the merge.
+- **A `u` pressed before the mouse button is let go** does nothing, also found while testing. Left as it is on Pryme's decision: TODO.md.
 - **Tests:** `tests/test_slow_seek_is_not_lost_sound.py` (real mpv), four cases in `tests/test_audio_recovery.py`, `tests/test_undo_during_a_reload.py`, and
   four cases in `tests/test_realapp_cut_files.py`, which now also compares mpv's own position after such an Undo. They fail on the code before, except
   the two with 20 ms between jump and Undo, which depend on timing.

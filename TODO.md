@@ -788,6 +788,12 @@ correctly — the contrast is what made these visible, so they are not regressio
 - [2026-07-21] `SUSPECT_MASKED_STASH` diagnostic marker has a false-positive gap (diagnostic-only)
 
 ### VT / seek / progress tracking
+- [2027-01-01] A `u` pressed before the mouse button is let go does nothing — not to be fixed now (Pryme). A click on the
+  progress bar jumps when the button is released, and `u` works only while Undo shows, so the key is ignored, then the
+  jump happens and Undo slides in. Seen on very fast tries; reproduced 3 of 3 in a test window. Pressing `u` again works.
+  - The fix would be to remember a `u` pressed while the button is down and undo that jump right after the release.
+  - Why not: the app would have to remember a key press and handle every way the click can end, such as dragging off
+    the bar. That is more moving parts in Undo, to save one key press.
 - [2026-12-28] LOW PRIORITY: nothing says that a file of a multi-file book is gone. The app picks up
   the change and plays on with the files that are left (see TODO_ARCHIVE.md, "VT missing-file
   handling"), so the book is a chapter shorter without a word. The 2026-09-17 design asked for a
