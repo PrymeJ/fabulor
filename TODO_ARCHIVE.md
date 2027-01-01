@@ -5,6 +5,15 @@ list scannable. Kept, not deleted, per the project's normal practice of not thro
 that isn't fully duplicated in NOTES.md/SESSION.md/a commit message. Order is the same relative
 order these entries had in TODO.md before the split (2026-07-30).
 
+- [2026-12-31, DONE 2027-01-01] **Books at 0:00:00 in the Library still show a progress and stand under Progress.** Fixed on `fix/zero-time-is-not-progress` as proposed. `_live_pos` stays as it was: it only
+  concerns the playing book, and doesn't decide whether a book has a progress. The entry as it stood:
+
+  - **[2026-12-31] Books at 0:00:00 in the Library still show a progress and stand under Progress.** The limit is one
+    second of the book (`MIN_PROGRESS` in `ui/library.py`, `progress > 1.0` in `db.has_books_with_progress`), but the
+    Library shows the time at the playback speed: at 2.1x, 1.04 s and 1.35 s both read 0:00:00. Three real books are
+    like this. It doesn't need the seek-landing work: the limit should be one second of the time that is shown.
+    Places: `BookDelegate._resolve_playback`, the Progress sort and filter, `_live_pos`, the database query.
+
 - [2027-01-01, DONE 2027-01-01] **A skip that is still running is taken for lost sound: "No sound. Press Play to retry.".** Fixed on `fix/playback-leftovers`; NOTES.md, 2027-01-01. The entry is wrong in one
   point: the app did ask whether a seek is running, but its own flag had cleared already. The entry as it stood:
 

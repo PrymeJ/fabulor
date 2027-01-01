@@ -11,7 +11,6 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
 
 ### Worth fixing
 - [2026-12-31] **NEXT:** a varying-bitrate MP3 without a length header reads as much too short
-- [2026-12-31] Books at 0:00:00 in the Library still show a progress and stand under Progress
 - [2026-12-30] A half-copied plain MP3 is marked finished where the copy ends
 
 
@@ -928,12 +927,6 @@ isolation.
   multi-file book, stored as 417 s, that mpv takes for 118 s: playback stops where the sound ends, with "Can't
   read this file.", instead of going on to the next file (`cut_vbrlo` in `tests/test_realapp_cut_files.py`
   pins it as it is).
-
-- **[2026-12-31] Books at 0:00:00 in the Library still show a progress and stand under Progress.** The limit is one
-  second of the book (`MIN_PROGRESS` in `ui/library.py`, `progress > 1.0` in `db.has_books_with_progress`), but the
-  Library shows the time at the playback speed: at 2.1x, 1.04 s and 1.35 s both read 0:00:00. Three real books are
-  like this. It doesn't need the seek-landing work: the limit should be one second of the time that is shown.
-  Places: `BookDelegate._resolve_playback`, the Progress sort and filter, `_live_pos`, the database query.
 
 - **[2026-12-30] A half-copied plain MP3 is marked finished where the copy ends.** Same made-up file, saved at
   40 s: it plays to 49.7 s, then "Marked as finished.". A plain MP3 has no length in it, so to mpv this is a
