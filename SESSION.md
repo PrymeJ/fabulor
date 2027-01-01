@@ -1,3 +1,16 @@
+## Session Summary — 2027-01-01 Session 9 — old branches and stashes cleared out
+
+No code changed.
+
+- **Branches:** 31 deleted on GitHub and 44 locally. All were in `main`. `origin/feature/traveling-focus-marker` was an older copy of its six July commits, which are in
+  `main` under new ids.
+- **Kept, only on Pryme's computer, one unmerged commit each:** `blur-direct-widget` (`f4654e9`, the blur variant that wasn't chosen) and
+  `investigate/rclick-contextmenu` (`280fccb`, the right-click experiment and its probes; NOTES.md says not to merge it as it is).
+- **Stashes:** five of six deleted: the three Book Detail blur attempts of 2026-08-01 (Session 4 of that day; replaced by park/unpark), the timing log lines of 2026-07-20, and the
+  ring/caret/pulse focus indicators of 2026-07-10 (replaced by the traveling marker). Older entries that point to them by number no longer hold.
+- **Kept: "wip: change A/B fix + probes"** (2026-07-15), now `stash@{0}`. It is a reference for the book-switch stutter still open in TODO.md, not to be applied:
+  `plans/Findings_260714_surgical_fix_setaside_and_post_fix_findings.md`.
+
 ## Session Summary — 2027-01-01 Session 8 — a limit on covers in memory, and a calmer scrollbar click
 
 Branch `feat/cover-memory-limit`, merged the same day (`35db785`). Pryme passed all live checks (TESTING.md). Measurements and decisions: `review/Report_270101_cover_memory.md`.

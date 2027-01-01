@@ -786,7 +786,7 @@ correctly — the contrast is what made these visible, so they are not regressio
   skips hide/show, or targeted invalidation on the specific events that matter. Not a small change.
 - **And refreshing on hover would not look right even if it were cheap.** With the seam mid-button,
   the live 20px follows Qt's own paint schedule while the frosted 40px follows the refresh path —
-  two writers on one widget, load-dependent. Same shape as `stash@{0}`'s undiagnosed intermittency.
+  two writers on one widget, load-dependent. Same shape as the undiagnosed intermittency of the reveal-scanner attempt (SESSION.md, 2026-08-01 Session 4).
 - **Option not previously considered: move the seam instead of chasing it.** The 270px width exists
   to keep the carousel's right edge live and scrolling, but the carousel occupies y≈56..300 while
   every straddling widget sits at y≥356. A 300px-wide frost below y=356, keeping 270px above it,
