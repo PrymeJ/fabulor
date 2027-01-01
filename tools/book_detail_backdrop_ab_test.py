@@ -392,25 +392,23 @@ def open_from_tags(mw: MainWindow, targets: Targets, tailer: LogTailer):
     pump(150)
 
     grid = mw.tags_panel._book_grid
-    thumbs = list(grid._thumbs.values())
-    if not thumbs:
-        raise RuntimeError(f"Tag {targets.small_tag!r} rendered zero thumbnails")
-    thumb = random.choice(thumbs)
-    pos = thumb.rect().center()
-    # CORRECTED 2026-09-25, same class of fix as Library/Stats above: QApplication.
-    # sendEvent was confirmed to work MOST of the time for _TagBookThumb (87 real opens
-    # in earlier runs), but a full 3-pass heavy-load run caught it failing intermittently
-    # partway through — a real cascade where every cell after the failure also failed,
-    # because a failed open here left book_detail_panel in an unresolved state that
-    # subsequent close_book_detail calls could not cleanly recover from either. Calling
-    # mousePressEvent directly, as already done for Library/Stats, removes the
-    # sendEvent-reliability variable entirely rather than accepting occasional silent
-    # failures this class of widget has now shown twice.
-    global_pos = thumb.mapToGlobal(pos)
-    press = QMouseEvent(QEvent.Type.MouseButtonPress, pos, pos, global_pos,
+    if not grid.books:
+        raise RuntimeError(f"Tag {targets.small_tag!r} has no books")
+    # A cover on screen: one below the visible part couldn't be clicked.
+    canvas, bar = grid._container, grid.verticalScrollBar()
+    visible = [i for i in range(len(grid.books))
+               if bar.value() <= canvas.rect_of(i).top()
+               and canvas.rect_of(i).bottom() < bar.value() + grid.viewport().height()]
+    pos = canvas.rect_of(random.choice(visible)).center()
+    # CORRECTED 2026-09-25, same class of fix as Library/Stats above: QApplication.sendEvent
+    # worked MOST of the time here (87 real opens in earlier runs), but a full 3-pass
+    # heavy-load run caught it failing partway through, and every cell after the failure
+    # failed too: a failed open left book_detail_panel in a state close_book_detail could
+    # not recover from. Calling mousePressEvent directly, as for Library/Stats, removes that.
+    press = QMouseEvent(QEvent.Type.MouseButtonPress, pos, pos, canvas.mapToGlobal(pos),
                          Qt.MouseButton.RightButton, Qt.MouseButton.RightButton,
                          Qt.KeyboardModifier.NoModifier)
-    thumb.mousePressEvent(press)
+    canvas.mousePressEvent(press)
 
     result = wait_for_open_finish(tailer)
     return result

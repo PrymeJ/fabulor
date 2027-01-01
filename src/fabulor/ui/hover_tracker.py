@@ -320,52 +320,32 @@ class ScrollHoverTracker(QObject):
 
 
 class GridHoverTracker(QObject):
-    """Re-resolves the hovered CELL of a 2-D grid of widgets (e.g. a thumbnail grid)
-    whenever the mouse moves — the sibling to ScrollHoverTracker above for content that
-    isn't full-width rows. Same coexistence contract (suspend()/on_mouse_reclaim,
-    _MOUSE_RECLAIM_JITTER_PX) and same reason for existing at all (native `:hover` alone
-    goes stale under a still cursor when content moves, or never gets re-resolved for a
-    caller-owned keyboard visual) — the difference is purely the HIT TEST: a row tracker
-    only needs a y-band per row (`_row_at`), but a grid needs both dimensions, which
-    `QWidget.childAt(pos)` answers directly since each cell here is a real, separate
-    widget (unlike a `QTabBar::tab`, which is a sub-control with no widget of its own —
-    see MainWindow._resync_tab_bar_hover for that different case's own fix).
+    """Re-resolves the hovered CELL of a 2-D grid (the Tags panel's covers) whenever the
+    mouse moves or the grid scrolls — the sibling to ScrollHoverTracker above for content
+    that isn't full-width rows. Same coexistence contract (suspend()/on_mouse_reclaim,
+    _MOUSE_RECLAIM_JITTER_PX); the difference is purely the HIT TEST.
 
-    `container` is the widget whose children ARE the grid cells (e.g. `_TagBookGrid`'s
-    `self._container`, the QWidget the grid layout is installed on) — NOT the
-    QScrollArea itself, since `childAt()` needs to be called on the actual parent of the
-    cells. `is_cell` is a one-arg predicate distinguishing a real cell widget from
-    anything else `childAt()` might return (a layout spacer has no widget, but a cell's
-    OWN child widgets — e.g. a cover QLabel — would themselves be valid childAt() hits
-    and need walking up to the cell they belong to; see _cell_at).
+    `container` is the widget inside the scroll area that the cells are drawn on.
+    `cell_at` takes a point in its coordinates and returns what identifies the cell there
+    (an index), or None for a gap. The cells used to be widgets; since 2027-01-01 one
+    widget draws them all, so Qt sends no Enter/Leave when another cell scrolls under a
+    still mouse: that is why this follows the scroll bar too."""
 
-    Does not need ScrollHoverTracker's `verticalScrollBar().valueChanged` connection at
-    all: unlike a scrolled QVBoxLayout's rows, a QScrollArea's viewport moving under a
-    still cursor is exactly what the eventFilter's own Enter/Leave/Hover tracking
-    already answers correctly via `childAt()` re-evaluated fresh on the NEXT real event
-    — no separate "recompute after a valueChanged" path needed."""
-
-    def __init__(self, scroll, container, is_cell, parent=None, on_mouse_reclaim=None,
+    def __init__(self, scroll, container, cell_at, parent=None, on_mouse_reclaim=None,
                  on_hover_changed=None):
         super().__init__(parent)
         self._scroll = scroll
         self._container = container
-        self._is_cell = is_cell
+        self._cell_at = cell_at
         self._hovered = None
         self._suspended = False
         self._suspend_anchor = None
         self._on_mouse_reclaim = on_mouse_reclaim
-        # Unlike ScrollHoverTracker (which owns its own `hovered` QSS-property visual
-        # directly, since every one of its rows follows that same convention),
-        # _TagBookThumb already has an established keyboard-focus visual
-        # (set_keyboard_focused/_focus_ring) that mouse hover should reuse rather than
-        # paint a second, different-looking highlight next to. This tracker stays
-        # visual-agnostic and hands the (previous, new) cell pair to the caller instead
-        # — same "generic tracker, caller-owned visual" split ScrollHoverTracker's own
-        # on_mouse_reclaim callback already uses for the keyboard-cursor side.
+        # This tracker draws nothing: the caller gets (previous, new) and decides.
         self._on_hover_changed = on_hover_changed
         container.setMouseTracking(True)
         scroll.viewport().setMouseTracking(True)
+        scroll.verticalScrollBar().valueChanged.connect(self._resync)
         # NOT installed here — see ScrollHoverTracker.__init__'s comment on why;
         # the owner calls install_filter() itself at every real show.
 
@@ -410,7 +390,7 @@ class GridHoverTracker(QObject):
 
     @property
     def hovered_cell(self):
-        """The cell widget currently under the cursor, or None."""
+        """What `cell_at` said for the cell under the cursor, or None."""
         return self._hovered
 
     def resync(self):
@@ -457,18 +437,8 @@ class GridHoverTracker(QObject):
         container_pos = self._container.mapFrom(viewport, pos)
         self._set_hovered(self._cell_at(container_pos))
 
-    def _cell_at(self, container_pos):
-        """The cell widget at `container_pos` (container-local coordinates), walking UP
-        from whatever childAt() returns — a cell's own child (e.g. a cover QLabel) is a
-        valid hit that isn't itself the cell, so this climbs the parent chain until
-        `is_cell` matches or the container itself is reached."""
-        w = self._container.childAt(container_pos)
-        while w is not None and w is not self._container and not self._is_cell(w):
-            w = w.parentWidget()
-        return w if (w is not None and self._is_cell(w)) else None
-
     def _set_hovered(self, cell):
-        if cell is self._hovered:
+        if cell == self._hovered:
             return
         previous, self._hovered = self._hovered, cell
         if self._on_hover_changed is not None:

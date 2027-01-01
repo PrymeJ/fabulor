@@ -2045,10 +2045,13 @@ class LibraryDB:
             )
 
     def get_books_by_tag(self, tag: str) -> list[dict]:
-        """Returns books that have the given tag, with path, title, author, cover_path."""
+        """Returns books that have the given tag, with path, title, author, cover_path and
+        active_cover_path (the same one get_active_cover_path gives, None if there is none)."""
         with self._get_conn() as conn:
             rows = conn.execute(
-                """SELECT b.id AS book_id, b.path, b.title, b.author, b.cover_path, b.is_deleted, b.is_excluded, b.is_missing
+                """SELECT b.id AS book_id, b.path, b.title, b.author, b.cover_path, b.is_deleted, b.is_excluded, b.is_missing,
+                    (SELECT c.file_path FROM book_covers c
+                     WHERE c.book_path = b.path AND c.is_active = 1 LIMIT 1) AS active_cover_path
                 FROM books b
                 JOIN book_tags t ON b.id = t.book_id
                 WHERE t.tag = ?
