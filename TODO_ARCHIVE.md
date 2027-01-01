@@ -5,6 +5,30 @@ list scannable. Kept, not deleted, per the project's normal practice of not thro
 that isn't fully duplicated in NOTES.md/SESSION.md/a commit message. Order is the same relative
 order these entries had in TODO.md before the split (2026-07-30).
 
+- [2027-01-01, DONE 2027-01-01] **A skip that is still running is taken for lost sound: "No sound. Press Play to retry.".** Fixed on `fix/playback-leftovers`; NOTES.md, 2027-01-01. The entry is wrong in one
+  point: the app did ask whether a seek is running, but its own flag had cleared already. The entry as it stood:
+
+  - **[2027-01-01] A skip that is still running is taken for lost sound: "No sound. Press Play to retry.".** Separate from why the
+    skip is slow (fixed 2027-01-01, NOTES.md): `FreezeDetector` in `audio_recovery.py` calls the output dead when the position stands still for
+    2 s, and doesn't ask whether a seek is running. It then reloads the output three times and shows the banner, though nothing is
+    wrong with the sound. Any slow seek can do this, so it is worth fixing even once that hang is gone. Mind that a real
+    lost output during a seek must still be found.
+
+- [2027-01-01, DONE 2027-01-01] **Undo right after a jump of over a minute in a big MP3 can be lost.** Fixed on `fix/playback-leftovers` as proposed; NOTES.md, 2027-01-01. The entry as it stood:
+
+  - **[2027-01-01] Undo right after a jump of over a minute in a big MP3 can be lost.** On `main` too, single MP3s included. The jump loads the
+    file again (`_mp3_stop_and_load`), and a second seek while that runs is sent to mpv, which has no file yet: the bar shows the old
+    place, and the sound plays from the jump's. Seen when Undo came 0 or 20 ms after the jump, never at 50 ms, so not by hand; a slow drive may
+    widen it. Idea: remember the newest place, as is done since 2027-01-01 while another file of the book opens (`_pending_local_pos`).
+
+- [2027-01-01, DONE 2027-01-01] **Play after a stop at a bad file starts at the place last stored, up to 0.1% of the book off.** Fixed on `fix/playback-leftovers`: it plays from the
+  place shown (`unreadable_try_again`). The entry as it stood:
+
+  - **[2027-01-01] Play after a stop at a bad file starts at the place last stored, up to 0.1% of the book off.** Older than the skip fix.
+    Stopped at a cut file's end, one skip back (shown), the file repaired, Play: a book of 5 hours started 10 s after the place shown.
+    `unreadable_try_again` takes `_set_open_guard`'s place, which is the stored one, and `_sync_persistence` stores in steps of 0.1%. Idea: store the place
+    shown first (`_save_current_progress`). Pinned as it is in `cut_half_big2_launch_bar58_rew_play_arrow_mend_play` (`tests/test_realapp_cut_files.py`).
+
 - [2026-12-31, DONE 2027-01-01] **A right click on the progress bar can leave a long MP3 paused.** Fixed on `fix/right-click-plays`;
   NOTES.md, 2027-01-01. The entry as it stood:
 

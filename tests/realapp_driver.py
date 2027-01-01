@@ -3661,8 +3661,12 @@ def main():
             p = mw.player
             up = mw.status_banner.isVisible() and not mw._banner_sliding_out
             row = db.get_book_by_id(book_id)
+            try:                                 # mpv's own, not the believed one
+                mpv_at = p.instance.time_pos + (p._file_offset or 0.0)
+            except (AttributeError, TypeError):
+                mpv_at = None
             return {"pos": p.time_pos, "paused": bool(p.pause), "wants": mw._wants_playing,
-                    "held": p.held_place is not None, "stored": stored(book_id),
+                    "mpv_at": mpv_at, "held": p.held_place is not None, "stored": stored(book_id),
                     "chapter": mw.current_chapter_label.text(), "bars": bars[:],
                     "chapters": [[c["time"], c["title"]] for c in p.chapter_list or []],
                     "loaded": mw.current_file == book, "eof": bool(p.eof_reached),

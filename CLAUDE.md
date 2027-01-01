@@ -608,6 +608,8 @@ sets the target **and sends the seek**; `seek_async` sets the target and looks a
 in between is lost. A new way to open a file goes through `_begin_opening`; one that sets `_is_vt_file_switch` and never clears it freezes
 every later skip. Nothing that waits for mpv inside the hold (`command_async` is fine). Pinned by `tests/test_skips_across_files.py`
 and `tests/test_realapp_held_skips.py`.
+The same goes for a long seek's reload of an MP3 (`_mp3_seek_reload_pending`): the newest place waits in `_reload_then`, a seek into another file
+drops it. Pinned by `tests/test_undo_during_a_reload.py`.
 
 ### Whether a file's end is real is asked of `Player._sought`, never of the seek state
 `_is_seeking`/`_seek_target` can say "landed" for a seek past a cut file's end: mpv 0.37 echoes the place asked for,
@@ -657,6 +659,8 @@ stays open on mpv's own silent one (`ao=null`), paused, with real seeks (NOTES.m
   a direct `instance.pause = …` in `Player` must ask `_silent`. Play and Pause go through
   `MainWindow._set_wants_playing`, and a listening session starts only through `_start_listening`.
   A launch must never start sound by itself.
+- **`is_seeking` doesn't say that a seek is done:** mpv names the target at once, then decodes its way there. Code that takes a standing position for a
+  fault asks `Player.mpv_seeking` too, with a limit.
 - **A seek made during the wait wins** over any position held from before. A position may be saved
   only while `Player.position_known`.
 - **Once the banner has been shown, only the sound being back takes it down** (`_finish`), not Pause

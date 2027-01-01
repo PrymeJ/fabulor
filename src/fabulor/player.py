@@ -235,6 +235,9 @@ class Player(QObject):
         self._held_play: tuple | None = None
         self._play_target: str | None = None
         self._mp3_seek_reload_pending: bool = False
+        # The place (global) a seek asked for while a long seek loads the file again: mpv drops a
+        # seek then, so _on_file_loaded goes there. Both under _restore_lock.
+        self._reload_then: float | None = None
         self._mp3_seek_target: float = 0.0
         self._mp3_seek_was_playing: bool = False
         self._mp3_seek_visual_lock: bool = False
@@ -655,7 +658,7 @@ class Player(QObject):
             self._reopen_pos = None
             self._output_dropped = False
         self._failed_seek_target = None
-        self._pending_local_pos = None
+        self._pending_local_pos = self._reload_then = None
         self._mp3_seek_reload_pending = self._mp3_seek_visual_lock = False
         if pos is not None and not self._eof:
             self._hold_seek(pos)
@@ -1072,6 +1075,7 @@ class Player(QObject):
         self._last_nonvt_chapter = -1
         self._play_target = None
         self._mp3_seek_reload_pending = False
+        self._reload_then = None
         self._mp3_seek_visual_lock = False
         # Clear cached mpv state so stale values from previous book can't leak
         # into saves before the new book's file is loaded.
@@ -1223,18 +1227,28 @@ class Player(QObject):
                 self.file_switched.emit()
             return                               # not a load: no book_ready
         if self._mp3_seek_reload_pending:
-            self._mp3_seek_reload_pending = False
-            self._is_seeking = False
-            self._seek_state_trace("_on_file_loaded_mp3_reload_CLEARED_is_seeking")
-            # Adopt the logical target: this reload path returns early and NEVER reaches the
-            # _on_time_pos_change settle, so _logical_pos must be adopted here or it stays
-            # stale at the pre-seek value. Read _seek_target into a local FIRST so this does
-            # not depend on line ordering vs. the clear below (watch item, see plan).
-            _reload_target = self._seek_target
-            self._seek_target = None
-            if _reload_target is not None:
-                self._logical_pos = _reload_target
-                self._just_settled = True   # skip the first post-reload sample's accumulation
+            with self._restore_lock:             # one hold, up to and including the seek: below
+                self._mp3_seek_reload_pending = False
+                then, self._reload_then = self._reload_then, None
+                if then is not None:
+                    # Undo, say, right after the long seek. All set again: a late sample of the
+                    # place left, which Undo asks for, can have settled it already.
+                    self._is_seeking = True
+                    self._seek_target = self._sought = self._logical_pos = then
+                    self.instance.command_async('seek', then - (self._file_offset or 0.0),
+                                                'absolute+exact')
+                else:
+                    self._is_seeking = False
+                    # Adopt the logical target: this reload path returns early and NEVER reaches
+                    # the _on_time_pos_change settle, so _logical_pos must be adopted here or it
+                    # stays stale at the pre-seek value. Read _seek_target into a local FIRST so
+                    # this does not depend on line ordering vs. the clear below.
+                    _reload_target = self._seek_target
+                    self._seek_target = None
+                    if _reload_target is not None:
+                        self._logical_pos = _reload_target
+                        self._just_settled = True   # skip the first post-reload sample
+            self._seek_state_trace(f"_on_file_loaded_mp3_reload(then={then!r})")
             playing = self._mp3_seek_was_playing
             self.instance.pause = self._silent or not playing
             if self._mp3_seek_was_playing != playing:    # Play or Pause came in between
@@ -1565,6 +1579,7 @@ class Player(QObject):
         returns the correct global position without double-counting the offset.
         """
         was_playing = not self._cached_pause
+        self._reload_then = None
         self._mp3_seek_reload_pending = True
         self._mp3_seek_was_playing = was_playing
         self._eof = False
@@ -1720,6 +1735,7 @@ class Player(QObject):
                 self._is_seeking = True
                 self._seek_target = self._sought = self._logical_pos = target    # GLOBAL
             self._pending_local_pos = local_pos
+            self._reload_then = None             # a later seek, into another file
             self._current_vt_index = index
             self._file_offset = self._virtual_timeline[index]['cumulative_start']
             self._is_vt_file_switch = True
@@ -1845,6 +1861,8 @@ class Player(QObject):
                     opening = self._is_vt_file_switch and target_idx == self._current_vt_index
                     if opening:                # _on_file_loaded goes there: mpv drops a seek now
                         self._pending_local_pos = local_pos
+                    elif self._mp3_seek_reload_pending:      # the same
+                        opening, self._reload_then = True, pos
                 self._seek_state_trace("seek_async_VT_samefile_SET_is_seeking")
                 if opening:
                     return
@@ -1874,7 +1892,8 @@ class Player(QObject):
                 self.instance.play(target_file['file_path'])
                 self._seek_state_trace("seek_async_VT_crossfile_after_play")
         else:
-            dur = self._cached_duration
+            # mpv has no length while it loads the file again.
+            dur = self._cached_duration or (self._mp3_seek_reload_pending and self._kept_duration)
             if dur and dur - pos < 2.0:
                 # No-op return: this branch never reaches the is_seeking/_seek_target
                 # assignment below. A caller MUST NOT pre-set self.is_seeking = True before
@@ -1888,6 +1907,12 @@ class Player(QObject):
                 # same-file branch above, which had the identical guard-after-assignment
                 # ordering mistake (2026-09-21). See that method's own guard for the fix.
                 return  # too close to EOF — let natural EOF handle it
+            with self._restore_lock:
+                if self._mp3_seek_reload_pending:    # mpv drops a seek now: _on_file_loaded goes there
+                    self._eof = False
+                    self._is_seeking = True
+                    self._seek_target = self._sought = self._logical_pos = self._reload_then = pos
+                    return
             if (self._play_target is not None
                     and self._play_target.lower().endswith('.mp3')
                     and abs(pos - moved_from) > _MP3_SEEK_THRESHOLD

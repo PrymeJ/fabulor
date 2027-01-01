@@ -1,3 +1,16 @@
+## Session Summary — 2027-01-01 Session 5 — three leftovers of playback
+
+Branch `fix/playback-leftovers`, built on `fix/last-chapter-notch`, not merged. Done while Pryme was away. NOTES.md, 2027-01-01. Live checks:
+TESTING.md, open.
+
+- **A slow skip no longer shows "No sound. Press Play to retry."** mpv's own word that a seek is running is asked too, for 15 s at most. Sound
+  really lost during a skip is still found.
+- **Play after an unreadable file is repaired** starts at the place shown. It used the one last stored, 10 s off in a 5-hour book.
+- **Undo right after a jump of over a minute in a big MP3** isn't lost any more. It took split-second timing.
+- **Tests:** `tests/test_slow_seek_is_not_lost_sound.py` (real mpv), four cases in `tests/test_audio_recovery.py`, `tests/test_undo_during_a_reload.py`, and
+  four cases in `tests/test_realapp_cut_files.py`, which now also compares mpv's own position after such an Undo. They fail on the code before, except
+  the two with 20 ms between jump and Undo, which depend on timing.
+
 ## Session Summary — 2027-01-01 Session 4 — the last chapter's notch is drawn
 
 Branch `fix/last-chapter-notch`, not merged yet. Reported by Pryme ("Test 9 - Big files": nothing at 66.7%). Live checks: TESTING.md, open.

@@ -1,3 +1,22 @@
+## 2027-01-01 — A slow skip looked like lost sound: mpv names a seek's target before it gets there
+
+**Symptom.** "No sound. Press Play to retry." while a skip in a big MP3 was still running. The sound output was fine.
+
+**Cause.** The check already left running seeks out, by `is_seeking`. But mpv reports the place asked for as its position at once (0.42,
+within 1 ms) and only then decodes its way there, without another report. The app takes that for the landing, `is_seeking` clears, and the
+position then stands still for as long as the decoding takes: the sign of a dead stream.
+
+**Fix.** mpv's own `seeking` stays true until playback restarts (measured: the whole time in seeks of 5 to over 20 s). `Player.mpv_seeking` mirrors it,
+and `AudioRecovery._tick_sound` doesn't count while it is set, for 15 s at most.
+
+**Why at most 15 s.** Whether `seeking` ever clears on a stream that is really dead isn't known. In a private PipeWire session, removing mpv's stream
+node, restarting WirePlumber and suspending the sink, before and during a seek, all came back by themselves, so there was no dead stream to
+look at. With the limit, a real loss is found either way: 2 s after the seek is done, or after 17 s.
+
+**Undo right after a long jump** was lost for a related reason: the jump loads the file again, and mpv drops a seek while it has no file. The newest
+place now waits in `Player._reload_then`, and `_on_file_loaded` goes there, under `_restore_lock` up to and including the seek, like
+`_pending_local_pos` for a change of file.
+
 ## 2027-01-01 — A right click on the bar left a big MP3 paused: the reload put back the pause from before the click
 
 **Symptom.** Paused, right click on the progress bar over a minute away in a long MP3: it goes there but stays paused, while the listening session

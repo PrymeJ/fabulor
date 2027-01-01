@@ -1,3 +1,18 @@
+## Leftovers of playback — 2027-01-01 Session 5
+
+For `fix/playback-leftovers`. No commands needed.
+
+**1. Undo right after a jump ("Torpedo Juice")**
+- [ ] Play. Click the bar far away, then press `u` as fast as you can. It goes back, and the sound is from there. Do this five times.
+- [ ] The same while paused. It stays paused at the old place. Play goes on from there.
+- [ ] In "Test 9 - Big files", with a click inside the same chapter: the same.
+
+**2. Skips and sound**
+- [ ] "Torpedo Juice": hold Left for about 10 s, several times. No "No sound" message.
+- [ ] Play, Pause and a change of book work as before, with sound.
+
+Not for a live check: Play after a repaired file, and a skip slow enough for the false message. Both need made-up files; the tests cover them.
+
 ## The last chapter's notch — 2027-01-01 Session 4
 
 For `fix/last-chapter-notch`. No commands needed.
