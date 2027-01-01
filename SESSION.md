@@ -4,7 +4,7 @@
 Full suite on the merged code: 2757 passed, 4 skipped, 2 failed. Both failures are the launch tests in `test_realapp_open_recovery.py` that go over
 their time limits with other tests running beside them (TODO.md); both pass alone. The push went out while that suite was still running.
 
-**Branch `fix/memory-read-ahead-and-trim`, not merged.** NOTES.md, 2027-01-01. Live checks: TESTING.md, open.
+**Branch `fix/memory-read-ahead-and-trim`, merged the same day.** NOTES.md, 2027-01-01. Pryme passed all live checks (TESTING.md).
 
 - **Memory after six books: 334 MB instead of 1643 MB** (real window on a copy of the library, offscreen).
 - **mpv reads 32 MB ahead and keeps 16 MB behind,** instead of 150 and 50. Set in `_ensure_mpv` with Pryme's explicit OK.
@@ -12,7 +12,9 @@ their time limits with other tests running beside them (TODO.md); both pass alon
   or fades and while a panel is open, and does nothing where there is no `malloc_trim`.
 - **Skips on DriveD are as fast as before,** in five books: held, long, far, and across files. Table in `review/Report_270101_memory_use.md`.
 - **Tests:** `tests/test_memory_trim.py`, with the real window: a trim during a slide or fade fails it, also checked with the guard taken out.
-- **Left for later (Pryme):** a limit on the cover caches, and "Creature".
+- **Live (Pryme):** about 700 MB at the start, 750 MB after six books, 1 GB for a moment at the twelfth, then back to 670 MB, and it stayed there while
+  listening. Before: 1.5 GB after 25 minutes. Covers are about half of what is left. The trims took 9 to 25 ms.
+- **Next:** a limit on the cover caches. "Creature" is for later.
 - **Full suite:** on `b55735b`: 2768 passed, 4 skipped, none failed. `test_cover_panel_nav.py` crashes Python after its last test, here and in the suite above. It does
   the same on `main` from before today's merges; how to reproduce it is in TODO.md.
 

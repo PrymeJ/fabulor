@@ -10,7 +10,7 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
 ## Summary index
 
 ### Worth fixing
-- [2027-01-01] Covers are never dropped from memory: 2.9 GB at 5,000 books
+- [2027-01-01] **NEXT:** covers are never dropped from memory: 2.9 GB at 5,000 books
 - [2026-12-31] A varying-bitrate MP3 without a length header reads as much too short (one real book)
 - [2026-12-30] A half-copied plain MP3 is marked finished where the copy ends
 
@@ -935,7 +935,7 @@ isolation.
 ## Pending
 
 - **[2027-01-01] Covers are never dropped from memory.** 333 MB for 584 pictures, 2.9 GB at 5,000 books, and up to 1.2 GB more for the scaled ones. Second step of
-  `review/Report_270101_memory_use.md`, which says what to settle first. Left for later (Pryme, 2027-01-01). The first step, mpv's read-ahead and
+  `review/Report_270101_memory_use.md`, which says what to settle first. Next (Pryme, 2027-01-01). The first step, mpv's read-ahead and
   returning freed memory, is done.
 
 - **[2026-12-31] A varying-bitrate MP3 without a length header reads as much too short.** Such a file (VBR, no
