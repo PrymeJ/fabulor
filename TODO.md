@@ -10,7 +10,7 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
 ## Summary index
 
 ### Worth fixing
-- [2027-01-01] Opening a tag with 200 books freezes the window for about a second
+- [2027-01-01] The Tags panel opens slower than the others with many tags (next)
 - [2026-12-31] A varying-bitrate MP3 without a length header reads as much too short (one real book)
 - [2026-12-30] A half-copied plain MP3 is marked finished where the copy ends
 
@@ -938,10 +938,10 @@ isolation.
 
 ## Pending
 
-- **[2027-01-01] Opening a tag with 200 books freezes the window for about a second.** 0.94 to 0.96 s on three tries off screen on a
-  copy of the real library, every cover already in memory: 0.56 to 0.84 s to build the thumbnails (`_TagBookThumb`, a widget and a label each) and
-  0.12 to 0.39 s for the first layout and drawing. So it isn't the covers. Not looked into further. Ideas: build only the rows on
-  screen first, or draw the grid with a model and a delegate as Stats does. Kept out of the cover limit's branch (Pryme, 2027-01-01).
+- **[2027-01-01] The Tags panel opens slower than the others, because of the number of tags.** Next, on its own branch (Pryme). With 50 tags it
+  waits about 0.1 s before the slide and then stands still for about 0.2 s as it starts; with 5 tags both are nearly gone, and the number of books in
+  a tag hardly matters (measured off screen). All the rows are deleted and built again at every opening (`TagManagerWidget.refresh`). Idea: keep them
+  and change only what changed.
 
 - **[2026-12-31] A varying-bitrate MP3 without a length header reads as much too short.** Such a file (VBR, no
   Xing header) states no length, so mpv works it out from the first frames. A healthy made-up one of 130 s reads as

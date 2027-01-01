@@ -1,3 +1,19 @@
+## A tag's covers drawn by one widget — 2027-01-01 Session 10
+
+For `feat/drawn-tag-grid`. No commands needed. Best with your biggest tag.
+
+- [ ] Open the tag. It opens at once, with every cover where it was before.
+- [ ] Move slowly from one cover to the next with a title showing. The title changes each time, and there is none between two covers.
+- [ ] The same with a book playing and the blur on.
+- [ ] The pointer is a hand over a cover, an arrow between and below them.
+- [ ] Click the tag's dot (colors showing), then click between two covers. The colors close and no book is removed. The same with the trash button's question.
+- [ ] With the colors showing, the pointer is an arrow over the covers too.
+- [ ] Left click removes a book, right click opens its details. A book removed from the library is gray.
+- [ ] Arrow keys start from the cover under the mouse, also right after scrolling with the wheel. Enter without a ring does nothing.
+- [ ] The wheel never leaves a row cut in half, except at the very end.
+- [ ] Change a book's cover in its details and go back. The new one shows.
+- [ ] Change the theme after looking at a big tag. No longer wait than with a small one.
+
 ## A limit on covers in memory, and the scrollbar click — 2027-01-01 Session 8 — passed, Pryme, 2027-01-01
 
 For `feat/cover-memory-limit`. No commands needed. Your library fits in the limit, so the first two should be exactly as before.

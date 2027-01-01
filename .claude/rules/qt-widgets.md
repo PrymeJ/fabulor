@@ -76,7 +76,10 @@ uses).
 ### DO NOT show a tooltip in the main window with `QToolTip` — route it through `ui/app_tooltip.py`
 Tooltips are an in-window `QLabel` (`AppTooltip`, `#app_tooltip`) since 2026-11-16, not Qt's popup
 window. Widgets keep calling `setToolTip()`; an app-wide filter picks the text up (an item view's
-hovered item's `ToolTipRole` included). Code that shows one by hand calls
+hovered item's `ToolTipRole` included). **A widget that draws many items itself must not call
+`setToolTip()` as the pointer moves:** the filter sees one source, and a tooltip that is up keeps the
+previous item's text. Give it `tooltip_at(pos)` returning `(key, text)` or None (Tags' covers,
+2027-01-01; pinned by `tests/test_tag_grid.py`). Code that shows one by hand calls
 `app_tooltip.show_text()`/`hide_text()`, as the Heatmap does. Three facts, each measured live, make
 `QToolTip` unusable here:
 

@@ -1,5 +1,8 @@
 # Investigation: feasibility of migrating Tags to a model/delegate pattern
 
+> **Superseded for the book grid, 2027-01-01:** a tag of 200 books took 0.9 s to open, and the grid is now drawn by one widget
+> (`_CoverCanvas`), inside the same scroll area and with the same keyboard handling, without a model or delegate. The part on the tag list stands.
+
 **Date:** 2026-10-01
 **Scope:** `src/fabulor/ui/tag_manager.py` (`TagManagerWidget`, `_TagBookGrid`, `_TagBookThumb`) as
 of commit `4fd94f4`. Triggered by the TODO.md entry "Tags panel: count display and widget-per-row

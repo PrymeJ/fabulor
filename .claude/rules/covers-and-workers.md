@@ -75,7 +75,7 @@ directly gives a placeholder, or loads the cover again and again. Below the limi
 there were no limit (Pryme).
 
 **A list that asks for its covers only once must register its books in `COVERS.in_use`**, as the Library does for the rows on screen and Stats for its three lists. A cover dropped
-from under such a list stays a placeholder until the list is rebuilt. Thumbnails that keep their own scaled picture (Tags, recently finished) don't need it. Pinned by `tests/test_cover_memory.py`.
+from under such a list stays a placeholder until the list is rebuilt. Lists that keep their own scaled picture (Tags' `_CoverCanvas`, recently finished) don't need it; such a list must drop its own copies when it is loaded again, or a changed cover never shows. Pinned by `tests/test_cover_memory.py`.
 
 ### DO NOT move the lookup of a cover's file off the main thread in `_trigger_cover_load`
 It looks like a free win (about 0.6 ms a cover). It is what hides the placeholders: it holds a new page back for the few ms its covers need to arrive.

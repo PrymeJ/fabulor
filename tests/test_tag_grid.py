@@ -400,6 +400,12 @@ def test_wheel_rests_on_a_row_or_at_the_very_end(panel):
     assert all(v % 50 == 0 for v in seen if v != bar.maximum()) and len(set(seen)) > 5
 
 
+def test_a_jump_on_the_scrollbar_lands_on_a_row(panel):
+    from fabulor.ui import scrollbar_jump
+    bar = panel(203).grid.verticalScrollBar()
+    assert [scrollbar_jump._snap_fns[bar](v) for v in (0, 49, 50, 777)] == [0, 0, 50, 750]
+
+
 # ── Others that read the grid ────────────────────────────────────────────────
 
 def test_book_detail_probe_counts_the_books_of_the_tag(panel):
