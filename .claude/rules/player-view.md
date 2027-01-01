@@ -36,7 +36,7 @@ cut file's end, `seek_fell_short`, or a held place). mpv stands somewhere else a
 mpv 0.42 `is_seeking` never clears, and its samples name the wrong chapter. There the label ignores the index it is
 given and names the chapter at `player.time_pos`. `_sync_chapter_ui` calls it for such a place, only when the name
 differs: it also selects the row in an open chapter list. The two sliders wait for `Player.seek_under_way` instead
-of `is_seeking` for the same reason. In every other case `seek_under_way` equals `is_seeking`; do not widen the
+of `is_seeking` for the same reason, and so does `_sync_persistence`'s guard (2027-01-01), or a skip back there isn't stored. In every other case `seek_under_way` equals `is_seeking`; do not widen the
 exception. `flow_pending_chapter` has none. Pinned by `tests/test_realapp_cut_files.py`, which also checks that the bar
 never goes back during an ordinary seek.
 

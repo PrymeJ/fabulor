@@ -1,3 +1,22 @@
+## Short skips in a book of big MP3s — 2027-01-01 Session 2
+
+For `fix/short-skips-dont-reload`. No commands needed. "Test 9 - Big files"; each file is a chapter.
+
+**1. Inside a file**
+- [ ] Click the bar at about 50% (the second file) and play. Hold Left for about 5 seconds, let go. The chapter time and the total time run
+      along together the whole time, and the sound is back at once.
+- [ ] The same with Right.
+- [ ] Click the bar at about 85% (the third file). Hold Left for about 5 seconds. Same as above.
+- [ ] Click the bar at about 70% (still the third file). It plays from there, as before.
+
+**2. Over a boundary, with Undo**
+- [ ] Click Next, so that a chapter begins, and let it play for 10 seconds. Hold Left for about 3 seconds, let go. The chapter changes
+      once, and the bars don't hop the other way.
+- [ ] Click Undo. It is back near the start of the chapter that Next went to.
+- [ ] Pause. Click Next. Click the short skip-back button three times, quickly. It stands three skips before the end of the chapter
+      before.
+- [ ] Click Play. It plays from there.
+
 ## A long skip back in a big MP3 — 2027-01-01 Session 1 — passed, Pryme, 2027-01-01
 
 For `fix/long-skips-back-in-big-mp3s`. No commands needed.

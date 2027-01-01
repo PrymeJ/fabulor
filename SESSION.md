@@ -1,3 +1,21 @@
+## Session Summary — 2027-01-01 Session 2 — short skips in big multi-file books don't load the file again
+
+Branch `fix/short-skips-dont-reload`, not merged. Reported by Pryme ("Test 9 - Big files"). NOTES.md, 2027-01-01. Live checks: TESTING.md.
+
+- **Short skips in the second and later files** loaded the file again each time, and most held skips were ignored meanwhile. The distance was
+  worked out wrongly. It is now counted from the place shown. Jumps of over 60 s still load the file again.
+- **A skip made while the book's next file opens** is kept, and the file opens there. Before, it was lost. The hand-over between
+  the two threads is one hold of the lock, up to and including the seek (a new rule in CLAUDE.md).
+- **At a cut file's end** a skip back is stored now.
+- **Two older faults found, not changed** (TODO.md): Undo within about 20 ms of a jump of over a minute, and Play after a repaired file
+  starting at the place last stored.
+- **Undo to 0:00:02 in "Summer Knight"** (Pryme, while testing the branch before) is right as it is: all seeks within the Undo time
+  are one run. Nothing to change (Pryme).
+- **Tests:** `tests/test_skips_across_files.py` (the hand-over at each point, held skips, a cut end, a held place, files that
+  fail), `tests/test_realapp_held_skips.py`, and five cases in `tests/test_realapp_cut_files.py`.
+- **mpv 0.37:** the new tests and the cut-file cases with skips pass there (an Ubuntu 24.04 container).
+- **Full suite:** on `a351d40` (the final code): 2582 passed, 2 skipped, none failed, in three lanes, 38 minutes.
+
 ## Session Summary — 2027-01-01 Session 1 — a long skip back in a big MP3 no longer hangs
 
 Branch `fix/long-skips-back-in-big-mp3s`, merged 2027-01-01. Reported by Pryme ("Torpedo Juice"). NOTES.md, 2027-01-01. Pryme passed all

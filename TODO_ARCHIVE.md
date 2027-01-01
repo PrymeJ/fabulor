@@ -5,6 +5,17 @@ list scannable. Kept, not deleted, per the project's normal practice of not thro
 that isn't fully duplicated in NOTES.md/SESSION.md/a commit message. Order is the same relative
 order these entries had in TODO.md before the split (2026-07-30).
 
+- [2026-12-31, DONE 2027-01-01] **Every skip in the second or later file of a book with big MP3 files loads the file again.** Fixed on
+  `fix/short-skips-dont-reload`; NOTES.md, 2027-01-01. The entry as it stood:
+
+  - **[2026-12-31] Every skip in the second or later file of a book with big MP3 files loads the file again. Don't just fix the sum.**
+    Pryme, "Test 9 - Big files": the total time keeps up, the chapter lags, stops and catches up. `seek_async` takes `_file_offset`
+    off `_cached_time_pos`, which is already the place within the file, so there a 5 s skip counts as a jump of hours, over the
+    60 s limit. Since `89c9afb`. Taking that out stops the reloads, but puts these skips on mpv's seek in place: on 2026-12-31 that book's last file then
+    hung for 7 and 11 s in held skips, and a single paced skip took 11 s. A reload took 0.1-0.35 s in that file. That hang is
+    fixed (NOTES.md, 2027-01-01), so this is next, as its own step.
+    (A first measurement said 50 ms at worst: it never went far from where the file was opened.)
+
 - [2026-12-31, DONE 2027-01-01] **Holding a skip in a big MP3 can hang the book.** Fixed on `fix/long-skips-back-in-big-mp3s`;
   NOTES.md, 2027-01-01. The entry as it stood:
 
