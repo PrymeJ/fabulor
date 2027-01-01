@@ -1227,7 +1227,10 @@ class Player(QObject):
             if _reload_target is not None:
                 self._logical_pos = _reload_target
                 self._just_settled = True   # skip the first post-reload sample's accumulation
-            self.instance.pause = self._silent or not self._mp3_seek_was_playing
+            playing = self._mp3_seek_was_playing
+            self.instance.pause = self._silent or not playing
+            if self._mp3_seek_was_playing != playing:    # Play or Pause came in between
+                self.instance.pause = self._silent or playing
             self._mp3_seek_visual_lock = False
             if not self._reload_gave_way(loaded):
                 return
@@ -1481,6 +1484,10 @@ class Player(QObject):
                 return
             if self._held_place is not None and not value:
                 return                           # mpv stands elsewhere: Play opens the file again
+            # A long seek's reload puts this back when it is done, on mpv's thread: it must be what
+            # was asked for last, not what was true before the seek (a right click seeks, then
+            # plays). Set before mpv's own: _on_file_loaded looks again after it has written.
+            self._mp3_seek_was_playing = not value
             self._set_mpv('pause', value)
             if self._output_watch is not None and not self._output_watch.answering:
                 # mpv's own report will come late, and Play/Pause must still toggle. Only
