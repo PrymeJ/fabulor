@@ -221,7 +221,8 @@ def test_the_saved_place_survives(runs, scenario):
             assert -0.7 <= s["pos"] - pos <= (7 if state == "plays" else 0.2), where
             step_s = s["row_length"] / 1000
             assert abs(s["bar"] - s["pos"]) < max(1.0, pos / 500, step_s), where
-        if step.startswith("soon") and scenario.startswith("cut_none"):
+        # A finished book stands at its end without mpv, which hangs in a file's last 2 s.
+        if step.startswith("soon") and scenario.startswith("cut_none") and state != "ended":
             assert abs(s["mpv_at"] - s["pos"]) < 1, where     # the sound is where the bar is
         if s["chapters"]:
             assert s["chapter"] == [t for at, t in s["chapters"] if at <= s["pos"] + 0.5][-1], where
