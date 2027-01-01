@@ -72,6 +72,12 @@ def test_a_slower_book_behind_a_faster_one_counts(tmp_path):
     assert db.has_books_with_progress({ids[0]: 7.8, ids[1]: 1.0}.get)
 
 
+def test_the_slowest_speed_there_is(tmp_path):
+    db, ids = _with_books(tmp_path, 0.3, 0.24)
+    assert db.has_books_with_progress(lambda i: 0.25)
+    assert not db.has_books_with_progress(lambda i: 0.35)
+
+
 def test_speeds_are_asked_for_the_furthest_book_only(tmp_path):
     db, ids = _with_books(tmp_path, *[10.0 * n for n in range(1, 30)])
     asked = []

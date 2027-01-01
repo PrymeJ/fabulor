@@ -892,12 +892,13 @@ class LibraryDB:
     def has_books_with_progress(self, speed_of=None) -> bool:
         """Does any visible book show a progress in the Library (``shows_progress``)?
         ``speed_of(book_id)`` gives a book's speed, which isn't in the database. The furthest
-        book comes first, so it is asked for one or two books, not for all of them."""
+        book comes first, so usually one book is asked about. 0.25x is the slowest speed there
+        is, so a place before 0.25 s never counts: an unplayed book is often saved at 0.05 s."""
         with self._get_conn() as conn:
             rows = conn.execute(
                 """SELECT id, progress FROM books
                    WHERE is_deleted = 0 AND is_excluded = 0 AND is_missing = 0
-                   AND progress > 0
+                   AND progress >= 0.25
                    ORDER BY progress DESC"""
             )
             return any(shows_progress(progress, speed_of(book_id) if speed_of else None)
