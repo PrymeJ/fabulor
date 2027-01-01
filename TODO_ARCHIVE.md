@@ -5,6 +5,13 @@ list scannable. Kept, not deleted, per the project's normal practice of not thro
 that isn't fully duplicated in NOTES.md/SESSION.md/a commit message. Order is the same relative
 order these entries had in TODO.md before the split (2026-07-30).
 
+- [2027-01-01, DONE 2027-01-01] **Covers are never dropped from memory.** Built on `feat/cover-memory-limit`: an eighth of the computer's memory, nothing dropped below it
+  (`review/Report_270101_cover_memory.md`). The entry as it stood:
+
+  - **[2027-01-01] Covers are never dropped from memory.** 333 MB for 584 pictures, 2.9 GB at 5,000 books, and up to 1.2 GB more for the scaled ones. Second step of
+    `review/Report_270101_memory_use.md`, which says what to settle first. Next (Pryme, 2027-01-01). The first step, mpv's read-ahead and
+    returning freed memory, is done.
+
 - [2027-01-01, DONE 2027-01-01] **The app holds 1 to 2 GB of memory.** The first step is built on `fix/memory-read-ahead-and-trim` (NOTES.md, 2027-01-01). The second, a limit on the cover caches, has its own
   entry in TODO.md. The entry as it stood:
 

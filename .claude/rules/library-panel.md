@@ -1,6 +1,7 @@
 ---
 paths:
   - "src/fabulor/ui/library.py"
+  - "src/fabulor/ui/scrollbar_jump.py"
 ---
 
 # Library panel
@@ -51,3 +52,9 @@ real on 2026-07-30 — an emptied book title made `_apply_filter_and_sort` deref
 `None.lower()`, and the resulting strand broke the panel far more visibly than the crash itself
 (`8678d68`). The `None` guard is fixed too, but **do not remove the `finally` on the grounds that
 the known trigger is handled** — it guards the class of failure, not that one instance.
+
+### DO NOT hold the list's drawing back with `setUpdatesEnabled(False)` while covers load
+The window is still repainted around it, so the whole panel flashes between its bare background and the page (wheel and scrollbar drag, 2027-01-01; Pryme: "Horrible for people with seizure").
+To keep placeholders from being drawn, change when the list moves, not whether it is drawn: `scrollbar_jump.page_on_next_turn` pages one event-loop turn after the click, because Qt repaints
+the scrollbar, and everything else that is waiting, inside its own press handler. Check any change here on real frames from the window, not by counting missing covers: that count was
+zero while the panel flashed. Pinned for the click by `tests/test_cover_memory.py`.
