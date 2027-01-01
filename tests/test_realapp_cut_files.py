@@ -98,7 +98,7 @@ CASES = {
         (16512.2, "stopped"), (16517.2, "stopped"), (12571.2, "plays")],
     "cut_half_big2_launch_bar58_rew_play_arrow_mend_play": [
         (6500, "rests"), (10416.2, "rests"), (10411.2, "rests"), (10411.2, "stopped"),
-        (10406.2, "stopped"), (10406.2, "rests"), (10416.2, "plays")],   # the place last stored (TODO.md)
+        (10406.2, "stopped"), (10406.2, "rests"), (10406.2, "plays")],   # from the place shown, not the one last stored
     "cut_half_far2_launch_play_bar58_rew_fwd_undo": [
         (50, "rests"), (50, "plays"), (347.2, "stopped"), (342.2, "stopped"),
         (347.2, "stopped"), (347.2, "stopped")],   # that offer is over: to where the skips began
