@@ -1,28 +1,28 @@
-## 0:00:00 is no progress in the Library — 2027-01-01 Session 6
+## 0:00:00 is no progress in the Library — 2027-01-01 Session 6 — passed, Pryme, 2027-01-01
 
 For `fix/zero-time-is-not-progress`. No commands needed.
 
-- [ ] Library, sorted by Progress. Every row with a bar shows a time above 0:00:00. The books without a bar stand together after them.
-- [ ] Recent: no book without a bar.
-- [ ] List view: click the length of a book without progress, right at the numbers. The book opens.
-- [ ] Click the time of a book with progress. It switches between time left and total length, and the book doesn't open.
+- [x] Library, sorted by Progress. Every row with a bar shows a time above 0:00:00. The books without a bar stand together after them.
+- [x] Recent: no book without a bar.
+- [x] List view: click the length of a book without progress, right at the numbers. The book opens.
+- [x] Click the time of a book with progress. It switches between time left and total length, and the book doesn't open.
 
-## Leftovers of playback — 2027-01-01 Session 5
+## Leftovers of playback — 2027-01-01 Session 5 — passed, Pryme, 2027-01-01
 
 For `fix/playback-leftovers`. No commands needed.
 
 **1. Undo right after a jump ("Torpedo Juice")**
-- [ ] Play. Click the bar far away, let go, then press `u` as fast as you can. It goes back, and the sound is from there. Do this five times.
-- [ ] The same while paused. It stays paused at the old place. Play goes on from there.
-- [ ] In "Test 9 - Big files", with a click inside the same chapter: the same.
+- [x] Play. Click the bar far away, let go, then press `u` as fast as you can. It goes back, and the sound is from there. Do this five times.
+- [x] The same while paused. It stays paused at the old place. Play goes on from there.
+- [x] In "Test 9 - Big files", with a click inside the same chapter: the same.
 
 **The banner ("Torpedo Juice")**
-- [ ] Click the bar far away. Press `u`, then keep tapping it quickly. The banner slides out once and stays away. Try it while playing and while paused.
-- [ ] Click the bar, press `u`, and click the bar again at once. The banner comes back, and `u` undoes that click.
+- [x] Click the bar far away. Press `u`, then keep tapping it quickly. The banner slides out once and stays away. Try it while playing and while paused.
+- [x] Click the bar, press `u`, and click the bar again at once. The banner comes back, and `u` undoes that click.
 
 **2. Skips and sound**
-- [ ] "Torpedo Juice": hold Left for about 10 s, several times. No "No sound" message.
-- [ ] Play, Pause and a change of book work as before, with sound.
+- [x] "Torpedo Juice": hold Left for about 10 s, several times. No "No sound" message.
+- [x] Play, Pause and a change of book work as before, with sound.
 
 Not for a live check: Play after a repaired file, and a skip slow enough for the false message. Both need made-up files; the tests cover them.
 

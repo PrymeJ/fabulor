@@ -1,6 +1,6 @@
 ## Session Summary — 2027-01-01 Session 6 — 0:00:00 is no progress in the Library
 
-Branch `fix/zero-time-is-not-progress`, built on `fix/playback-leftovers`, not merged. Done while Pryme was away. Live checks: TESTING.md, open.
+Branch `fix/zero-time-is-not-progress`, built on `fix/playback-leftovers`, merged 2027-01-01. Done while Pryme was away. Pryme passed all live checks (TESTING.md).
 
 - **A book whose time reads 0:00:00 has no progress in the Library.** The limit was one second of the book, but the Library shows time at the
   book's speed: 1.35 s at 1.85x reads 0:00:00 and still drew a bar. The limit is now one second of the time shown, in one place
@@ -19,8 +19,8 @@ Branch `fix/zero-time-is-not-progress`, built on `fix/playback-leftovers`, not m
 
 ## Session Summary — 2027-01-01 Session 5 — three leftovers of playback
 
-Branch `fix/playback-leftovers`, built on `fix/last-chapter-notch`, not merged. Done while Pryme was away. NOTES.md, 2027-01-01. Live checks:
-TESTING.md, open.
+Branch `fix/playback-leftovers`, built on `fix/last-chapter-notch`, merged 2027-01-01. Done while Pryme was away. NOTES.md, 2027-01-01. Pryme passed all
+live checks (TESTING.md).
 
 - **A slow skip no longer shows "No sound. Press Play to retry."** mpv's own word that a seek is running is asked too, for 15 s at most. Sound
   really lost during a skip is still found.
@@ -28,7 +28,7 @@ TESTING.md, open.
 - **Undo right after a jump of over a minute in a big MP3** isn't lost any more. It took split-second timing.
 - **Tapping `u` after an Undo no longer brings the banner back** (found by Pryme while testing this branch). It counts as shown until it has slid
   out, and every tap started the slide from the beginning. Now it finishes the slide it is in. A new jump still brings it back.
-  `tests/test_undo_banner_slides_out_once.py`. The full suite hasn't run on this change; it runs before the merge.
+  `tests/test_undo_banner_slides_out_once.py`.
 - **A `u` pressed before the mouse button is let go** does nothing, also found while testing. Left as it is on Pryme's decision: TODO.md.
 - **Tests:** `tests/test_slow_seek_is_not_lost_sound.py` (real mpv), four cases in `tests/test_audio_recovery.py`, `tests/test_undo_during_a_reload.py`, and
   four cases in `tests/test_realapp_cut_files.py`, which now also compares mpv's own position after such an Undo. They fail on the code before, except
@@ -39,7 +39,7 @@ TESTING.md, open.
 
 ## Session Summary — 2027-01-01 Session 4 — the last chapter's notch is drawn
 
-Branch `fix/last-chapter-notch`, not merged yet. Reported by Pryme ("Test 9 - Big files": nothing at 66.7%). Live checks: TESTING.md, open.
+Branch `fix/last-chapter-notch`, merged 2027-01-01. Reported by Pryme ("Test 9 - Big files": nothing at 66.7%). Pryme passed all live checks (TESTING.md).
 
 - **The last chapter's notch was missing in every book**, and a two-chapter book had none, since notches exist (`d11d10f`). The drawing skipped the
   first and last marker "as requested", but each marker is a chapter's start, so the last one isn't the end of the book. Pryme doesn't know
