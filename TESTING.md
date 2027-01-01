@@ -1,3 +1,12 @@
+## 0:00:00 is no progress in the Library — 2027-01-01 Session 6
+
+For `fix/zero-time-is-not-progress`. No commands needed.
+
+- [ ] Library, sorted by Progress. Every row with a bar shows a time above 0:00:00. The books without a bar stand together after them.
+- [ ] Recent: no book without a bar.
+- [ ] List view: click the length of a book without progress, right at the numbers. The book opens.
+- [ ] Click the time of a book with progress. It switches between time left and total length, and the book doesn't open.
+
 ## Leftovers of playback — 2027-01-01 Session 5
 
 For `fix/playback-leftovers`. No commands needed.

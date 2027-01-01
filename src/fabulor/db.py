@@ -4,7 +4,7 @@ import sqlite3
 from pathlib import Path
 from datetime import datetime, timedelta
 from contextlib import contextmanager
-from .models.book import Book
+from .models.book import Book, shows_progress
 import platformdirs
 
 # Year bounds for book metadata. Negative years are deliberate (books written before year 0);
@@ -889,15 +889,20 @@ class LibraryDB:
                 "SELECT COUNT(*) FROM books WHERE is_deleted = 0 AND is_excluded = 0 AND is_missing = 0"
             ).fetchone()[0]
 
-    def has_books_with_progress(self) -> bool:
+    def has_books_with_progress(self, speed_of=None) -> bool:
+        """Does any visible book show a progress in the Library (``shows_progress``)?
+        ``speed_of(book_id)`` gives a book's speed, which isn't in the database. The furthest
+        book comes first, so usually one book is asked about. 0.25x is the slowest speed there
+        is, so a place before 0.25 s never counts: an unplayed book is often saved at 0.05 s."""
         with self._get_conn() as conn:
-            row = conn.execute(
-                """SELECT 1 FROM books
+            rows = conn.execute(
+                """SELECT id, progress FROM books
                    WHERE is_deleted = 0 AND is_excluded = 0 AND is_missing = 0
-                   AND progress > 1.0
-                   LIMIT 1"""
-            ).fetchone()
-            return row is not None
+                   AND progress >= 0.25
+                   ORDER BY progress DESC"""
+            )
+            return any(shows_progress(progress, speed_of(book_id) if speed_of else None)
+                       for book_id, progress in rows)
 
     def is_book_finished(self, book_id) -> bool:
         with self._get_conn() as conn:

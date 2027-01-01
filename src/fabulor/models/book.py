@@ -5,6 +5,13 @@ from datetime import datetime
 from typing import Optional
 
 
+def shows_progress(progress: Optional[float], speed: Optional[float]) -> bool:
+    """Is a saved place far enough in for the Library to show it as progress? Yes from one second
+    of the time it shows, which is at the book's speed. Any less reads 0:00:00 and is no progress
+    anywhere in the Library: the row, its clicks, the Progress and Recent sorts, the sort menu."""
+    return (progress or 0.0) / (speed or 1.0) >= 1.0
+
+
 @dataclass
 class Book:
     path: str
@@ -75,6 +82,10 @@ class Book:
     @property
     def remaining_time(self) -> float:
         return max(self.duration - self.progress, 0.0)
+
+    @property
+    def shows_progress(self) -> bool:
+        return shows_progress(self.progress, self.speed)
 
     @property
     def is_started(self) -> bool:

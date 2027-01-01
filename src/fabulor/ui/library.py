@@ -150,7 +150,8 @@ SORT_KEY_MAP = {
     "Finished":    "finished",
 }
 
-MIN_PROGRESS = 1.0  # seconds — anything under 1 second is treated as zero
+MIN_PROGRESS = 1.0  # seconds: the playing book's live position below this is treated as zero.
+                    # Whether a book has a progress is Book.shows_progress, not this.
 
 PRELOAD_INTERVAL_MS = 50   # ms between preload timer ticks
 PRELOAD_BATCH_SIZE  = 4    # covers dispatched per tick (~80/s). Chosen by measuring the real
@@ -721,7 +722,7 @@ class LibraryPanel(QFrame):
         self.sort_combo.blockSignals(True)
         self.sort_combo.clear()
 
-        has_prog     = self.db.has_books_with_progress()
+        has_prog     = self.db.has_books_with_progress(self.config.get_book_speed)
         has_finished = self.db.has_finished_books()
 
         options = [
@@ -1483,7 +1484,7 @@ class LibraryPanel(QFrame):
                     self._delegate.initStyleOption(opt, idx)
                     opt.rect = self._list_view.visualRect(idx)
                     hit = self._delegate._time_label_rect(opt, idx)
-                    has_progress = book and (book.progress or 0.0) > MIN_PROGRESS
+                    has_progress = book and book.shows_progress
                     # Hand only over a real filter target — for a multi-value author/narrator
                     # that means over a name, NOT over the separator gap between names (a dead
                     # zone that clicks through to normal selection).
@@ -2820,7 +2821,7 @@ class BookModel(QAbstractListModel):
                      f"sort_field={self._sort_field!r}")
 
         if self._sort_field == "last_played":
-            source = [b for b in self._books if (b.progress or 0.0) > MIN_PROGRESS]
+            source = [b for b in self._books if b.shows_progress]
         elif self._sort_field == "finished":
             source = [b for b in self._books if b.id in self._finished_dates]
         else:
@@ -2911,10 +2912,9 @@ class BookModel(QAbstractListModel):
             if field == "finished":
                 return self._finished_dates.get(b.id)
             if field == "progress":
-                v = b.progress or 0.0
-                return v if v > MIN_PROGRESS else None
+                return b.progress if b.shows_progress else None
             if field == "last_played":
-                return None if (b.progress or 0.0) <= MIN_PROGRESS else getattr(b, field, None)
+                return getattr(b, field, None) if b.shows_progress else None
             val = getattr(b, field, None)
             if val is None:
                 return None
@@ -3537,7 +3537,8 @@ class BookDelegate(QStyledItemDelegate):
 
         live_pos = index.data(ROLE_LIVE_POS) or 0.0
         live_dur = index.data(ROLE_LIVE_DUR) or 0.0
-        if live_pos <= 0 or live_dur <= 0:
+        # Without a progress there is no time left to switch to: the click opens the book.
+        if live_pos <= 0 or live_dur <= 0 or not book.shows_progress:
             return False
 
         hit = self._time_label_rect(option, index)
@@ -3569,7 +3570,7 @@ class BookDelegate(QStyledItemDelegate):
 
     def _resolve_playback(self, book, live_pos: float, live_dur: float) -> tuple:
         """Returns (pos, dur, dur_disp, pct, has_progress, speed)"""
-        has_progress = (book.progress or 0.0) > MIN_PROGRESS
+        has_progress = book.shows_progress
         pos = live_pos if live_pos > 0 else (book.progress or 0.0)
         dur = live_dur if live_dur > 0 else (book.duration or 0.0)
         speed = (book.speed or 1.0) if has_progress else 1.0
