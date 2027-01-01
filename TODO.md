@@ -630,10 +630,11 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
   functional block. Small enough to fold into whatever next touches this file's keyboard
   handling, rather than warranting its own dedicated pass.
 
-### Cover test gap (logged 2026-09-17)
-- [2026-09-17] TEST, minor: add a deliberately corrupted image file as a book's cover and confirm
-  the app handles it gracefully (no crash, some sane fallback) rather than assuming it does. Not a
-  known bug — a gap in test coverage to close.
+### Covers
+- [2027-01-01] Minor: a damaged cover picture in a book's folder hides a good one inside its audio file, in the
+  Library, Stats and Tags. They show the placeholder; the player shows the one inside. The scanner looks inside
+  only if the folder has no picture (`_extract_metadata` in `library/scanner.py`), not if that one can't be read.
+  Found while closing the cover test gap; `tests/test_realapp_bad_covers.py` pins it as it is. Not seen in real books.
 
 ### Not-yet-decided small features (batch logged 2026-09-17)
 - [2026-12-25] A screen for `book_copy_candidates` (identity spec section 7: deferred Book

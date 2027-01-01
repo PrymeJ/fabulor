@@ -8,6 +8,9 @@ Branch `fix/zero-time-is-not-progress`, built on `fix/playback-leftovers`, not m
 - **A click on the length of a book without progress opens it.** It did nothing: it switched between elapsed and remaining time, which such a row
   doesn't show. This affected every book opened once and left at the start.
 - **Tests:** `tests/test_library_zero_time_progress.py`. Those for the limit and the click fail on the Library code before. Sorting 5,000 books by progress takes 11 to 16 ms.
+- **Damaged cover pictures are tested now** (`tests/test_realapp_bad_covers.py`): noise, an empty file, half a JPG or PNG, a web page named .png, a
+  picture claiming 50000 x 50000 pixels, and a damaged one inside the MP3. Such a book is added, opens, and shows the placeholder everywhere. Half
+  a JPG shows the half that is there. Adding one by hand says "Could not read image.". No fix was needed. One small oddity went into TODO.md, "Covers".
 
 ## Session Summary — 2027-01-01 Session 5 — three leftovers of playback
 

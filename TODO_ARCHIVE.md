@@ -5,6 +5,12 @@ list scannable. Kept, not deleted, per the project's normal practice of not thro
 that isn't fully duplicated in NOTES.md/SESSION.md/a commit message. Order is the same relative
 order these entries had in TODO.md before the split (2026-07-30).
 
+- [2026-09-17, DONE 2027-01-01] **Cover test gap.** `tests/test_realapp_bad_covers.py`: nine kinds of damaged picture, in every view that shows one. The app copes. The entry as it stood:
+
+  - [2026-09-17] TEST, minor: add a deliberately corrupted image file as a book's cover and confirm
+    the app handles it gracefully (no crash, some sane fallback) rather than assuming it does. Not a
+    known bug — a gap in test coverage to close.
+
 - [2026-12-31, DONE 2027-01-01] **Books at 0:00:00 in the Library still show a progress and stand under Progress.** Fixed on `fix/zero-time-is-not-progress` as proposed. `_live_pos` stays as it was: it only
   concerns the playing book, and doesn't decide whether a book has a progress. The entry as it stood:
 
