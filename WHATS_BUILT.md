@@ -81,7 +81,7 @@ All mode detection happens in `_resolve_playlist()` (run async on a `QThreadPool
 
 - Cover art (four fit modes, above). Themed SVG placeholder plus painted title/author for no-cover books.
 - **Chapter list overlay** (`chapter_list.py`, `ChapterList`) — `QListWidget` child positioned absolutely; fade in 450 ms / out 300 ms (opacity → 0.94); `ROW_HEIGHT 24`, default `VISIBLE_ROWS 5`. Expand/collapse (button shown only when count > visible; Left/Right arrows toggle). Keyboard: Up/Down nav, Enter activate (no force-play), Space activate (force-play), Esc/`C` close. Digit jump: buffer + 800 ms debounce; `by_index` (1-based) or `by_name` (word-boundary regex); autoplay configurable. Activation goes through `Player.activate_chapter_index(idx)` → `seek_async` for every book type; never native `chapter = idx` (CLAUDE.md rule).
-- Progress slider with chapter notch markers + notch reveal animation; separate chapter-progress slider; flow animation on book switch (both sliders animate between positions); UI-timer guards skip setValue during animation.
+- Progress slider with chapter notch markers (each chapter start but the first, none within 3 px of either end: `ClickSlider._notches`) + notch reveal animation; separate chapter-progress slider; flow animation on book switch (both sliders animate between positions); UI-timer guards skip setValue during animation.
 - `self._switch.in_deadzone` (`book_switch.py`) prevents stale position display during the library slide-out.
 - Scrolling title/author labels (`ScrollingLabel`). Speed-controls panel, sleep-timer panel, sidebar (stats/settings/cover/detail access).
 
