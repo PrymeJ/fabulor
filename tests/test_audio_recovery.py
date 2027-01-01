@@ -210,6 +210,7 @@ class Rig:
         self.raw, self.moving, self.step = 50.0, True, 0.2
         self.ao, self.silent, self.paused, self.wants = "pulse", False, not playing, playing
         self.load_undecided, self.settled, self.position_known = False, True, True
+        self.mpv_seeking = False
         self.answers = list(answers) or [READY]
         self.opens = True                    # does going back to the real output work?
         self.reopened, self.switched, self.reseeks, self.did = 0, 0, 0, []
@@ -307,6 +308,53 @@ def test_healthy_playback_is_left_alone():
     r.run(5)
     assert (r.reopened, r.switched, r.did, r.shown) == (0, 0, [], [])
     assert r.rec.state == ar.IDLE and not r.rec._banner_due and r.session
+
+
+def _seek(r, seconds):
+    """mpv names the target at once, then stands still until it has decoded its way there."""
+    r.raw, r.moving, r.mpv_seeking = r.raw - 1000, False, True
+    r.run(seconds)
+    r.mpv_seeking = False
+
+
+def test_a_slow_seek_is_not_lost_sound():
+    r = Rig()
+    r.run(1)
+    _seek(r, 12)
+    r.moving = True
+    r.run(5)
+    assert (r.reopened, r.did, r.shown, r.silent) == (0, [], [], False)
+    assert r.rec.state == ar.IDLE and r.session
+
+
+def test_sound_lost_during_a_seek_is_found_once_the_seek_is_done():
+    r = Rig(NO_OUTPUT)
+    r.run(1)
+    _seek(r, 6)
+    assert r.did == [] and not r.silent
+    r.run(2.4)
+    assert r.silent and r.did and r.did[0][0] == "pause"
+    r.run(2)
+    assert r.banner == ar.TEXT_WAITING
+
+
+def test_a_seek_that_never_ends_doesnt_hide_lost_sound():
+    r = Rig(NO_OUTPUT)
+    r.run(1)
+    _seek(r, 14)
+    assert not r.silent
+    r.mpv_seeking = True
+    r.run(4)
+    assert r.silent and r.banner == ar.TEXT_WAITING
+
+
+def test_each_seek_gets_its_own_time():
+    r = Rig()
+    for _ in range(3):
+        r.moving = True
+        r.run(2)
+        _seek(r, 12)
+    assert r.did == [] and r.reopened == 0
 
 
 def test_frozen_book_whose_output_is_already_back_is_reopened():

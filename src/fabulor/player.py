@@ -259,6 +259,9 @@ class Player(QObject):
         self.load_undecided: bool = False          # load_book ran, its output isn't chosen yet
         # A dropped file being opened again (reopen_silently): seeks are held, and the last
         # one is where it opens. Written on the main thread, taken on mpv's.
+        # mpv's own word that a seek isn't done. is_seeking clears as soon as mpv names the place
+        # asked for, which it does at once, before it has decoded its way there.
+        self.mpv_seeking: bool = False
         self._reopening: bool = False
         self._reopen_pos: float | None = None
         self._reopen_lock = threading.Lock()
@@ -527,12 +530,17 @@ class Player(QObject):
     def _observe_output(self):
         if self._output_observed is not self.instance:
             self._output_observed = self.instance
+            self.mpv_seeking = False
             self.instance.observe_property('current-ao', self._on_output_change)
+            self.instance.observe_property('seeking', self._on_seeking_change)
 
     def _on_output_change(self, name, value):
         self.current_output = value
         if self._real_output_open and self._file_open:
             self.output_was_open = True
+
+    def _on_seeking_change(self, name, value):
+        self.mpv_seeking = bool(value)
 
     @property
     def _real_output_open(self):
