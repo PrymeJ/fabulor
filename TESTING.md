@@ -1,3 +1,14 @@
+## A limit on covers in memory, and the scrollbar click — 2027-01-01 Session 8
+
+For `feat/cover-memory-limit`. No commands needed. Your library fits in the limit, so the first two should be exactly as before.
+
+- [ ] Start the app, open the Library right away and scroll fast. No more placeholders than before.
+- [ ] Switch through all the views, then open Stats and Tags. Every cover is there.
+- [ ] Square view, right after a start: click beside the scrollbar's handle several times. The pages don't flash.
+- [ ] Hold the mouse button there. It keeps paging and stops when the handle reaches the pointer.
+- [ ] Drag the handle and use the wheel. Both are as before.
+- [ ] Change a book's cover in Book Detail. The new one shows in the Library, Stats and Tags.
+
 ## Less memory — 2027-01-01 Session 7 — passed, Pryme, 2027-01-01
 
 For `fix/memory-read-ahead-and-trim`. No commands needed. "Memory" is what the system monitor shows for the app (`python`).
@@ -2643,7 +2654,7 @@ opening the native context menu. Five scrollbars also snap the jump to a row bou
       point, centered under the cursor
 - [ ] No native context menu ("Scroll here / Top / Bottom / Page up / ...") appears
 - [ ] Right-click directly on the handle itself: no crash, behaves sanely (jumps or no-ops)
-- [ ] Left-click on the gutter (native page-step behaviour) is unaffected
+- [ ] Left-click on the gutter still pages (in the Library since 2027-01-01 by `page_on_next_turn`, elsewhere natively)
 - [ ] A scrollbar whose handle fills the entire groove (nothing to scroll): right-click is a no-op,
       still suppresses the native menu, no crash
 - [ ] `QComboBox` popup scrollbars, the chapter-list overlay, and `SessionListWidget` are

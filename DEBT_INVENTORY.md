@@ -12,8 +12,7 @@ Newest entries at the top within each section, matching SESSION.md/NOTES.md conv
 
 ## Cover cache / rendering
 
-- **`_sized_cover_cache` has no eviction, compounds `_cover_cache`'s debt below** (2026-06-24) — per-delegate-instance, keyed by `(book_id, device_w, device_h)`, grows by up to one extra entry per view-mode/DPR combination visited per book. Must be solved together with `_cover_cache` below, not independently. See NOTES.md "`_sized_cover_cache` has no eviction either".
-- **`_cover_cache` has no eviction policy (unbounded growth)** — module-level dict, `book_id → QPixmap`, never pruned for the session's lifetime. Measured 2027-01-01: 333 MB for 584 pictures, 2.9 GB at 5,000 books (`review/Report_270101_memory_use.md`; an earlier note here called it not realistic to hit). See CLAUDE.md "Pending / Known Debt" and NOTES.md "`_cover_cache` has no eviction — unbounded growth".
+- **`_cover_cache` and `_sized_cover_cache` had no eviction** — RESOLVED 2027-01-01 (`feat/cover-memory-limit`): both share one limit, an eighth of the computer's memory (`ui/cover_memory.py`, `review/Report_270101_cover_memory.md`).
 - **`_lanczos_scale`'s `cover.toImage()` readback cost** (2026-06-24) — forces a `QPixmap` → CPU-memory `QImage` conversion once per cache miss; not measured, flagged as a plausible contributor if scroll-stutter/cover-load complaints come up later. See NOTES.md "`_lanczos_scale`'s `cover.toImage()` readback cost".
 - **`CoverLoaderWorker` anonymous type objects in stats_panel/tag_manager** — path→ID migration context, deferred to next cover refactor. See CLAUDE.md "Pending / Known Debt".
 

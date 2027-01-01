@@ -125,3 +125,23 @@ def test_never_during_a_slide_or_fade_in_the_real_window(tmp_path):
         assert got["moved"] or step == "still", f"{step}: nothing moved, so nothing was tested"
         assert got["during"] == [], step
         assert got["after"], f"{step}: never ran once it was still"
+
+
+def test_dropped_covers_do_not_restart_the_wait(made):
+    t, calls, _ = made
+    for _ in range(12):
+        t.after_covers_dropped()
+        wait(10)
+    assert calls                                  # they go on dropping: it still comes
+
+
+def test_an_open_library_at_rest_is_enough_for_dropped_covers_only(made):
+    t, calls, moving = made
+    moving[0] = True
+    t._only_library_open = lambda: True
+    t.after_book_change()
+    wait(120)
+    assert calls == []
+    t.after_covers_dropped()
+    wait(120)
+    assert calls == [0]

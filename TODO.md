@@ -10,7 +10,7 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
 ## Summary index
 
 ### Worth fixing
-- [2027-01-01] **NEXT:** covers are never dropped from memory: 2.9 GB at 5,000 books
+- [2027-01-01] Opening a tag with 200 books freezes the window for about a second
 - [2026-12-31] A varying-bitrate MP3 without a length header reads as much too short (one real book)
 - [2026-12-30] A half-copied plain MP3 is marked finished where the copy ends
 
@@ -648,6 +648,10 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
   has Pillow already: when `QImage` can't read a picture, try Pillow before giving up. Found while measuring memory.
 
 ### Not-yet-decided small features (batch logged 2026-09-17)
+- [2027-01-01] **Only an idea, nobody needs to build it: "Memory for covers" in Settings, Library tab.** Automatic, 500 MB, 1 GB, 2 GB, 4 GB, changed with the wheel,
+  leaving out what is too much for the computer. Today the limit is an eighth of the computer's memory, and `cover_memory_mb` in the settings
+  file overrides it (`ui/cover_memory.py`). Against it: with fewer than about 2,000 books on 16 GB it would change nothing, and the right number is hard to
+  choose. For it: 5,000 books on 16 GB could trade memory for fewer placeholders. Whether the tab has room for a row isn't checked.
 - [2026-12-25] A screen for `book_copy_candidates` (identity spec section 7: deferred Book
   Detail merge tab). The scan records a new book that may be an earlier copy's successor (same
   title, different length, or two old books matching) and nothing shows it yet. Seen in the
@@ -934,9 +938,10 @@ isolation.
 
 ## Pending
 
-- **[2027-01-01] Covers are never dropped from memory.** 333 MB for 584 pictures, 2.9 GB at 5,000 books, and up to 1.2 GB more for the scaled ones. Second step of
-  `review/Report_270101_memory_use.md`, which says what to settle first. Next (Pryme, 2027-01-01). The first step, mpv's read-ahead and
-  returning freed memory, is done.
+- **[2027-01-01] Opening a tag with 200 books freezes the window for about a second.** 0.94 to 0.96 s on three tries off screen on a
+  copy of the real library, every cover already in memory: 0.56 to 0.84 s to build the thumbnails (`_TagBookThumb`, a widget and a label each) and
+  0.12 to 0.39 s for the first layout and drawing. So it isn't the covers. Not looked into further. Ideas: build only the rows on
+  screen first, or draw the grid with a model and a delegate as Stats does. Kept out of the cover limit's branch (Pryme, 2027-01-01).
 
 - **[2026-12-31] A varying-bitrate MP3 without a length header reads as much too short.** Such a file (VBR, no
   Xing header) states no length, so mpv works it out from the first frames. A healthy made-up one of 130 s reads as

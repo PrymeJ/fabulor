@@ -1,3 +1,18 @@
+## Session Summary — 2027-01-01 Session 8 — a limit on covers in memory, and a calmer scrollbar click
+
+Branch `feat/cover-memory-limit`, not merged. Measurements and decisions: `review/Report_270101_cover_memory.md`.
+
+- **Covers now have a limit: an eighth of the computer's memory** (`ui/cover_memory.py`). About 1,000 books fit with 8 GB, 2,000 with 16 GB. Below it nothing is dropped and the app
+  behaves as before.
+- **Above it, the covers not used for longest go first:** full pictures, then other views' shrunk copies, then this view's. Never one on screen or in a Stats list.
+- **5,000 books on an 8 GB computer: about 1.25 GB instead of 3.4 GB and more.** Freed memory goes back to the system, now also while the Library is open and nothing in it moves.
+- **A click beside the Library's scrollbar handle** no longer shows a page of placeholders. Qt drew the page inside the click; it is now moved one turn of the event loop later, as
+  Page Down does. 120 placeholders in 12 clicks became 0 to 37.
+- **Tried on throwaway copies and dropped (Pryme):** soft covers from tiny saved copies ("a zoom effect"), and holding the drawing back until the covers are in (the whole panel flashed).
+- **A setting for it** is only an idea, in TODO.md. `cover_memory_mb` in the settings file works already.
+- **Tests:** `tests/test_cover_memory.py` with the real window, each protection checked by taking it out; more in `test_scrollbar_jump.py` and `test_memory_trim.py`.
+- **Full suite:** on `396003f`: 2784 passed, 4 skipped, none failed. `test_cover_panel_nav.py` passes its 17 tests (not in that number) and then crashes Python, as before (TODO.md).
+
 ## Session Summary — 2027-01-01 Session 7 — three branches merged, less memory
 
 **Merged into `main`, in this order:** `fix/last-chapter-notch`, `fix/playback-leftovers`, `fix/zero-time-is-not-progress` (Sessions 4 to 6).

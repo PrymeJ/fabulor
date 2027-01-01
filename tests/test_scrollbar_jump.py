@@ -152,3 +152,69 @@ def test_non_scrollbar_widgets_are_untouched(app, jump_filter):
         Qt.MouseButton.RightButton, Qt.MouseButton.RightButton,
         Qt.KeyboardModifier.NoModifier)
     assert jump_filter.eventFilter(slider, event) is False
+
+
+# ── A left click that pages one turn later (page_on_next_turn) ───────────────
+
+from PySide6.QtTest import QTest
+from fabulor.ui.scrollbar_jump import page_on_next_turn
+
+LEFT, NONE = Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier
+
+
+@pytest.fixture
+def paged(app):
+    bar = _bar(app, maximum=10000, page=500)
+    page_on_next_turn(bar)
+    yield bar
+    bar.hide()
+
+
+def test_click_pages_after_the_click_not_inside_it(app, paged):
+    QTest.mousePress(paged, LEFT, NONE, QPoint(4, 280))
+    assert paged.value() == 0
+    QTest.mouseRelease(paged, LEFT, NONE, QPoint(4, 280))
+    app.processEvents()
+    assert paged.value() == 500
+    paged.setValue(5000)
+    QTest.mouseClick(paged, LEFT, NONE, QPoint(4, 30))
+    QTest.qWait(10)
+    assert paged.value() == 4500
+
+
+def test_double_click_pages_twice(app, paged):
+    QTest.mouseClick(paged, LEFT, NONE, QPoint(4, 280))
+    QTest.mouseDClick(paged, LEFT, NONE, QPoint(4, 280))
+    QTest.qWait(10)
+    assert paged.value() in (1000, 1500)          # QTest's double click may send its own first one
+
+
+def test_held_button_repeats_until_the_handle_reaches_the_pointer(app, paged):
+    QTest.mousePress(paged, LEFT, NONE, QPoint(4, 120))
+    QTest.qWait(300)
+    assert paged.value() == 500                    # the first repeat comes after half a second
+    QTest.qWait(700)
+    stopped = paged.value()
+    assert 1500 < stopped < 5000                   # at the pointer, not at the end
+    QTest.qWait(200)
+    assert paged.value() == stopped
+    QTest.mouseRelease(paged, LEFT, NONE, QPoint(4, 120))
+
+
+def test_release_and_hiding_stop_the_repeat(app, paged):
+    for let_go in (lambda: QTest.mouseRelease(paged, LEFT, NONE, QPoint(4, 280)), paged.hide):
+        paged.show()
+        QTest.mousePress(paged, LEFT, NONE, QPoint(4, 280))
+        QTest.qWait(10)
+        let_go()
+        at = paged.value()
+        QTest.qWait(650)
+        assert paged.value() == at
+
+
+def test_dragging_the_handle_is_left_to_qt(app, paged):
+    QTest.mousePress(paged, LEFT, NONE, QPoint(4, 22))
+    QTest.mouseMove(paged, QPoint(4, 100))
+    assert paged.isSliderDown() and paged.value() > 2000
+    QTest.mouseRelease(paged, LEFT, NONE, QPoint(4, 100))
+    assert not paged.isSliderDown()

@@ -765,14 +765,16 @@ edit to break it, not with its topic.**
 - DO NOT let `TasselOverlay`'s hand cursor and clickable region diverge
 - DO NOT pass raw DB rows directly to `StatsRowModel` or `FinishedBookThumb`
 
-**`.claude/rules/covers-and-workers.md`**: Cover caches and background workers. Loads with `ui/library.py`, `ui/cover_loader.py`, `ui/stats_panel.py`, `ui/tag_manager.py`.
+**`.claude/rules/covers-and-workers.md`**: Cover caches and background workers. Loads with `ui/library.py`, `ui/cover_loader.py`, `ui/cover_memory.py`, `ui/stats_panel.py`, `ui/tag_manager.py`.
 
 - DO NOT rely on a lambda's `w=worker`-style default argument to survive a signal connection when that signal carries its own payload
 - A shared, session-lifetime cache (`_cover_cache`, `_sized_cover_cache`, etc.) resets to empty on every app restart — "warmed once this session" is not "warmed," it recurs every launch
 - `_sized_cover_cache`/`_get_sized_cover` — one shared fact, three consequences
 - Do not go back to evicting a changed cover first
+- DO NOT read `_cover_cache` to draw a cover or to decide that one must be loaded: ask `COVERS`
+- DO NOT move the lookup of a cover's file off the main thread in `_trigger_cover_load`
 
-**`.claude/rules/library-panel.md`**: Library panel. Loads with `ui/library.py`.
+**`.claude/rules/library-panel.md`**: Library panel. Loads with `ui/library.py`, `ui/scrollbar_jump.py`.
 
 - DO NOT call `search_field.setText(...)` directly anywhere in `LibraryPanel` outside `set_search`/`clear_tag_filter_if_active`
 - DO NOT remove the `has_progress` gate on speed application in `BookDelegate._resolve_playback`
@@ -780,6 +782,7 @@ edit to break it, not with its topic.**
 - DO NOT size a fixed-width IconMode grid cell against the nominal viewport width with zero slack
 - DO NOT use a uniform per-cell margin when a grid mode needs a middle gap smaller than its outer margins
 - DO NOT leave a `beginResetModel()` without a `finally`-guaranteed `endResetModel()`
+- DO NOT hold the list's drawing back with `setUpdatesEnabled(False)` while covers load
 
 **`.claude/rules/themes.md`**: Themes, hover preview and the theme fade. Loads with `themes.py`, `ui/theme_manager.py`, `ui/cover_theme.py`.
 
@@ -887,7 +890,6 @@ so it fills the fixed window. Do not fight this with per-widget minimum sizes.
 ---
 ## Pending / Known Debt
 
-- `_cover_cache` has no eviction policy (unbounded LRU). Deferred.
 - Theme transitions — long-term path is per-element `@Property(QColor)` animation, but Themes tab QSS complexity makes it non-trivial. `THEME_ANIM_TODO` comments mark instrumented widgets.
 - `CoverLoaderWorker` anonymous type objects in stats_panel/tag_manager (path→ID migration context). Deferred to next cover refactor.
 - Screen drag 4K→1080p: cover scaling doesn't update without scroll (needs `QWindow.screenChanged`).
@@ -923,7 +925,7 @@ src/fabulor/
 ├── session_recorder.py       # SessionRecorder — session open/pause/resume/close, checkpoint, furthest-pos tracking
 ├── audio_output.py           # Is there a real sound output (pactl)? OutputCheck: the same on a thread. StuckWatch: frees mpv when opening an output hangs it. Never calls mpv
 ├── audio_recovery.py         # AudioRecovery: keeps the book on the silent output while there is none, and brings the sound back
-├── memory_trim.py            # MemoryTrim: gives freed memory back to the system after a change of book (glibc only), never while anything slides or fades
+├── memory_trim.py            # MemoryTrim: gives freed memory back to the system after a change of book or dropped covers (glibc only), never while anything slides or fades
 ├── unreadable_file.py        # UnreadableFileNotice: playback stopped at a file that can't be read; its banner, and carrying on after a skip
 ├── sprint_ledger.py          # HeardLedger — audio heard before and during a Listening Sprint, for backward-seek compensation (pure, no Qt)
 ├── book_switch.py            # BookSwitchState — single authority for the book-switch transition lifecycle (phase, deadzone, pre-switch captures, deferred flags)
@@ -949,6 +951,7 @@ src/fabulor/
     ├── chapter_list.py       # Chapter list overlay (child widget, not popup)
     ├── library.py            # BookModel, BookDelegate, LibraryPanel (owns evict_cover/get_cached_cover — app.py must not access _cover_cache directly), _cover_cache
     ├── cover_loader.py       # CoverLoaderWorker: Signal(int, QImage)
+    ├── cover_memory.py       # COVERS: full and shrunk covers in memory, and their shared limit (an eighth of the RAM); nothing dropped below it
     ├── cover_panel.py        # Cover management panel
     ├── cover_theme.py        # Dominant color extraction
     ├── theme_manager.py      # ThemeManager — overlay, snapback, rotation; reads _bg_suppressed on theme change
@@ -977,7 +980,7 @@ src/fabulor/
     ├── no_focus_rect_style.py # NoFocusRectStyle — removes Qt's dotted focus rectangle app-wide
     ├── rescan_banner.py      # The Rescan banner's text, fitted to one row, and its hover watch
     ├── line_edit_dragfix.py  # DragSafeLineEdit — QLineEdit base for ALL text inputs; suppresses Qt's stray-move drag-select
-    ├── scrollbar_jump.py     # ScrollBarJumpFilter — app-wide right-click-gutter-to-jump; suppresses the native scrollbar context menu
+    ├── scrollbar_jump.py     # ScrollBarJumpFilter — app-wide right-click-gutter-to-jump; suppresses the native scrollbar context menu. PageOnNextTurn: the Library's left-click paging
     ├── sidebar_hotspot.py    # SidebarHotspot — invisible 15x15 hover-intent zone, second sidebar-open method alongside right-click
     ├── app_tooltip.py        # AppTooltip — every main-window tooltip, drawn in-window (not a QToolTip popup); own hover delay, blur-grab guard
     ├── file_notice.py        # FileNotice — Book Detail's file-details notice, sharing a stacked slot with the tag strip (Plan_261224_locked_field_notice.md); fed from books.tag_notice/file_*

@@ -50,8 +50,8 @@ Unregistered scrollbars (QComboBox popups, the chapter list, `SessionListWidget`
 the Recently-finished carousels) are unaffected — `_snap_fns.get(obj)` is `None`
 for them and the jump behaves exactly as before.
 """
-from PySide6.QtCore import QEvent, QObject, Qt
-from PySide6.QtWidgets import QScrollBar, QStyle, QStyleOptionSlider
+from PySide6.QtCore import QEvent, QObject, QPoint, Qt, QTimer
+from PySide6.QtWidgets import QAbstractSlider, QScrollBar, QStyle, QStyleOptionSlider
 
 
 class ScrollBarJumpFilter(QObject):
@@ -134,6 +134,83 @@ class ScrollBarJumpFilter(QObject):
             value = snap(value)
         obj.setValue(value)
         return True  # consume, so the native context menu never opens
+
+
+class PageOnNextTurn(QObject):
+    """A left click beside the handle pages the list one turn of the event loop later.
+
+    `QScrollBar` repaints itself before its own press handler returns, and that draws everything
+    else that is waiting to be drawn with it. In the Library the page just scrolled to is drawn
+    right there, before any of its covers can have come: a page of placeholders on every click
+    (measured 2027-01-01: every one of them drawn inside the click). Page Down moves the same list
+    but draws when the event loop gets to it, and by then most covers are in. So: take the press,
+    and do the same page step from a timer. Nothing is held back or hidden. Switching off the
+    list's updates until the covers are in was tried: **the whole panel flashed.**
+
+    Holding the button repeats, and stops when the handle reaches the pointer, as Qt's own does.
+    Everything else (the handle, arrows, Shift, styles where a click jumps) is left to Qt."""
+
+    FIRST_MS, NEXT_MS = 500, 50             # Qt's own
+
+    def __init__(self, bar):
+        super().__init__(bar)
+        self._bar, self._down, self._at, self._way = bar, False, QPoint(), None
+        self._repeat = QTimer(self)
+        self._repeat.timeout.connect(self._again)
+        bar.installEventFilter(self)
+
+    def _part(self, pos):
+        option = QStyleOptionSlider()
+        self._bar.initStyleOption(option)
+        part = self._bar.style().hitTestComplexControl(
+            QStyle.ComplexControl.CC_ScrollBar, option, pos, self._bar)
+        return {QStyle.SubControl.SC_ScrollBarAddPage: QAbstractSlider.SliderAction.SliderPageStepAdd,
+                QStyle.SubControl.SC_ScrollBarSubPage: QAbstractSlider.SliderAction.SliderPageStepSub,
+                }.get(part)
+
+    def _step(self):
+        self._bar.triggerAction(self._way)
+
+    def _again(self):
+        self._repeat.setInterval(self.NEXT_MS)
+        if self._bar.rect().contains(self._at) and self._part(self._at) == self._way:
+            self._step()
+
+    def _let_go(self):
+        self._down = False
+        self._repeat.stop()
+
+    def eventFilter(self, obj, event):
+        kind = event.type()
+        if kind in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick):
+            if self._down:
+                return True                         # another button meanwhile: as Qt, nothing
+            pos = event.position().toPoint()
+            way = self._part(pos)
+            jumps = self._bar.style().styleHint(
+                QStyle.StyleHint.SH_ScrollBar_LeftClickAbsolutePosition, None, self._bar)
+            if (event.button() != Qt.MouseButton.LeftButton or way is None or jumps
+                    or event.modifiers() & Qt.KeyboardModifier.ShiftModifier):
+                return False
+            self._down, self._at, self._way = True, pos, way
+            QTimer.singleShot(0, self, self._step)
+            self._repeat.start(self.FIRST_MS)
+            return True
+        if self._down:
+            if kind == QEvent.Type.MouseMove:
+                self._at = event.position().toPoint()
+                return True
+            if kind == QEvent.Type.MouseButtonRelease and event.button() == Qt.MouseButton.LeftButton:
+                self._let_go()
+                return True
+            if kind in (QEvent.Type.Hide, QEvent.Type.EnabledChange):
+                self._let_go()
+        return False
+
+
+def page_on_next_turn(scrollbar) -> None:
+    """Left-click paging without a page of placeholders, for a list whose rows load pictures."""
+    PageOnNextTurn(scrollbar)                       # kept alive by the scrollbar, its parent
 
 
 _filter = None

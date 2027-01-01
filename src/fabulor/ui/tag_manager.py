@@ -9,7 +9,8 @@ from PySide6.QtCore import Qt, Signal, QTimer, QThreadPool, QSize, QByteArray, Q
 from PySide6.QtGui import QPixmap, QColor, QIcon, QPainter
 from PySide6.QtSvg import QSvgRenderer
 from .cover_loader import CoverLoaderWorker, to_grayscale
-from .library import _cover_cache, _fold_diacritics
+from .cover_memory import COVERS
+from .library import _fold_diacritics
 from .icon_utils import render_logo_placeholder_bordered as _render_svg_placeholder_bordered
 from .text_context_menu import ContextIconMenu
 from .line_edit_dragfix import DragSafeLineEdit
@@ -237,8 +238,9 @@ class _TagBookThumb(QWidget):
         load_path = active_cover_path or cover_path
         if load_path and os.path.exists(load_path):
             book_id = book.get('book_id')
-            if _cover_cache.get(book_id):
-                self._apply_cover(_cover_cache[book_id])
+            cached = COVERS.any_size(book_id)
+            if cached:
+                self._apply_cover(cached)
             else:
                 worker = CoverLoaderWorker(
                     type('_TT', (), {'path': book['path'], 'cover_path': cover_path, 'id': book_id})(),

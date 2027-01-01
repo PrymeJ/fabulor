@@ -2,6 +2,7 @@
 paths:
   - "src/fabulor/ui/library.py"
   - "src/fabulor/ui/cover_loader.py"
+  - "src/fabulor/ui/cover_memory.py"
   - "src/fabulor/ui/stats_panel.py"
   - "src/fabulor/ui/tag_manager.py"
 ---
@@ -66,3 +67,16 @@ first, so the final `drawPixmap` is a near-1:1 blit).
 Copied from WHATS_BUILT.md (Scanner).
 
 The thumbnail is written only when its bytes differ (2026-12-24), and re-read books whose thumbnail changed are reported through `covers_changed`; the app reloads their cached pictures in place (`LibraryPanel.reload_covers_in_place`, old picture until the new one arrives), which Stats and Tags share. Do not go back to evicting a changed cover first: that flashes the placeholder.
+
+### DO NOT read `_cover_cache` to draw a cover or to decide that one must be loaded: ask `COVERS`
+Since 2027-01-01 covers in memory have a limit (`ui/cover_memory.py`). Once it has been reached a full picture may be gone while its shrunk copy is still there. The Library asks
+`COVERS.for_library(id)`, small thumbnails ask `COVERS.any_size(id)`; only the player's large cover wants the full picture or nothing (`get_cached_cover`). Reading the cache
+directly gives a placeholder, or loads the cover again and again. Below the limit all three answer the same: keep it so, a library that fits must behave as if
+there were no limit (Pryme).
+
+**A list that asks for its covers only once must register its books in `COVERS.in_use`**, as the Library does for the rows on screen and Stats for its three lists. A cover dropped
+from under such a list stays a placeholder until the list is rebuilt. Thumbnails that keep their own scaled picture (Tags, recently finished) don't need it. Pinned by `tests/test_cover_memory.py`.
+
+### DO NOT move the lookup of a cover's file off the main thread in `_trigger_cover_load`
+It looks like a free win (about 0.6 ms a cover). It is what hides the placeholders: it holds a new page back for the few ms its covers need to arrive.
+Measured 2027-01-01 in a fast scroll: 5 to 15 placeholders as it is, 149 to 181 with an instant lookup, 339 to 370 in a prototype that did it in the background (`review/Report_270101_cover_memory.md`).

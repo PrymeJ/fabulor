@@ -34,13 +34,14 @@ from .ui.controls import ClickSlider # arrow-key adjustment of a focused setting
 from .ui.panels import PanelManager, install_panel_timing_probe # New import for PanelManager
 from .ui.visual_area_blur import ClippedBlurEffect
 from .ui import scrollbar_jump
+from .ui.cover_memory import COVERS
 from .ui import app_tooltip
 from .ui.carousel import CoverCarousel, CAROUSEL_STRIPE_W
 from .ui.sidebar_hotspot import SidebarHotspot
 from .ui import main_window_builders as builders
 from . import audio_recovery
 from .audio_recovery import AudioRecovery
-from .memory_trim import MemoryTrim, in_motion
+from .memory_trim import MemoryTrim, in_motion, only_library_open
 from .unreadable_file import UnreadableFileNotice
 from . import unreadable_file
 from .db import LibraryDB
@@ -612,7 +613,9 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         self.ui_timer.timeout.connect(self._update_ui_sync)
         self.player.chapter_changed.connect(self._update_chapter_label_from_index, Qt.ConnectionType.QueuedConnection)
         self.player.book_ready.connect(self._on_file_ready, Qt.ConnectionType.QueuedConnection)
-        self.memory_trim = MemoryTrim(lambda: in_motion(self), parent=self)
+        self.memory_trim = MemoryTrim(lambda: in_motion(self), parent=self,
+                                      only_library_open=lambda: only_library_open(self))
+        COVERS.on_dropped = self.memory_trim.after_covers_dropped
         self.player.book_ready.connect(self.memory_trim.after_book_change,
                                        Qt.ConnectionType.QueuedConnection)
         self.player.book_ready.connect(self._on_file_loaded_populate_chapters, Qt.ConnectionType.QueuedConnection)
