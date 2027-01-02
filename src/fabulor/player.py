@@ -124,6 +124,13 @@ _LOGICAL_POS_RESYNC_THRESHOLD = 2.5
 # landed; it only needs to cover float noise, not magnitude uncertainty.
 _POST_SETTLE_BACKWARD_TOLERANCE: float = 0.05
 
+# The same early sample for the chapter bar, which reads time_pos. mpv can repeat the target before
+# it, and then _just_settled is used up and time_pos itself goes back: 0.44 to 0.61 s in some books,
+# logged 2026-07-22 and 2027-01-02. Player.place_to_show gives the target instead while the
+# position is at most this far before it, and for this long after the landing at most.
+_LANDING_SHORT_S: float = 1.0
+_LANDING_LIMIT_S: float = 1.0
+
 def _mpv_path(path):
     """``path`` as python-mpv can send it: unchanged, or as its raw bytes when the name isn't
     valid UTF-8 (a Latin-1 name on Linux), which python-mpv's own encoding raises on."""
@@ -205,6 +212,7 @@ class Player(QObject):
         # Post-settle stale-backward-sample guard (see _POST_SETTLE_BACKWARD_TOLERANCE).
         self._post_settle_target: float | None = None   # local position where the last seek settled
         self._post_settle_deadline: float | None = None # time.monotonic() deadline; guard expires after this
+        self._landed: tuple | None = None               # (place asked for, GLOBAL, time.monotonic() limit), see place_to_show
         # Virtual timeline state (multi-file MP3 books)
         self._virtual_timeline: list | None = None
         self._file_offset: float = 0.0
@@ -388,6 +396,7 @@ class Player(QObject):
                 # local settle position (not global — see _POST_SETTLE_BACKWARD_TOLERANCE).
                 self._post_settle_target = value
                 self._post_settle_deadline = time.monotonic() + 0.25
+                self._landed = (self._logical_pos, time.monotonic() + _LANDING_LIMIT_S)
         # Logical-position maintenance. Runs AFTER the settle branch and BEFORE the chapter
         # walk (which must keep reading RAW value/global_pos). Only maintained while NOT
         # mid-seek — during a seek's intermediate samples _logical_pos holds the value set
@@ -781,6 +790,15 @@ class Player(QObject):
         length = self._cached_duration
         return length is None or (length - value < 2.0 and self._ends_before_sought(length))
 
+    def place_to_show(self, pos):
+        """`pos` for the chapter bar: the place asked for while mpv, just after a seek, is still
+        shortly before it. At a chapter's start that is the end of the chapter before, and the bar
+        flashed full. For showing only: nothing may be saved or sought from it."""
+        landed = self._landed                   # set on mpv's thread
+        if landed is not None and landed[0] - _LANDING_SHORT_S < pos < landed[0] and time.monotonic() < landed[1]:
+            return landed[0]
+        return pos
+
     @property
     def seek_under_way(self):
         """is_seeking, except for a seek past a cut file's end: that never lands, and mpv stands
@@ -1096,7 +1114,7 @@ class Player(QObject):
         self._last_raw_global = None
         self._just_settled = False
         self._post_settle_target = None
-        self._post_settle_deadline = None
+        self._post_settle_deadline = self._landed = None
 
         self._seek_state_trace("load_book_after_state_reset")
 
