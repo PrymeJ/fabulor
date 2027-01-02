@@ -303,6 +303,76 @@ def test_a_mouse_moved_on_the_page_of_a_tag_opened_by_key_lights_its_row_on_the_
     assert p.lit() == (["apple"] if moved else [])      # not moved: the keyboard still owns the list
 
 
+def under(p, y, x=100):
+    """Moves the mouse to y in the list's viewport; returns the widget there and the spot in it."""
+    spot = p.tags._tag_scroll.viewport().mapToGlobal(QPoint(x, y))
+    QCursor.setPos(spot)
+    w = p.tags.childAt(p.tags.mapFromGlobal(spot))
+    at = w.mapFromGlobal(spot)
+    QTest.mouseMove(w, at)
+    QApplication.processEvents()
+    return w, at
+
+
+HAND, ARROW = Qt.CursorShape.PointingHandCursor, Qt.CursorShape.ArrowCursor
+
+
+def test_the_highlight_goes_from_row_to_row_without_a_blink(make, few):
+    """Rows of 32 with gaps of 5: the upper 2 pixels of a gap are the row above's, the rest the row below's."""
+    p = make()
+    p.open()
+    expected = ["apple"] * 34 + ["fig"] * 37 + ["melon"] * 37 + ["zebra"] * 35 + [None] * 20
+    for ys in (range(len(expected)), reversed(range(len(expected)))):
+        for y in ys:
+            w, _ = under(p, y)
+            name = expected[y]
+            assert (y, p.lit(), w.cursor().shape()) == (y, [name] if name else [], HAND if name else ARROW)
+
+
+@pytest.mark.parametrize("y", [31, 32, 33, 34, 36, 37, 70, 71, 142, 143, 150])
+@pytest.mark.parametrize("x", [100, 264])       # on the rows, and in the margin beside them
+def test_a_click_opens_the_tag_that_is_lit(make, few, y, x):
+    p = make()
+    p.open()
+    width = p.rows[0].width()
+    w, at = under(p, y, min(x, width + 1))
+    lit = p.lit()
+    QTest.mouseClick(w, Qt.MouseButton.RightButton, NO_KEY, at)
+    assert p.tags._current_tag is None
+    QTest.mouseClick(w, LEFT, NO_KEY, at)
+    assert p.tags._current_tag == (lit[0] if lit and x < width else None)
+
+
+@pytest.mark.parametrize("offset", [0, 30, 33, 35, 36, 200])
+def test_a_gap_at_the_edge_belongs_to_the_row_in_sight(make, db, offset):
+    for i in range(50):
+        tag(db, f"n{i:02}")
+    p = make()
+    p.open()
+    p.bar.setValue(offset)
+    settle()
+    height = p.tags._tag_scroll.viewport().height()
+    for y in (*range(0, 45), *range(height - 45, height)):
+        w, _ = under(p, y)
+        (name,) = p.lit()           # never none, as there are rows above and below
+        row = p.rows[p.names().index(name)]
+        top = row.mapTo(p.tags._tag_scroll.viewport(), QPoint(0, 0)).y()
+        assert -32 < top < height and top - 5 <= y < top + 34
+        assert w.cursor().shape() == HAND
+
+
+def test_the_pointer_follows_when_the_rows_move_under_a_still_mouse(make, db, few):
+    p = make()
+    p.open()
+    w, _ = under(p, 34 + 74)        # the gap between melon and zebra
+    assert w is p.tags._tag_list_container and w.cursor().shape() == HAND
+    for name in ("apple", "fig", "melon"):
+        db.delete_tag(name)
+    p.tags.refresh()
+    settle()
+    assert (p.lit(), w.cursor().shape()) == ([], ARROW)
+
+
 @pytest.mark.parametrize("gone", [("apple",), ("apple", "fig"), ("fig", "melon"), ("apple", "fig", "melon", "zebra")])
 @pytest.mark.parametrize("still_at", ["apple", "fig"])
 @pytest.mark.parametrize("back_from", ["closed", "a tag's page", "the list"])

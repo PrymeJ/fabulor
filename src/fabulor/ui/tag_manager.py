@@ -652,6 +652,36 @@ class _TagRow(QWidget):
             self.clicked.emit(self.tag)
 
 
+class _TagListContainer(QWidget):
+    """Holds the rows. What Qt delivers to it and not to a row is the gaps and the space around
+    the rows. A gap acts as the row that lights there (ScrollHoverTracker.row_at_global)."""
+
+    def __init__(self, row_at_global, parent=None):
+        super().__init__(parent)
+        self._row_at_global = row_at_global
+
+    def sync_cursor(self, *_):
+        """Also called when the rows move under a still mouse, which sends no event."""
+        shape = Qt.CursorShape.PointingHandCursor if self._row_at_global(QCursor.pos()) else Qt.CursorShape.ArrowCursor
+        if self.cursor().shape() != shape:
+            self.setCursor(shape)
+
+    def enterEvent(self, event):
+        self.sync_cursor()
+        super().enterEvent(event)
+
+    def mouseMoveEvent(self, event):    # the tracker turns mouse tracking on
+        self.sync_cursor()
+        super().mouseMoveEvent(event)
+
+    def mousePressEvent(self, event):
+        row = self._row_at_global(event.globalPosition().toPoint())
+        if row is not None and event.button() == Qt.MouseButton.LeftButton:
+            row.clicked.emit(row.tag)
+        else:
+            super().mousePressEvent(event)
+
+
 class TagManagerWidget(QWidget):
     """
     Two-state widget:
@@ -740,7 +770,7 @@ class TagManagerWidget(QWidget):
         self._tag_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._tag_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
 
-        self._tag_list_container = QWidget()
+        self._tag_list_container = _TagListContainer(lambda pos: self._row_hover.row_at_global(pos))
         self._tag_list_container.setObjectName("tag_list_container")
         self._tag_list_layout = QVBoxLayout(self._tag_list_container)
         # Right margin only: the rows are as wide as the viewport, so without it
@@ -761,6 +791,7 @@ class TagManagerWidget(QWidget):
             self._tag_scroll, self._tag_list_rows, self,
             on_mouse_reclaim=self._on_mouse_reclaimed_tag_list,
         )
+        self._tag_scroll.verticalScrollBar().valueChanged.connect(self._tag_list_container.sync_cursor)
         # Horizontal Ignored, not Preferred: with Preferred the container claims
         # its own sizeHint and came out 245px wide inside a 242px viewport
         # (measured), overhanging by 3px — so a right margin measured from the
@@ -1103,6 +1134,7 @@ class TagManagerWidget(QWidget):
         # leaves the mouse where the first row then appears. After the layout, or a deleted
         # tag's neighbour is taken for the row that moved up.
         self._row_hover.resync()
+        self._tag_list_container.sync_cursor()
 
     def prepare_to_show(self) -> None:
         """Bring the rows up to date while the panel is still closed: building them costs much

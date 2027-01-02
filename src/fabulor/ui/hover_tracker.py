@@ -304,13 +304,37 @@ class ScrollHoverTracker(QObject):
             rows.append(row)
         return rows
 
+    def row_at_global(self, pos: QPoint):
+        """The row a click at this screen position is for, or None: the one that lights there,
+        so a click in a gap and the highlight can't disagree. None beside the rows."""
+        viewport = self._scroll.viewport()
+        local = viewport.mapFromGlobal(pos)
+        row = self._row_at(local) if viewport.rect().contains(local) else None
+        return row if row is not None and 0 <= row.mapFromGlobal(pos).x() < row.width() else None
+
     def _row_at(self, viewport_pos: QPoint, rows=None):
+        """A gap between two rows is split between them, so the highlight goes straight from one
+        to the next and doesn't blink on the way (2027-01-02). Above the first row and below the
+        last there is nothing. A row scrolled out of sight gets no part of a gap."""
+        viewport, y = self._scroll.viewport(), viewport_pos.y()
+        above, above_end, scrolled_away = None, 0, False
         for row in (self._current_rows() if rows is None else rows):
             if not row.isVisible():
                 continue
-            top_left = row.mapTo(self._scroll.viewport(), QPoint(0, 0))
-            if top_left.y() <= viewport_pos.y() < top_left.y() + row.height():
+            top = row.mapTo(viewport, QPoint(0, 0)).y()
+            end = top + row.height()
+            if end <= 0:
+                scrolled_away = True
+            elif y >= end:
+                above, above_end = row, end
+            elif y >= top:
                 return row
+            elif above is None:
+                return row if scrolled_away else None
+            elif top >= viewport.height():
+                return above
+            else:
+                return above if y < above_end + (top - above_end) // 2 else row
         return None
 
     def _set_hovered(self, row):

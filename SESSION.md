@@ -33,6 +33,9 @@ Real window, off screen, made-up library, in ms:
 - **The hover color of a tag's name is back, for 14 themes, on trial** (Pryme judges live whether it is too much next to the row's own highlight). `_TagRow` passes its `hovered` on to the
   name as `lit`, so mouse and keyboard both reach it. Only color, no longer 13px. Without `tag_list_text_hover` a theme keeps its look: `accent_light`, the old fallback, lowers the
   contrast in 58 of 62 themes, to almost nothing in Rivendell. Alzabo had the key; the 13 others were picked by Pryme from before and after pictures.
+- **No more blink between rows, on trial.** The highlight went off in the 5px gaps as the mouse moved down the list. Each gap is now split between its two rows for hovering
+  (`ScrollHoverTracker._row_at`), so the highlight goes straight from one to the next. A click in a gap opens the lit tag, and the pointer stays a hand (`_TagListContainer`). Pryme finds a click
+  in a gap odd and judges it live. Not chosen: a fading trail (more movement), and keeping the highlight on for a while (it has to guess where the mouse goes).
 - **An older bug, found live by Pryme:** in a tag with exactly 8 rows of covers the wheel went to the end and never back up. The snap to the very end took any place within a row of it, and
   there that is every place. It now snaps to the end only on the way down; tags of 9 to 30 rows scroll exactly as before.
 - **Tests:** `tests/test_tag_list_rows.py`. Each change is compared, picture by picture, with a panel built new on the same database. 11 ways of breaking the code were all caught.
