@@ -81,6 +81,8 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
 - [2027-01-02] Some 40 test files open a QApplication without asking for the off-screen display, so run on the desktop
   they open real windows and can depend on where the mouse is. `test_app_tooltip.py` failed by it once and was fixed.
   Idea: set `QT_QPA_PLATFORM=offscreen` as the default in `tests/conftest.py`, then run the full suite.
+  Again on 2027-01-02: 6 tests of `test_tag_grid.py` failed in a full run. It asks for the off-screen display itself, too late when an earlier file has already opened the
+  desktop one, so it depends on the order of the files. All 34 pass off screen; the same 6 fail with `QT_QPA_PLATFORM=wayland`.
 - [2027-01-02] `test_realapp_unreadable.py::test_skipping_around_files_that_do_not_open`, the walks
   `skip_1_30_play_bar50_prev_next_undo` and `skip_4_397_pause_play_list2`: no slide-in of the banner was counted
   ("one slide-in"). In a full run on `feat/drawn-tag-grid`; then, with one other test run beside it, in 2 of 3 runs there
@@ -855,7 +857,7 @@ isolation.
   - **Cause, from the log:** mpv reports the target at once, often twice, then starts 0.44 to 0.56 s before it in some books, which is the end of the chapter before. `_just_settled`
     ignores only the first sample after the settle; when that is a repeat of the target, the early one moves `_logical_pos` back, and a 200 ms redraw in that moment draws the old chapter.
     9 of 277 jumps on 2027-01-02, 5 of 144 on 2026-07-22, so it isn't new. The same 0.435 s as in the 2026-07-22 entry below.
-  - **Fixed for the bar** on `fix/chapter-bar-flash-after-next`, waiting for the live check (TESTING.md): `Player.place_to_show`.
+  - **Fixed for the bar** 2027-01-02, passed live: `Player.place_to_show` (SESSION.md, 2027-01-02 Session 3).
   - **Still open, for this group:** the half second stays in `_logical_pos`, so the saved place is that much early. Skipping the repeats too would stop it (every fall of more than 0.3 s
     in 646 logged jumps, 90 now), but it changes the position everything uses, and the bar could restart about 0.4 s before the chapter's name changes.
 - [2026-09-16] Chapter-start narration clipping ("apter two" instead of "Chapter two") — likely the

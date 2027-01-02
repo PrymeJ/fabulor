@@ -1,6 +1,6 @@
 ## Session Summary — 2027-01-02 Session 3 — the chapter bar flashed full after Next
 
-Branch `fix/chapter-bar-flash-after-next`, not merged. Live checks: TESTING.md.
+Branch `fix/chapter-bar-flash-after-next`, merged 2027-01-02. Pryme passed all live checks (TESTING.md); in the log of that session 199 jumps, 63 of them landing early, and the old chapter never drawn.
 
 - **Found live by Pryme** in The Eternal Husband and His Master's Voice. In the log 9 of 277 jumps that day, and 5 of 144 on 2026-07-22, so not new.
 - **Cause:** after a jump mpv reports the target at once, often twice, then starts 0.44 to 0.61 s before it in some books. Only the first sample after the settle is ignored
