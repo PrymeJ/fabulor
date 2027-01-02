@@ -855,9 +855,9 @@ isolation.
   - **Cause, from the log:** mpv reports the target at once, often twice, then starts 0.44 to 0.56 s before it in some books, which is the end of the chapter before. `_just_settled`
     ignores only the first sample after the settle; when that is a repeat of the target, the early one moves `_logical_pos` back, and a 200 ms redraw in that moment draws the old chapter.
     9 of 277 jumps on 2027-01-02, 5 of 144 on 2026-07-22, so it isn't new. The same 0.435 s as in the 2026-07-22 entry below.
-  - **Proposed:** hold only the bar and its two times while the position is briefly before the place asked for, with a hard time limit. Not decided yet.
-  - **Not proposed:** skipping the repeats too. In 646 logged jumps it stops every fall of more than 0.3 s (90 now), but it changes the position everything uses, and the bar could restart
-    about 0.4 s before the chapter's name changes. The half second that stays in `_logical_pos` belongs to this group.
+  - **Fixed for the bar** on `fix/chapter-bar-flash-after-next`, waiting for the live check (TESTING.md): `Player.place_to_show`.
+  - **Still open, for this group:** the half second stays in `_logical_pos`, so the saved place is that much early. Skipping the repeats too would stop it (every fall of more than 0.3 s
+    in 646 logged jumps, 90 now), but it changes the position everything uses, and the bar could restart about 0.4 s before the chapter's name changes.
 - [2026-09-16] Chapter-start narration clipping ("apter two" instead of "Chapter two") — likely the
   same root cause as the entry below, corroborating 2026-09-16 sighting via smart rewind/Prev
 - [2026-07-22] Intermittent chapter-number flicker on backward seek to a boundary — possibly a

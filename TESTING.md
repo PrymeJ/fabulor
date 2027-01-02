@@ -1,3 +1,14 @@
+## The chapter bar after Next (2027-01-02)
+
+For `fix/chapter-bar-flash-after-next`. No commands needed.
+
+- [ ] The Eternal Husband and His Master's Voice, playing: Next through all chapters, slowly and quickly. The chapter bar never flashes full.
+- [ ] The same with Previous, and with clicks in the chapter list. The name, the list and the bar agree.
+- [ ] Paused: Next and Previous. The bar starts at the chapter's start and stays there.
+- [ ] A book of several files: Next and Previous into another file, and let it play over the end of a file. The bar and the name change as before.
+- [ ] Undo after a few Nexts, in both kinds of book. It goes back to the right place, and the bar shows it.
+- [ ] Skip a few times, and drag the chapter bar. It follows at once.
+
 ## The Tags panel opens without a stall — 2027-01-02 Session 1 — passed, Pryme, 2027-01-02
 
 For `perf/tags-panel-opening`. No commands needed. The very first opening after a start waits longer; judge from the second on.

@@ -1,3 +1,15 @@
+## Session Summary — 2027-01-02 Session 3 — the chapter bar flashed full after Next
+
+Branch `fix/chapter-bar-flash-after-next`, not merged. Live checks: TESTING.md.
+
+- **Found live by Pryme** in The Eternal Husband and His Master's Voice. In the log 9 of 277 jumps that day, and 5 of 144 on 2026-07-22, so not new.
+- **Cause:** after a jump mpv reports the target at once, often twice, then starts 0.44 to 0.61 s before it in some books. Only the first sample after the settle is ignored
+  (`_just_settled`), so after a repeat `time_pos` goes back into the chapter before, and a redraw in that moment shows its end: a full bar.
+- **Fix, for showing only:** `_sync_chapter_ui` draws `Player.place_to_show(pos)`, the place asked for while the position is less than 1 s before it, for 1 s at most. The bar is drawn on
+  every tick, so it can't freeze. `time_pos`, saving, Undo, skips, file switching and the chapter's name are untouched.
+- **Not done on purpose:** ignoring the repeats in `_on_time_pos_change`. It changes the position everything uses (TODO.md, "Seek-landing precision").
+- **Tests:** `tests/test_chapter_bar_after_a_seek.py`, with that day's logged samples. 9 of its cases fail without the fix.
+
 ## Session Summary — 2027-01-02 Session 2 — the pointer at row edges under the blur, hover colors for tags
 
 Branches `fix/blur-pointer-flicker` and, on top of it, `feat/tag-hover-colors`; merged 2027-01-02 (`fe8bf20`). Full suite on `b5a213e`: all passed. Live checks of the colors wait for the theme pass (TESTING.md).

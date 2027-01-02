@@ -4991,6 +4991,7 @@ class MainWindow(QWidget):  # QWidget, not QMainWindow
         # the place asked for, and stays.
         if self.player.seek_under_way:
             return
+        pos = self.player.place_to_show(pos)
         # Always derive chapter from pos so the UI stays consistent regardless
         # of when mpv's internal chapter property settles after a seek.
         curr_chap = 0
