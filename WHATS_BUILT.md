@@ -139,7 +139,7 @@ All mode detection happens in `_resolve_playlist()` (run async on a `QThreadPool
 
 ### Tag Manager (`tag_manager.py`, `TagManagerWidget`)
 
-- Two alternating child widgets (not a `QStackedWidget`): **list view** (tag rows: colored dot, name ≤ 20 chars, book-count badge) and **tag panel** (back, name edit, reserved 21px row, book grid).
+- Two alternating child widgets (not a `QStackedWidget`): **list view** (tag rows: colored dot, name ≤ 20 chars, book-count badge; since 2027-01-02 the rows (`_TagRow`) are kept between openings and `_sync_rows` changes only what differs: never go back to building them all again, it stalls the slide) and **tag panel** (back, name edit, reserved 21px row, book grid).
 - **Rename** — typing flips the single `_action_btn` to save mode; Enter/click → `db.rename_tag`; success shows a check for 2000 ms; name-taken shows a red save icon (`save_error`); Escape/click-outside reverts.
 - **Delete** — trash → reserved row shows a "Confirm to delete the tag" confirm (7s), grid locked; confirm → `db.delete_tag`.
 - **Color** — clicking the dot shows a 9-swatch + neutral picker (`db.set_tag_color`); mutually exclusive with delete-confirm.

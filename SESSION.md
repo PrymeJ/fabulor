@@ -1,3 +1,27 @@
+## Session Summary — 2027-01-02 Session 1 — the Tags panel opens without a stall
+
+Branch `perf/tags-panel-opening`, not merged. Live checks: TESTING.md.
+
+With 50 tags the panel waited before its slide and then stood still as it started. All rows were deleted and built again at every opening, four widgets each, in a panel that was already
+shown, so Qt showed, styled and laid out 200 widgets in the slide's first frame. Now `_sync_rows` keeps the rows and changes only what differs from the database, and
+`_finish_queued_work` does what showing them left queued before the slide starts.
+
+Real window, off screen, made-up library, in ms:
+
+| | wait before the slide | first frame of the slide (16 to 20 is on time) |
+|---|---|---|
+| 50 tags, before | 137 to 307 | 223 to 285 |
+| 50 tags, now | 37 to 49 | 18 to 20 |
+| 5 tags, before | 16 to 21 | 39 to 42 |
+| 5 tags, now | 8 to 10 | 18 to 19 |
+
+- **Back from a tag to the list, 50 tags:** 196 ms and a stall of 243 before; 35 and 6 now. The same after deleting a tag or removing its last book.
+- **The first opening after a launch** has all rows to build: about 0.2 s of waiting, no stall (25 ms). On top comes a wait that has nothing to do with tags, in TODO.md.
+- **What is sent before the slide:** PolishRequest, LayoutRequest and UpdateLater, to the panel's own widgets, and DeferredDelete to removed rows. Not MetaCall, which also carries signals from the player's thread. New
+  rows are therefore shown by hand, not left for Qt to show. The driver queues a key, a timer and a signal during the opening: none may run before the slide.
+- **Rows that stay keep their highlight**, so it is taken off at every refresh (`_clear_row_highlight`).
+- **Tests:** `tests/test_tag_list_rows.py`. Each change is compared, picture by picture, with a panel built new on the same database. 11 ways of breaking the code were all caught.
+
 ## Session Summary — 2027-01-01 Session 10 — a tag's covers drawn by one widget
 
 Branch `feat/drawn-tag-grid`, merged 2027-01-02 (`dcbe180`). Pryme passed all live checks (TESTING.md).

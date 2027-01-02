@@ -1,3 +1,16 @@
+## The Tags panel opens without a stall — 2027-01-02 Session 1
+
+For `perf/tags-panel-opening`. No commands needed. The very first opening after a start waits longer; judge from the second on.
+
+- [ ] Open Tags from the sidebar several times. It starts sooner than before and slides evenly.
+- [ ] Open a tag and go back with "<". The list is there at once.
+- [ ] In a tag, rename it so that it sorts elsewhere and give it another color, then go back. It is in its new place, with the new name and color. Click it: it opens.
+- [ ] Add a new tag to a book in Book Detail, then open Tags. The tag, its count and the n/50 are right. Delete it in Tags: the row goes.
+- [ ] Move to a tag with the arrow keys, close the panel, open it again. Nothing is highlighted, and Down starts at the top.
+- [ ] Hover a tag, open it, go back. Only the tag under the mouse is highlighted.
+- [ ] Scroll down, close, open. It is where you left it.
+- [ ] Close Tags, change the theme, open Tags. All colors are the new theme's.
+
 ## A tag's covers drawn by one widget — 2027-01-01 Session 10 — passed, Pryme, 2027-01-02
 
 For `feat/drawn-tag-grid`. No commands needed. Best with your biggest tag.

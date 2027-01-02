@@ -5,6 +5,12 @@ list scannable. Kept, not deleted, per the project's normal practice of not thro
 that isn't fully duplicated in NOTES.md/SESSION.md/a commit message. Order is the same relative
 order these entries had in TODO.md before the split (2026-07-30).
 
+- **[2027-01-01] The Tags panel opens slower than the others, because of the number of tags.** Next, on its own branch (Pryme). With 50 tags it
+  waits about 0.1 s before the slide and then stands still for about 0.2 s as it starts; with 5 tags both are nearly gone, and the number of books in
+  a tag hardly matters (measured off screen). All the rows are deleted and built again at every opening (`TagManagerWidget.refresh`). Idea: keep them
+  and change only what changed.
+  **Done 2027-01-02** (`perf/tags-panel-opening`): the rows are kept, and what showing them queues is done before the slide. SESSION.md, 2027-01-02.
+
 - [2027-01-01, DONE 2027-01-01] **Opening a tag with 200 books freezes the window.** Built on `feat/drawn-tag-grid`: one widget draws the covers
   (SESSION.md, 2027-01-01 Session 10). The entry as it stood:
 
