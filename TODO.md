@@ -78,6 +78,9 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
   Themes tab's blur came out faint in the first of its samples, once, in a full run on `9bc5d5e`. It passed in 15 of 15
   repeats, also under load. That branch only changed how notches are drawn, so it isn't the likely cause. Not known why.
 
+- [2027-01-02] Some 40 test files open a QApplication without asking for the off-screen display, so run on the desktop
+  they open real windows and can depend on where the mouse is. `test_app_tooltip.py` failed by it once and was fixed.
+  Idea: set `QT_QPA_PLATFORM=offscreen` as the default in `tests/conftest.py`, then run the full suite.
 - [2027-01-02] `test_realapp_unreadable.py::test_skipping_around_files_that_do_not_open`, the walks
   `skip_1_30_play_bar50_prev_next_undo` and `skip_4_397_pause_play_list2`: no slide-in of the banner was counted
   ("one slide-in"). In a full run on `feat/drawn-tag-grid`; then, with one other test run beside it, in 2 of 3 runs there

@@ -1,6 +1,6 @@
 ## Session Summary — 2027-01-01 Session 10 — a tag's covers drawn by one widget
 
-Branch `feat/drawn-tag-grid`, not merged. Live checks: TESTING.md.
+Branch `feat/drawn-tag-grid`, merged 2027-01-02 (`dcbe180`). Pryme passed all live checks (TESTING.md).
 
 Opening a tag of 200 books froze the window for about a second, because each book got a widget, two labels, a placeholder picture and a cover query of its own. Now one widget
 (`_CoverCanvas`) draws the rows on screen, and `get_books_by_tag` brings the active covers in the same query.
