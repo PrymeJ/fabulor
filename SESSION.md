@@ -1,6 +1,6 @@
 ## Session Summary — 2027-01-02 Session 2 — the pointer at row edges under the blur, hover colors for tags
 
-Branches `fix/blur-pointer-flicker` and, on top of it, `feat/tag-hover-colors`; not merged. Live checks: TESTING.md.
+Branches `fix/blur-pointer-flicker` and, on top of it, `feat/tag-hover-colors`; merged 2027-01-02 (`fe8bf20`). Full suite on `b5a213e`: all passed. Live checks of the colors wait for the theme pass (TESTING.md).
 
 **The pointer** (passed live: "pointer steady")
 
