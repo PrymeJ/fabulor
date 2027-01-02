@@ -46,8 +46,8 @@ class ScrollHoverTracker(QObject):
 
     `scroll` is the QScrollArea; `rows_of` is a zero-arg callable returning the
     current row widgets in order. Rows are looked up live rather than cached
-    because both panels rebuild their rows wholesale on refresh, and a cached
-    list would go stale exactly when the panel repopulates."""
+    because a refresh adds, moves and removes rows, and a cached list would go
+    stale exactly when the panel repopulates."""
 
     def __init__(self, scroll, rows_of, parent=None, on_mouse_reclaim=None):
         super().__init__(parent)
@@ -208,6 +208,11 @@ class ScrollHoverTracker(QObject):
         somewhere else (e.g. over the detail panel's thumbnail grid) when the
         list reappears, so the next real hover is a genuine crossing."""
         self._resync()
+
+    def clear(self):
+        """Take the highlight off, for an owner that keeps its rows across a refresh: resync()
+        alone would think the row it remembers is still lit."""
+        self._set_hovered(None)
 
     def suspend(self, suspended: bool = True):
         """Stop (or resume) mouse-hover tracking without tearing down.
