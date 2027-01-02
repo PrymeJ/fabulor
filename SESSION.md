@@ -1,3 +1,15 @@
+## Session Summary — 2027-01-02 Session 2 — the pointer at row edges under the blur
+
+Branch `fix/blur-pointer-flicker`, not merged. Live checks: TESTING.md.
+
+- **Cause, now seen in the app:** on Wayland the mouse can stand between two pixels. A move uses the exact place; after the blur's picture hides and shows the panel, Qt looks under the
+  rounded one. 0.4px above the first row that gave the hand, and the next move the arrow. Off screen it happened at the top of the list in Tags and Stats Day and at both edges of the text
+  fields in Sleep and Sprint.
+- **Fix:** if the pointer's shape differs after the picture, the window is sent one mouse move with the exact place it last got (`_LastMouseMove` in `transport_bar_blur.py`). Not while a button
+  is down. Setting only the shape back would leave Qt thinking the mouse is on the row.
+- **A keyboard highlight stays** with the mouse resting on such an edge: the hand-over compares places, and the place is the same.
+- **Tests:** `tests/test_realapp_edge_pointer.py` finds the edges itself. Without the fix it reports all four panels.
+
 ## Session Summary — 2027-01-02 Session 1 — the Tags panel opens without a stall
 
 Branch `perf/tags-panel-opening`, merged 2027-01-02 (`0a62d72`). Pryme passed all live checks (TESTING.md).

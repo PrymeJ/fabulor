@@ -47,6 +47,7 @@ class _Panel(QWidget):
 class _FakeOverlayHost:
     """Exactly what _grab_and_blur reads off self on the blur=False path."""
     def __init__(self, main_window, panel):
+        self._last_move = None
         self.main_window = main_window
         self._common_ancestor = main_window  # identity mapping: rects are main_window space
         self._active_panel = panel

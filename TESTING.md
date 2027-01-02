@@ -17,6 +17,15 @@ For `perf/tags-panel-opening`. No commands needed. The very first opening after 
 - [x] Leave the tag list very slowly over the top of the first row, and over the bottom of the last. The highlight goes off.
 - [x] Press the same letter several times. It goes through the tags that start with it, and round again.
 
+## The pointer at row edges under the blur (2027-01-02)
+
+For `fix/blur-pointer-flicker`. Blur on, a book playing. No commands needed.
+
+- [ ] Tags: move the mouse very slowly over the top edge of the first row, and stop there. The pointer doesn't change back and forth.
+- [ ] Stats, Day, Week and Month: the same at the top edge of the first row.
+- [ ] Sleep and Sprint: the same at the edges of the text fields.
+- [ ] In those panels hovering, clicking and dragging a slider work as before.
+
 ## A tag's covers drawn by one widget — 2027-01-01 Session 10 — passed, Pryme, 2027-01-02
 
 For `feat/drawn-tag-grid`. No commands needed. Best with your biggest tag.

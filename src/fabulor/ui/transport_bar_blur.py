@@ -46,9 +46,9 @@ import os
 import time
 
 from PySide6.QtCore import QEasingCurve, QEvent, QObject, QPoint, QPropertyAnimation, QRect, Qt, QTimer
-from PySide6.QtGui import QColor, QCursor, QFontMetrics, QPainter, QPen, QPixmap, QRegion
+from PySide6.QtGui import QColor, QCursor, QFontMetrics, QMouseEvent, QPainter, QPen, QPixmap, QRegion
 from PySide6.QtWidgets import (
-    QGraphicsBlurEffect, QGraphicsOpacityEffect, QGraphicsScene, QLabel,
+    QApplication, QGraphicsBlurEffect, QGraphicsOpacityEffect, QGraphicsScene, QLabel,
     QPushButton, QWidget,
 )
 
@@ -530,6 +530,39 @@ class _RestyleFilter(QObject):
         return False
 
 
+class _LastMouseMove(QObject):
+    """The exact place of the last mouse move the window got, None once the mouse has left.
+
+    On Wayland the mouse can stand between two pixels. Qt uses the exact place for a move, but
+    QCursor.pos() is rounded, and it is what Qt asks when a widget is hidden or shown."""
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.window = window
+        self.place = None       # (in the window, on the screen)
+        window.installEventFilter(self)
+
+    def eventFilter(self, obj, event):
+        kind = event.type()
+        if kind == QEvent.Type.MouseMove:
+            self.place = (event.position(), event.globalPosition())
+        elif kind == QEvent.Type.Leave:
+            self.place = None
+        return False
+
+    def send_again(self):
+        """Tells the window once more where the mouse is. Not while a button is down, nor when
+        QCursor has moved on (another window has the mouse)."""
+        if self.place is None or QApplication.mouseButtons() != Qt.MouseButton.NoButton:
+            return
+        here, on_screen = self.place
+        if (on_screen.toPoint() - QCursor.pos()).manhattanLength() > 2:
+            return
+        QApplication.sendEvent(self.window, QMouseEvent(
+            QEvent.Type.MouseMove, here, on_screen, Qt.MouseButton.NoButton,
+            Qt.MouseButton.NoButton, QApplication.keyboardModifiers()))
+
+
 class TransportBarBlurOverlay:
     """Owns the overlay widget, the bounding-rect computation, and the
     dirty-tracking lifecycle for one MainWindow's mini transport bar."""
@@ -625,6 +658,7 @@ class TransportBarBlurOverlay:
         # parenting the overlay to main_window while positioning it with
         # content_container-relative coordinates smeared the overlay across the
         # wrong region entirely (found live, 2026-07-19 — the pink-wash bug).
+        self._last_move = None      # _LastMouseMove, once the window exists
         self._overlay = QLabel(self._common_ancestor)
         self._overlay.setObjectName("transport_bar_blur_overlay")
         self._overlay.setAttribute(Qt.WA_TransparentForMouseEvents)
@@ -2533,9 +2567,12 @@ class TransportBarBlurOverlay:
         # pushed when a panel is actually being hidden and a widget is under
         # the cursor; always popped in the finally, so it can never strand a
         # stuck override.
-        from PySide6.QtWidgets import QApplication
 
         _cursor_override_pushed = False
+        _shown_cursor = None
+        _window = self.main_window.windowHandle()
+        if _window is not None and (self._last_move is None or self._last_move.window is not _window):
+            self._last_move = _LastMouseMove(_window)
         # Initialized OUTSIDE the try: the finally below always iterates it, and
         # it is only populated on the panel-visible branch — leaving it unbound
         # would raise NameError out of the finally on every panel-less grab.
@@ -2560,7 +2597,8 @@ class TransportBarBlurOverlay:
                 # banner over the remaining-time label, 2026-12-30: Qt sends no Enter for
                 # that), and pinning the widget's own then flickers on every grab.
                 if QApplication.widgetAt(QCursor.pos()) is not None:
-                    QApplication.setOverrideCursor(self.main_window.windowHandle().cursor())
+                    _shown_cursor = _window.cursor()
+                    QApplication.setOverrideCursor(_shown_cursor)
                     _cursor_override_pushed = True
                 # INPUT-LEAK FIX (2026-08-01). Hiding the panel un-covers the
                 # transport widgets for the duration of the grab, and Qt
@@ -2632,6 +2670,12 @@ class TransportBarBlurOverlay:
             for _w in _mouse_blocked:
                 _w.setAttribute(Qt.WA_TransparentForMouseEvents, False)
             if _cursor_override_pushed:
+                # The show looked under the ROUNDED place of the mouse, so at the edge of a row the
+                # window can now have the neighbour's pointer, until the next move: it flickered
+                # when the mouse moved very slowly (2027-01-02). Setting only the shape back would
+                # leave Qt thinking the mouse is on the neighbour.
+                if _window.cursor().shape() != _shown_cursor.shape():
+                    self._last_move.send_again()
                 QApplication.restoreOverrideCursor()
             _tip_guard.__exit__(None, None, None)
             self._grab_suppress_until = time.perf_counter() + _GRAB_FEEDBACK_SUPPRESS_S

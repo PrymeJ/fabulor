@@ -121,14 +121,8 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
   would have to be added up until they make a row. The 8-row case was fixed on 2027-01-02.
 
 ### The pointer flickers at row edges under the blur
-- **[2027-01-02] The pointer flickers between arrow and hand at the edge of a row when the mouse moves very slowly (blur on).** Found live by Pryme in Tags and in Stats
-  Day/Week/Month; any panel with the blur can do it. Cosmetic: clicks use the exact position.
-  - **Cause, reproduced in a small test window, not in the app:** on Wayland the mouse can sit between two pixels. A real move uses the exact position (0.4px above the row: arrow).
-    `_grab_and_blur` hides and shows the panel, and Qt then looks again from `QCursor.pos()`, which is rounded (on the row: hand). The next move brings the arrow back.
-  - **Fix to try:** remember the last real mouse position in the window; if the window's pointer shape differs after `panel.show()` and no button is down, send the window a mouse move
-    with that position. In the test window this stopped it at every position tried. Setting only the shape back is not enough: Qt then believes the mouse is already on the
-    row, and would not show the hand when it really gets there.
-  - **On its own branch,** checked live in every panel with the blur on.
+- **[2027-01-02] Fixed on `fix/blur-pointer-flicker`, waiting for the live check (TESTING.md).** At the edge of a row the pointer changed between arrow and hand when the mouse moved very
+  slowly (Tags, Stats Day/Week/Month; the text fields in Sleep and Sprint too). Close this when it has passed.
 
 ### Move the other six panels' backdrop grab to move-aside too (deferred by Pryme — regression risk)
 - [2026-10-20] `TransportBarBlurOverlay._grab_and_blur` now excludes Book Detail from its grab by
