@@ -18,6 +18,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QWidget
 
 from fabulor.db import LibraryDB
+from fabulor.ui import hover_tracker
 from fabulor.ui.tag_manager import TagManagerWidget
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -327,6 +328,38 @@ def test_the_highlight_goes_from_row_to_row_without_a_blink(make, few):
             w, _ = under(p, y)
             name = expected[y]
             assert (y, p.lit(), w.cursor().shape()) == (y, [name] if name else [], HAND if name else ARROW)
+
+
+@pytest.mark.parametrize("tags, start, end", [(4, 0, -1), (4, 142, 143), (50, 0, -1), (50, 438, 439)])
+def test_a_row_left_slowly_does_not_stay_lit(make, db, monkeypatch, tags, start, end):
+    """Out over the top of the first row or the bottom of the last one: no event from inside the
+    list comes after the pointer is off the row. QCursor.setPos sends one, so the tracker is told
+    a position instead."""
+    for i in range(tags):
+        tag(db, f"n{i:02}")
+    p = make()
+    p.open()
+    under(p, start)
+    assert len(p.lit()) == 1
+    QTest.qWait(250)
+    assert len(p.lit()) == 1        # a still mouse keeps it
+    outside = p.tags._tag_scroll.viewport().mapToGlobal(QPoint(100, end))
+    with monkeypatch.context() as m:
+        m.setattr(hover_tracker, "QCursor", type("Pointer", (), {"pos": staticmethod(lambda: outside)}))
+        QTest.qWait(250)
+    assert p.lit() == []
+    assert not p.tags._row_hover._left_check.isActive()
+    QCursor.setPos(AWAY)
+    settle()
+    under(p, start)
+    assert len(p.lit()) == 1        # and it comes back
+    p.key(K.Key_Down)
+    QCursor.setPos(QCursor.pos() + QPoint(1, 0))
+    QTest.qWait(250)
+    assert len(p.lit()) == 1        # the keyboard's highlight is not the mouse's to take
+    p.close()
+    QTest.qWait(150)
+    assert not p.tags._row_hover._left_check.isActive()
 
 
 @pytest.mark.parametrize("y", [31, 32, 33, 34, 36, 37, 70, 71, 142, 143, 150])
