@@ -23,6 +23,10 @@ Real window, off screen, made-up library, in ms:
 - **Found live by Pryme the same day, fixed:** (1) the letter jump was dead: it read a property the rows no longer have. (2) Some names were in the accent color and smaller: a row still
   marked as highlighted while the closed panel got a new theme took the highlight's text style and kept it. Rows used to be thrown away, which hid it. CLAUDE.md's rule about
   `unpolish`/`polish` on a parent describes the cause. The text rule is gone from `get_tags_stylesheet`; it never showed on a normal hover, so `tag_list_text_hover` does nothing now.
+- **Then compared with the panel from before both tag branches** (`acfb04c`): the same random keys, letters, clicks, hovers, wheel turns, reopenings and outside changes on both, everything shown
+  compared after each step. It found one more loss: after opening a tag by key and moving the mouse there, the row under the mouse wasn't lit on the way back (`ScrollHoverTracker.resync`
+  now looks whether the mouse moved). After that 15 new walks, 3,765 steps, were the same. It also finds the lost letter jump. Different and kept: the list stays where it was after a
+  theme change (it used to jump to the top), another tag opens at its top, and the arrows start from the cover really under the mouse. Not covered: drags, double clicks, looks.
 - **Tests:** `tests/test_tag_list_rows.py`. Each change is compared, picture by picture, with a panel built new on the same database. 11 ways of breaking the code were all caught.
 
 ## Session Summary — 2027-01-01 Session 10 — a tag's covers drawn by one widget

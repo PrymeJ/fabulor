@@ -207,7 +207,12 @@ class ScrollHoverTracker(QObject):
         Backspace never showed this, because the cursor is typically resting
         somewhere else (e.g. over the detail panel's thumbnail grid) when the
         list reappears, so the next real hover is a genuine crossing."""
-        self._resync()
+        if self._suspended:
+            # The mouse may have moved while the list was away. New rows would send an Enter
+            # that says so; rows that were kept send nothing.
+            self._maybe_reclaim_from_mouse()
+        else:
+            self._resync()
 
     def clear(self):
         """Take the highlight off, for an owner that keeps its rows across a refresh: resync()

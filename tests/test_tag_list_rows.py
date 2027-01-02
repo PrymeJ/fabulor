@@ -283,6 +283,26 @@ def test_the_row_under_a_still_mouse_is_lit_when_the_list_comes_back(make, db, f
         assert p.lit() == p.names()[1:2]
 
 
+@pytest.mark.parametrize("moved", [True, False])
+def test_a_mouse_moved_on_the_page_of_a_tag_opened_by_key_lights_its_row_on_the_way_back(make, few, moved):
+    """Rows built new used to send the event that told the tracker; kept rows send none."""
+    p = make()
+    p.open()
+    p.point_at("fig")
+    for _ in range(3):
+        p.key(K.Key_Down)
+    spot = p.rows[0].mapToGlobal(QPoint(100, 16))
+    p.key(K.Key_Return)
+    if moved:
+        QCursor.setPos(spot)
+        under = p.tags.childAt(p.tags.mapFromGlobal(spot))
+        QTest.mouseMove(under, under.mapFromGlobal(spot))   # seen on the tag's page, before the list is back
+        settle()
+    p.tags._show_list()
+    settle()
+    assert p.lit() == (["apple"] if moved else [])      # not moved: the keyboard still owns the list
+
+
 @pytest.mark.parametrize("closed_on", ["the list", "a tag's page"])
 def test_the_scrolled_place_is_kept_and_ends_with_the_last_row(make, db, closed_on):
     for i in range(50):
