@@ -805,6 +805,7 @@ correctly — the contrast is what made these visible, so they are not regressio
 - Acceptable target per Pryme: does not have to be fully live, just not visibly stuck.
 
 ### Theme color/data
+- [2027-01-02] `tag_list_text_hover` for the remaining 48 themes and the cover-based theme
 - [2026-06-19] Remove theme inheritance from "The Color Purple"
 
 ### Diagnostics
@@ -1149,6 +1150,11 @@ isolation.
   measure it at some point to determine if it is responsive enough" — this needs a live-profiling
   pass to actually quantify current responsiveness before deciding whether it's a real regression
   worth chasing or was never as bad as the original report suggested; not scheduled yet.
+
+- **[2027-01-02] `tag_list_text_hover` for the remaining 48 themes and the cover-based theme.** Look at the 14 themes that set it, see what makes them work, and
+  propose a color for each of the others. The cover-based theme needs a derived one (`cover_theme.build_cover_theme`). Not `accent_light` as it is: on the lit row
+  (`accent_dark` at 0.6 over `bg_main`) it is below 3:1 in 18 themes and almost invisible in Rivendell. The 14 that work are at 3.0 or more. Part of the theme
+  pass, to be started when Pryme asks; before and after pictures of every theme, as on 2027-01-02.
 
 - **[2026-06-19] Remove theme inheritance from "The Color Purple."** Every theme currently resolves
   via `_resolve_theme()` as `THEMES["The Color Purple"].copy()` overlaid with the requested theme's

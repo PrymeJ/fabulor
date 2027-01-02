@@ -635,6 +635,18 @@ class _TagRow(QWidget):
         self._dot.style().unpolish(self._dot)
         self._dot.style().polish(self._dot)
 
+    def event(self, event):
+        # Whoever lights the row sets its `hovered` and polishes the row, which doesn't reach
+        # the name (a child must be polished itself). So the name gets its own property here,
+        # where every way of lighting a row ends up.
+        if event.type() == QEvent.Type.DynamicPropertyChange and event.propertyName() == b"hovered":
+            lit = "true" if self.property("hovered") == "true" else "false"
+            if self._name.property("lit") != lit:
+                self._name.setProperty("lit", lit)
+                self._name.style().unpolish(self._name)
+                self._name.style().polish(self._name)
+        return super().event(event)
+
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
             self.clicked.emit(self.tag)

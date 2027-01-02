@@ -80,7 +80,7 @@ search_error_text:    (Optional) Text color for the search field when no results
 
 GROUP 8 — STATS, BOOK DETAILS AND TAGS
 tag_list_text:           (Optional) Color for text inside the tag list. Fallback: text.
-tag_list_text_hover:     (Optional) Color for text inside the tag list when hovered. Fallback: accent_light.
+tag_list_text_hover:     (Optional) Color of a tag's name in the tag list while its row is lit (mouse or keyboard). No fallback: without it the name keeps its color, as accent_light is hard to read on the lit row in many themes.
 session_history_row_one: (Optional) Background color for odd rows in the book detail History tab. Fallback: library_row_one → bg_main.
 session_history_row_two: (Optional) Background color for even rows in the book detail History tab. Fallback: library_row_two → bg_main.
 ## NOT BEING USED YET ## session_history_bg:      (Optional) Background color for the book detail History tab. Fallback: library_bg.
@@ -197,7 +197,7 @@ THEMES = {
         "library_input_bg":              "#06263F",
         "library_input_text":            "#D77A60",
         "tag_list_text":                 "#86C6FF",
-        "tag_list_text_hover":           "#FC1543",
+        "tag_list_text_hover":           "#BD41B1",
         "session_history_row_one":       "#26052B",
         "session_history_row_two":       "#1F0424",
         "no_listening_cell":             "#450606",
@@ -877,6 +877,7 @@ THEMES = {
         "library_elapsed":               "#6CFAFF",
         "library_total":                 "#00C8FF",
         "library_percentage":            "#D97DEC",
+        "tag_list_text_hover":           "#FF33FF",
         "no_listening_cell":             "#792179",
         "regular_streak_dot":            "#FFF5C9",
         "longest_streak_dot":            "#38F2FF",
@@ -989,6 +990,7 @@ THEMES = {
         "library_elapsed":               "#F0A9CF",
         "library_total":                 "#F0A9CF",
         "library_percentage":            "#F0A9CF",
+        "tag_list_text_hover":           "#D06A8A",
         "session_history_row_one":       "#341E29",
         "session_history_row_two":       "#2D1923",
         "no_listening_cell":             "#522F40",
@@ -1288,6 +1290,7 @@ THEMES = {
         "library_slider_fill":           "#0099FF",
         "library_input_bg":              "#040C2E",
         "library_input_text":            "#9EBAE6",
+        "tag_list_text_hover":           "#6B9AFF",
         "session_history_row_one":       "#111D40",
         "session_history_row_two":       "#0F1939",
         "no_listening_cell":             "#203C8C",
@@ -1346,6 +1349,7 @@ THEMES = {
         "library_slider_fill":           "#D42020",
         "library_input_bg":              "#1A0A0A",
         "library_input_text":            "#F2D8D8",
+        "tag_list_text_hover":           "#E83030",
         "session_history_row_one":       "#181818",
         "session_history_row_two":       "#131416",
         "longest_streak_cell":           "#000000",
@@ -1415,6 +1419,7 @@ THEMES = {
         "library_input_bg":              "#3A1818",
         "library_input_text":            "#F6B95E",
         "search_error_text":             "#FF56F1",
+        "tag_list_text_hover":           "#F08A3A",
         "session_history_row_one":       "#301212",
         "session_history_row_two":       "#291010",
         "longest_streak_cell":           "#430B0B",
@@ -1530,6 +1535,7 @@ THEMES = {
         "library_elapsed":               "#6CFAFF",
         "library_total":                 "#00C8FF",
         "library_percentage":            "#D97DEC",
+        "tag_list_text_hover":           "#00FFFF",
         "session_history_row_one":       "#2E0058",
         "session_history_row_two":       "#2A0051",
         "no_listening_cell":             "#545454",
@@ -1715,6 +1721,7 @@ THEMES = {
         "library_slider_fill":           "#5FE89A",
         "library_input_bg":              "#0C3003",
         "library_input_text":            "#A0F65E",
+        "tag_list_text_hover":           "#2ECC71",
         "session_history_row_one":       "#233833",
         "session_history_row_two":       "#1E302C",
         "bookmark_body":                 "#00A86B",
@@ -2094,6 +2101,7 @@ THEMES = {
         "library_slider_fill":           "#B85878",
         "library_input_bg":              "#2E2842",
         "library_input_text":            "#E5C4E5",
+        "tag_list_text_hover":           "#D87A98",
         "session_history_row_one":       "#28223A",
         "session_history_row_two":       "#231D33",
         "longest_streak_cell":           "#591048",
@@ -2342,6 +2350,7 @@ THEMES = {
         "library_slider_fill":           "#8B1AE8",
         "library_input_bg":              "#1A232C",
         "library_input_text":            "#90BEBE",
+        "tag_list_text_hover":           "#66FFFF",
         "session_history_row_one":       "#1E2333",
         "session_history_row_two":       "#161A26",
         "longest_streak_cell":           "#1B267D",
@@ -2402,6 +2411,7 @@ THEMES = {
         "library_slider_fill":           "#78B8A0",
         "library_input_bg":              "#243533",
         "library_input_text":            "#C2BF96",
+        "tag_list_text_hover":           "#90CCB8",
         "session_history_row_one":       "#283A38",
         "session_history_row_two":       "#233331",
         "longest_streak_cell":           "#3B400E",
@@ -2450,6 +2460,7 @@ THEMES = {
         "library_slider_bg":             "#1A0000",
         "library_slider_fill":           "#FF0000",
         "search_error_text":             "#CC0000",
+        "tag_list_text_hover":           "#FF6666",
         "session_history_row_one":       "#500000",
         "session_history_row_two":       "#490000",
         "longest_streak_cell":           "#590000",
@@ -2512,6 +2523,7 @@ THEMES = {
         "library_input_bg":              "#3B2B41",
         "library_input_text":            "#C8A8B8",
         "tag_list_text":                 "#E6B9CA",
+        "tag_list_text_hover":           "#D87A98",
         "session_history_row_one":       "#3F3042",
         "session_history_row_two":       "#38273B",
         "no_listening_cell":             "#608699",
@@ -2737,6 +2749,7 @@ THEMES = {
         "library_slider_fill":           "#B85A3E",
         "library_input_bg":              "#1E1814",
         "library_input_text":            "#E5E6B3",
+        "tag_list_text_hover":           "#CC6C54",
         "session_history_row_one":       "#29201B",
         "session_history_row_two":       "#2E251F",
         "no_listening_cell":             "#4D3828",
@@ -6686,6 +6699,10 @@ def get_tags_stylesheet(theme_name="default"):
     """Stylesheet for the standalone TagManagerWidget panel."""
     t = _resolve_theme(theme_name)
     accent_style = _get_gradient_style(t, "accent", t['accent'])
+    # The name's own property, which _TagRow sets: a rule through the row's [hovered="true"]
+    # doesn't show until the name is polished itself (2026-07-31 to 2027-01-02).
+    name_lit = (f'QLabel#tag_list_name[lit="true"] {{ color: {t["tag_list_text_hover"]}; }}'
+                if "tag_list_text_hover" in t else "")
 
     return f"""
         QWidget#tags_panel {{
@@ -6736,10 +6753,7 @@ def get_tags_stylesheet(theme_name="default"):
             font-size: 14px;
             padding-left: 0px;
         }}
-        /* No rule for the name of a hovered row, so tag_list_text_hover does nothing now. It was
-           `QLabel#tag_list_name:hover` and worked until 2026-07-31 (a4e3d65), which tied it to
-           the row's property: a child doesn't follow that until it is polished itself, so it
-           stopped showing, and stuck to a row restyled while lit (removed 2027-01-02). */
+        {name_lit}
         QLabel#book_count_label {{
             font-size: 14px;
             font-weight: bold;

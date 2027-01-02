@@ -366,10 +366,46 @@ def test_a_theme_change_while_closed_reaches_kept_and_new_rows(make, db, few):
     assert p.picture() == new.picture()
 
 
+def name_colors(p):
+    return [r.findChild(QLabel, "tag_list_name").palette().windowText().color().name().upper() for r in p.rows]
+
+
+@pytest.mark.parametrize("theme, plain, lit", [("Jade City", "#ECECD6", "#2ECC71"),      # sets tag_list_text_hover
+                                               ("Waknuk", None, None)])                  # doesn't
+def test_the_name_of_the_lit_row_follows_it(make, few, theme, plain, lit):
+    p = make(theme=theme)
+    p.open()
+    plain = plain or name_colors(p)[0]
+    lit = lit or plain
+    assert name_colors(p) == [plain] * 4
+    fonts = [r.findChild(QLabel, "tag_list_name").font().pixelSize() for r in p.rows]
+
+    def check(name):
+        settle()
+        assert p.lit() == [name]
+        assert name_colors(p) == [lit if n == name else plain for n in p.names()]
+        assert [r.findChild(QLabel, "tag_list_name").font().pixelSize() for r in p.rows] == fonts
+    for name in ("apple", "melon"):
+        QTest.mouseMove(p.point_at(name), QPoint(100, 16))
+        check(name)
+    p.key(K.Key_Down)           # the keyboard takes over from the mouse
+    check("zebra")
+    p.key(K.Key_Up)
+    check("melon")
+    QTest.mouseMove(p.point_at("fig"), QPoint(100, 16))     # and the mouse takes it back
+    check("fig")
+    QCursor.setPos(AWAY)
+    p.close()
+    p.open()
+    assert name_colors(p) == [plain] * 4
+
+
+@pytest.mark.parametrize("before, after", [("The Color Purple", "Waknuk"), ("Jade City", "Waknuk"),
+                                           ("Jade City", "Goldfinch"), ("Waknuk", "Jade City")])
 @pytest.mark.parametrize("lit_by", ["mouse", "keyboard"])
-def test_a_theme_change_leaves_no_trace_on_the_row_that_was_lit(make, few, lit_by):
+def test_a_theme_change_leaves_no_trace_on_the_row_that_was_lit(make, few, lit_by, before, after):
     """Restyled while lit, its name kept the highlight's color and smaller font for good."""
-    p = make()
+    p = make(theme=before)
     p.open()
     if lit_by == "mouse":
         QTest.mouseMove(p.point_at("fig"), QPoint(100, 16))
@@ -379,10 +415,10 @@ def test_a_theme_change_leaves_no_trace_on_the_row_that_was_lit(make, few, lit_b
         p.key(K.Key_Down)
     assert p.lit() == ["fig"]
     p.close()
-    p.tags.on_theme_changed("Waknuk")
+    p.tags.on_theme_changed(after)
     QCursor.setPos(AWAY)
     p.open()
-    new = make(theme="Waknuk")
+    new = make(theme=after)
     new.open()
     assert p.picture() == new.picture()
 

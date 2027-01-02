@@ -12,6 +12,7 @@ For `perf/tags-panel-opening`. No commands needed. The very first opening after 
 - [ ] In #nyrb (8 rows), scroll down and up again. The first row comes back whole.
 - [ ] Hover a tag, close Tags, change the theme, open Tags. All names have the same color and size, in the new theme's colors.
 - [ ] Use a tag that is on one book only. Hover it in the list, close Tags with Escape, take the tag off the book in Book Detail, open Tags. The panel slides in, without that tag.
+- [ ] On trial: in Fire and Blood, Gravity's Rainbow and Jade City, sweep the mouse down the tag list, then hold Down. The name of the lit row changes color. Is it too much?
 - [ ] Press the same letter several times. It goes through the tags that start with it, and round again.
 
 ## A tag's covers drawn by one widget — 2027-01-01 Session 10 — passed, Pryme, 2027-01-02
