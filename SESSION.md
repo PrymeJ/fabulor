@@ -20,6 +20,9 @@ Real window, off screen, made-up library, in ms:
 - **What is sent before the slide:** PolishRequest, LayoutRequest and UpdateLater, to the panel's own widgets, and DeferredDelete to removed rows. Not MetaCall, which also carries signals from the player's thread. New
   rows are therefore shown by hand, not left for Qt to show. The driver queues a key, a timer and a signal during the opening: none may run before the slide.
 - **Rows that stay keep their highlight**, so it is taken off at every refresh (`_clear_row_highlight`).
+- **Found live by Pryme the same day, fixed:** (1) the letter jump was dead: it read a property the rows no longer have. (2) Some names were in the accent color and smaller: a row still
+  marked as highlighted while the closed panel got a new theme took the highlight's text style and kept it. Rows used to be thrown away, which hid it. CLAUDE.md's rule about
+  `unpolish`/`polish` on a parent describes the cause. The text rule is gone from `get_tags_stylesheet`; it never showed on a normal hover, so `tag_list_text_hover` does nothing now.
 - **Tests:** `tests/test_tag_list_rows.py`. Each change is compared, picture by picture, with a panel built new on the same database. 11 ways of breaking the code were all caught.
 
 ## Session Summary — 2027-01-01 Session 10 — a tag's covers drawn by one widget

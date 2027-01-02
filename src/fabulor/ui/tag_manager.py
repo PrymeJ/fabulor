@@ -1358,7 +1358,7 @@ class TagManagerWidget(QWidget):
         self._typeahead_timer.start()  # restart — fires 800ms after the last keystroke
 
         buf = self._typeahead_buffer
-        tags = [(i, row.property("tag_name") or "") for i, row in enumerate(rows)]
+        tags = [(i, row.tag) for i, row in enumerate(rows)]
         matches = [i for i, tag in tags if tag.startswith(buf)]
         if not matches:
             # No tag starts with the full buffer — fall back to just the

@@ -208,6 +208,28 @@ def test_a_row_opens_the_tag_it_shows_after_a_rename(make, db, few, by):
     assert p.tags._current_tag == "yam"
 
 
+def test_letters_jump_to_the_next_tag_that_starts_with_them(make, db, few):
+    tag(db, "ant")
+    tag(db, "avocado")
+    p = make()
+    p.open()
+
+    def type_(letter):
+        QApplication.sendEvent(p.tags.tag_scroll_widget(), QKeyEvent(
+            QEvent.Type.KeyPress, getattr(K, f"Key_{letter.upper()}"), NO_KEY, letter))
+        return p.lit()
+    assert [type_("a") for _ in range(4)] == [["ant"], ["apple"], ["avocado"], ["ant"]]     # round again
+    p.tags._clear_typeahead_buffer()
+    assert type_("m") == ["melon"]
+    p.tags._clear_typeahead_buffer()
+    assert [type_("a"), type_("v")] == [["ant"], ["avocado"]]       # two letters narrow it
+    db.rename_tag("fig", "yam")
+    p.close()
+    p.open()
+    p.tags._clear_typeahead_buffer()
+    assert type_("y") == ["yam"]
+
+
 def test_a_right_click_opens_nothing(make, few):
     p = make()
     p.open()
@@ -288,6 +310,27 @@ def test_a_theme_change_while_closed_reaches_kept_and_new_rows(make, db, few):
     p.close()
     p.tags.on_theme_changed("Waknuk")
     tag(db, "banana", 2, "lemon")
+    p.open()
+    new = make(theme="Waknuk")
+    new.open()
+    assert p.picture() == new.picture()
+
+
+@pytest.mark.parametrize("lit_by", ["mouse", "keyboard"])
+def test_a_theme_change_leaves_no_trace_on_the_row_that_was_lit(make, few, lit_by):
+    """Restyled while lit, its name kept the highlight's color and smaller font for good."""
+    p = make()
+    p.open()
+    if lit_by == "mouse":
+        QTest.mouseMove(p.point_at("fig"), QPoint(100, 16))
+        settle()
+    else:
+        p.key(K.Key_Down)
+        p.key(K.Key_Down)
+    assert p.lit() == ["fig"]
+    p.close()
+    p.tags.on_theme_changed("Waknuk")
+    QCursor.setPos(AWAY)
     p.open()
     new = make(theme="Waknuk")
     new.open()

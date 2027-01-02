@@ -6736,13 +6736,9 @@ def get_tags_stylesheet(theme_name="default"):
             font-size: 14px;
             padding-left: 0px;
         }}
-        /* Keyed off the ROW's tracked hover, not the label's own :hover. A
-           QLabel has no hover tracking of its own, so the old rule fired only
-           incidentally; as a descendant rule it follows the row exactly. */
-        QWidget#tag_list_row[hovered="true"] QLabel#tag_list_name {{
-            color: {t.get('tag_list_text_hover', t['accent_light'])};
-            font-size: 13px;
-        }}
+        /* No rule for the name of a hovered row: a child doesn't follow its parent's property
+           until it is polished itself, so the one that stood here (tag_list_text_hover, 13px)
+           never showed on hover, and stuck to a row restyled while lit (2027-01-02). */
         QLabel#book_count_label {{
             font-size: 14px;
             font-weight: bold;

@@ -9,7 +9,8 @@ For `perf/tags-panel-opening`. No commands needed. The very first opening after 
 - [ ] Move to a tag with the arrow keys, close the panel, open it again. Nothing is highlighted, and Down starts at the top.
 - [ ] Hover a tag, open it, go back. Only the tag under the mouse is highlighted.
 - [ ] Scroll down, close, open. It is where you left it.
-- [ ] Close Tags, change the theme, open Tags. All colors are the new theme's.
+- [ ] Hover a tag, close Tags, change the theme, open Tags. All names have the same color and size, in the new theme's colors.
+- [ ] Press the same letter several times. It goes through the tags that start with it, and round again.
 
 ## A tag's covers drawn by one widget — 2027-01-01 Session 10 — passed, Pryme, 2027-01-02
 
