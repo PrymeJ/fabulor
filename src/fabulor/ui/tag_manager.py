@@ -1083,9 +1083,6 @@ class TagManagerWidget(QWidget):
         if self.isVisible():
             self._thumb_hover.remove_filter()
             self._row_hover.install_filter()
-        # No memory of a highlight across a refresh. The rows stay, so nothing takes it off
-        # them but this.
-        self._clear_row_highlight()
         self._sync_rows()
         if self.isVisible():
             self._finish_queued_work()
@@ -1105,7 +1102,12 @@ class TagManagerWidget(QWidget):
 
         They used to be deleted and built again at every opening and every way back from a tag:
         four widgets each, so 50 tags froze the start of the slide for 0.3 s (2027-01-02). Every
-        row is compared here each time, so it doesn't matter who changed a tag, or when."""
+        row is compared here each time, so it doesn't matter who changed a tag, or when.
+
+        The only place that destroys rows, so the highlight goes first: _row_hover remembers the
+        lit row, a closed panel's too, and a destroyed one raises at the next look (2027-01-02:
+        the panel then stayed off screen, counted as open). It also must not stay on kept rows."""
+        self._clear_row_highlight()
         # SQL's ORDER BY (db.get_all_tags) sorts by raw byte/codepoint order, which puts an
         # accented tag after every plain-ASCII one — re-sorted here in Python the same way
         # the library sorts author/title (see library.py's sort_key), since tags are always

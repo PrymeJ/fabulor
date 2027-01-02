@@ -303,6 +303,36 @@ def test_a_mouse_moved_on_the_page_of_a_tag_opened_by_key_lights_its_row_on_the_
     assert p.lit() == (["apple"] if moved else [])      # not moved: the keyboard still owns the list
 
 
+@pytest.mark.parametrize("gone", [("apple",), ("apple", "fig"), ("fig", "melon"), ("apple", "fig", "melon", "zebra")])
+@pytest.mark.parametrize("still_at", ["apple", "fig"])
+@pytest.mark.parametrize("back_from", ["closed", "a tag's page", "the list"])
+def test_rows_that_go_are_let_go_of(make, db, few, back_from, still_at, gone):
+    """Several at once, the lit one among them, from every place a refresh comes from. The crash
+    after closing with Escape needs the real window: see "gone" in the last test."""
+    p = make()
+    p.open()
+    QTest.mouseMove(p.point_at(still_at), QPoint(100, 16))
+    settle()
+    assert p.lit() == [still_at]
+    if back_from == "closed":
+        p.close()
+    elif back_from == "a tag's page":
+        p.tags._open_tag(still_at)
+        settle()
+    for name in gone:
+        db.delete_tag(name)
+    if back_from == "closed":
+        p.open()
+    elif back_from == "a tag's page":
+        p.tags._show_list()
+    else:
+        p.tags.refresh()
+    settle()
+    left = [n for n in ("apple", "fig", "melon", "zebra") if n not in gone]
+    place = ("apple", "fig").index(still_at)
+    assert (p.names(), p.lit()) == (left, left[place:place + 1])
+
+
 @pytest.mark.parametrize("closed_on", ["the list", "a tag's page"])
 def test_the_scrolled_place_is_kept_and_ends_with_the_last_row(make, db, closed_on):
     for i in range(50):
@@ -371,6 +401,8 @@ def test_nothing_lands_in_the_slide_and_nothing_else_runs_before_it(tmp_path):
     out = json.loads(lines[-1][7:])
     assert out["errors"] == []
     assert (out["rows"], out["rows_after_deleting"]) == (50, 48)
+    # was lit, panel closed by Escape, tag still listed, panel's x after the slide, rows lit
+    assert out["gone"] == {by: ["true", True, False, 0, []] for by in ("mouse", "keyboard")}
     assert out["control"] == ["key", "queued signal", "timer"]
     for name, landed in out["landed"].items():
         assert landed == {}, name

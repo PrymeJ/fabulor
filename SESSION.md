@@ -22,11 +22,14 @@ Real window, off screen, made-up library, in ms:
 - **Rows that stay keep their highlight**, so it is taken off at every refresh (`_clear_row_highlight`).
 - **Found live by Pryme the same day, fixed:** (1) the letter jump was dead: it read a property the rows no longer have. (2) Some names were in the accent color and smaller: a row still
   marked as highlighted while the closed panel got a new theme took the highlight's text style and kept it. Rows used to be thrown away, which hid it. CLAUDE.md's rule about
-  `unpolish`/`polish` on a parent describes the cause. The text rule is gone from `get_tags_stylesheet`; it never showed on a normal hover, so `tag_list_text_hover` does nothing now.
+  `unpolish`/`polish` on a parent describes the cause. The text rule is gone from `get_tags_stylesheet`, so `tag_list_text_hover` does nothing now. It had worked
+  from May 2026 until `a4e3d65` (2026-07-31) tied it to the row's property instead of the name's own `:hover`. Whether it comes back is open.
 - **Then compared with the panel from before both tag branches** (`acfb04c`): the same random keys, letters, clicks, hovers, wheel turns, reopenings and outside changes on both, everything shown
   compared after each step. It found one more loss: after opening a tag by key and moving the mouse there, the row under the mouse wasn't lit on the way back (`ScrollHoverTracker.resync`
-  now looks whether the mouse moved). After that 15 new walks, 3,765 steps, were the same. It also finds the lost letter jump. Different and kept: the list stays where it was after a
-  theme change (it used to jump to the top), another tag opens at its top, and the arrows start from the cover really under the mouse. Not covered: drags, double clicks, looks.
+  now looks whether the mouse moved). After that 15 new walks, 3,765 steps, were the same. It also finds the lost letter jump. Different and kept (confirmed in review): the list keeps its scroll position after a
+  theme change, where `main` went to the top, another tag opens at its top, and the arrows start from the cover really under the mouse. Not covered: drags, double clicks, looks.
+- **Found in review, fixed:** hover a row, close with Escape, remove that tag from all its books, open Tags: `_TagRow already deleted`, and the panel stayed off screen, counted as open.
+  `prepare_to_show` destroyed the row while `_row_hover` still remembered it. `_sync_rows`, the only place that destroys rows, now takes the highlight off first. Pinned through the real opening.
 - **An older bug, found live by Pryme:** in a tag with exactly 8 rows of covers the wheel went to the end and never back up. The snap to the very end took any place within a row of it, and
   there that is every place. It now snaps to the end only on the way down; tags of 9 to 30 rows scroll exactly as before.
 - **Tests:** `tests/test_tag_list_rows.py`. Each change is compared, picture by picture, with a panel built new on the same database. 11 ways of breaking the code were all caught.

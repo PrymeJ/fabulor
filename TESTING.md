@@ -11,6 +11,7 @@ For `perf/tags-panel-opening`. No commands needed. The very first opening after 
 - [ ] Scroll down, close, open. It is where you left it.
 - [ ] In #nyrb (8 rows), scroll down and up again. The first row comes back whole.
 - [ ] Hover a tag, close Tags, change the theme, open Tags. All names have the same color and size, in the new theme's colors.
+- [ ] Use a tag that is on one book only. Hover it in the list, close Tags with Escape, take the tag off the book in Book Detail, open Tags. The panel slides in, without that tag.
 - [ ] Press the same letter several times. It goes through the tags that start with it, and round again.
 
 ## A tag's covers drawn by one widget — 2027-01-01 Session 10 — passed, Pryme, 2027-01-02

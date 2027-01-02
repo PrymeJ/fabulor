@@ -6736,9 +6736,10 @@ def get_tags_stylesheet(theme_name="default"):
             font-size: 14px;
             padding-left: 0px;
         }}
-        /* No rule for the name of a hovered row: a child doesn't follow its parent's property
-           until it is polished itself, so the one that stood here (tag_list_text_hover, 13px)
-           never showed on hover, and stuck to a row restyled while lit (2027-01-02). */
+        /* No rule for the name of a hovered row, so tag_list_text_hover does nothing now. It was
+           `QLabel#tag_list_name:hover` and worked until 2026-07-31 (a4e3d65), which tied it to
+           the row's property: a child doesn't follow that until it is polished itself, so it
+           stopped showing, and stuck to a row restyled while lit (removed 2027-01-02). */
         QLabel#book_count_label {{
             font-size: 14px;
             font-weight: bold;

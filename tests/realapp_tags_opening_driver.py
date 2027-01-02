@@ -32,6 +32,7 @@ def main():
     audio_output.check_output = lambda: audio_output.READY
     from PySide6.QtCore import QAbstractAnimation, QEvent, QEventLoop, QObject, QPoint, Qt, QTimer, Signal
     from PySide6.QtGui import QCursor, QKeyEvent
+    from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QApplication, QWidget
     app = QApplication([])
     locale.setlocale(locale.LC_NUMERIC, "C")
@@ -157,7 +158,34 @@ def main():
     db.delete_tag("t21")
     db.delete_tag("t22")
     open_tags("tags deleted while closed")
-    print("RESULT " + json.dumps({"errors": errors, "rows": rows, "rows_after_deleting": len(tags._tag_list_rows()), "landed": landed,
+    rows_after_deleting = len(tags._tag_list_rows())
+
+    # The row under the mouse, or under the keyboard's highlight, loses its tag while closed.
+    gone = {}
+    for lit_by, row_index in (("mouse", 2), ("keyboard", 0)):
+        row = tags._tag_list_rows()[row_index]
+        if lit_by == "mouse":
+            QCursor.setPos(row.mapToGlobal(QPoint(100, 16)))
+            QTest.mouseMove(row, QPoint(100, 16))
+        else:
+            QTest.keyClick(tags.tag_scroll_widget(), Qt.Key.Key_Down)
+        lit, name = row.property("hovered"), row.tag
+        QTest.keyClick(tags.tag_scroll_widget(), Qt.Key.Key_Escape)
+        wait(3, lambda: not tags.isVisible() and not pm.is_any_panel_animating())
+        closed = not tags.isVisible()
+        QCursor.setPos(QPoint(900, 900))
+        with sqlite3.connect(db.db_path) as conn:
+            ids = [i for i, in conn.execute("SELECT book_id FROM book_tags WHERE tag=?", (name,))]
+        for i in ids:
+            db.remove_book_tag(i, name)
+        try:
+            open_tags(f"tag of the row lit by the {lit_by} gone")
+        except RuntimeError as e:
+            errors.append(str(e))
+            break
+        gone[lit_by] = [lit, closed, name in [r.tag for r in tags._tag_list_rows()], tags.x(),
+                        [r.tag for r in tags._tag_list_rows() if r.property("hovered") == "true"]]
+    print("RESULT " + json.dumps({"errors": errors, "rows": rows, "rows_after_deleting": rows_after_deleting, "gone": gone, "landed": landed,
                                   "ran_before_the_slide": ran, "control": control}), flush=True)
     os._exit(0)
 
