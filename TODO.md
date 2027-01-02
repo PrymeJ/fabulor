@@ -120,10 +120,6 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
   drawn grid (`acfb04c` does the same); a normal wheel is fine. Seen in a comparison with made-up wheel events, not on a real touchpad. `_TagBookGrid.wheelEvent` (`ui/tag_manager.py`): small steps
   would have to be added up until they make a row. The 8-row case was fixed on 2027-01-02.
 
-### The pointer flickers at row edges under the blur
-- **[2027-01-02] Fixed on `fix/blur-pointer-flicker`, waiting for the live check (TESTING.md).** At the edge of a row the pointer changed between arrow and hand when the mouse moved very
-  slowly (Tags, Stats Day/Week/Month; the text fields in Sleep and Sprint too). Close this when it has passed.
-
 ### Move the other six panels' backdrop grab to move-aside too (deferred by Pryme — regression risk)
 - [2026-10-20] `TransportBarBlurOverlay._grab_and_blur` now excludes Book Detail from its grab by
   moving it aside (`exclude_by_move`, `06407e3`) instead of hiding it — a hide runs the panel's real
@@ -819,7 +815,7 @@ correctly — the contrast is what made these visible, so they are not regressio
 - Acceptable target per Pryme: does not have to be fully live, just not visibly stuck.
 
 ### Theme color/data
-- [2027-01-02] `tag_list_text_hover` for the remaining 48 themes and the cover-based theme
+- [2027-01-02] `tag_list_text_hover` for Gormenghast and Hear Me Roar
 - [2026-06-19] Remove theme inheritance from "The Color Purple"
 
 ### Diagnostics
@@ -1165,10 +1161,9 @@ isolation.
   pass to actually quantify current responsiveness before deciding whether it's a real regression
   worth chasing or was never as bad as the original report suggested; not scheduled yet.
 
-- **[2027-01-02] `tag_list_text_hover` for the remaining 48 themes and the cover-based theme.** Look at the 14 themes that set it, see what makes them work, and
-  propose a color for each of the others. The cover-based theme needs a derived one (`cover_theme.build_cover_theme`). Not `accent_light` as it is: on the lit row
-  (`accent_dark` at 0.6 over `bg_main`) it is below 3:1 in 18 themes and almost invisible in Rivendell. The 14 that work are at 3.0 or more. Part of the theme
-  pass, to be started when Pryme asks; before and after pictures of every theme, as on 2027-01-02.
+- **[2027-01-02] `tag_list_text_hover` for Gormenghast and Hear Me Roar.** The only two without a decision; until then the name keeps its color. Proposed: Gormenghast
+  `#E7B08D`; Hear Me Roar `#FEB0A9`, or `#FFBB00` from its own library titles.
+  17 more keep theirs on purpose (SESSION.md, 2027-01-02 Session 2).
 
 - **[2026-06-19] Remove theme inheritance from "The Color Purple."** Every theme currently resolves
   via `_resolve_theme()` as `THEMES["The Color Purple"].copy()` overlaid with the requested theme's
