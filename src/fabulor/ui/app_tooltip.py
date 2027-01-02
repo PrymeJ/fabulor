@@ -12,7 +12,11 @@ cannot be drawn outside it, so containment holds by construction.
 `QEvent.ToolTip` Qt sends to any widget in the main window, reads that
 widget's tooltip text (or the hovered item's, for item views like the
 Library folder list), shows it here, and consumes the event so Qt never
-opens its own window. Widgets keep calling `setToolTip()` as before. Code
+opens its own window. Widgets keep calling `setToolTip()` as before. A widget
+that draws many things itself (the Tags panel's covers) has a method
+`tooltip_at(pos)` instead, returning `(key, text)` or None: the key says which
+thing is there, so moving to the next one counts as a new tooltip, as with the
+rows of an item view. Code
 that showed tooltips by hand (`QToolTip.showText`, the Heatmap) calls
 `show_text()`/`hide_text()` from this module instead.
 
@@ -79,7 +83,7 @@ class AppTooltip(QLabel):
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.hide()
         self._source = None
-        self._source_index = None   # item-view tooltips: the hovered index
+        self._source_index = None   # the hovered item: a model index, or a tooltip_at key
         self._text = None
         self._context = None
         self._hide_timer = QTimer(self)
@@ -230,6 +234,10 @@ class _TooltipFilter(QObject):
             if isinstance(view, QAbstractItemView):
                 if view.indexAt(event.position().toPoint()) != tip.source_index:
                     tip.hide_tip("item changed")
+            elif hasattr(obj, "tooltip_at"):
+                item = obj.tooltip_at(event.position().toPoint())
+                if item is None or item[0] != tip.source_index:
+                    tip.hide_tip("item changed")
         return False
 
     # -- our own hover delay ---------------------------------------------
@@ -254,6 +262,10 @@ class _TooltipFilter(QObject):
             index = view.indexAt(pos_fn().toPoint())
             text = index.data(Qt.ItemDataRole.ToolTipRole) if index.isValid() else None
             return (obj, index, str(text)) if text else None
+        if hasattr(obj, "tooltip_at"):
+            pos_fn = getattr(event, "position", None)
+            item = obj.tooltip_at(pos_fn().toPoint()) if pos_fn is not None else None
+            return (obj, *item) if item else None
         w = obj
         while w is not None and w is not self._window:
             if w is self._tip:
@@ -306,7 +318,12 @@ class _TooltipFilter(QObject):
             return
         if not source.rect().contains(local):
             return
-        if index is not None:
+        if index is not None and hasattr(source, "tooltip_at"):
+            item = source.tooltip_at(local)
+            if item is None or item[0] != index:
+                return
+            text = item[1]
+        elif index is not None:
             view = source.parentWidget()
             if view.indexAt(local) != index:
                 return
@@ -331,6 +348,13 @@ class _TooltipFilter(QObject):
             text = index.data(Qt.ItemDataRole.ToolTipRole) if index.isValid() else None
             if text:
                 self._tip.show_tip(str(text), obj, event.globalPos(), index)
+            else:
+                self._tip.hide_tip("item has no tooltip")
+            return True
+        if hasattr(obj, "tooltip_at"):
+            item = obj.tooltip_at(event.pos())
+            if item:
+                self._tip.show_tip(item[1], obj, event.globalPos(), item[0])
             else:
                 self._tip.hide_tip("item has no tooltip")
             return True

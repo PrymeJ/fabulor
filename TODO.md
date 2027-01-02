@@ -10,7 +10,7 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
 ## Summary index
 
 ### Worth fixing
-- [2027-01-01] Opening a tag with 200 books freezes the window for about a second
+- [2027-01-01] The Tags panel opens slower than the others with many tags (next)
 - [2026-12-31] A varying-bitrate MP3 without a length header reads as much too short (one real book)
 - [2026-12-30] A half-copied plain MP3 is marked finished where the copy ends
 
@@ -53,7 +53,7 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
   the pointer's position. Passed alone 2 of 2 times on 2026-12-30 with `QT_QPA_PLATFORM=offscreen`; not
   tried on the real display, where a test can't place the pointer the same way (a guess at the cause).
 
-### Seven intermittent test failures, cause unknown — not to be investigated now (Pryme)
+### Nine intermittent test failures, cause unknown — not to be investigated now (Pryme)
 - [2026-12-29] Both in `tests/test_realapp_open_recovery.py`, each seen once, on 2026-12-28, in a
   full run with several test processes at once:
   - `test_a_single_mp3_restored_past_60s_comes_back_playing_at_the_target`: the seek didn't reach
@@ -77,6 +77,11 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
 - [2027-01-01] `test_realapp_themes_blur.py::test_the_held_hint_stays_in_the_blur_at_its_place`: the chapter hint in the
   Themes tab's blur came out faint in the first of its samples, once, in a full run on `9bc5d5e`. It passed in 15 of 15
   repeats, also under load. That branch only changed how notches are drawn, so it isn't the likely cause. Not known why.
+
+- [2027-01-02] `test_realapp_unreadable.py::test_skipping_around_files_that_do_not_open`, the walks
+  `skip_1_30_play_bar50_prev_next_undo` and `skip_4_397_pause_play_list2`: no slide-in of the banner was counted
+  ("one slide-in"). In a full run on `feat/drawn-tag-grid`; then, with one other test run beside it, in 2 of 3 runs there
+  and 1 of 3 on `main` (`ba6831c`). Both pass alone.
 
 ### The test run can segfault with the test files in a certain order
 - [2026-12-29] Running these in this order crashes in `test_book_watch.py`'s `pump()`, on `main`
@@ -938,10 +943,10 @@ isolation.
 
 ## Pending
 
-- **[2027-01-01] Opening a tag with 200 books freezes the window for about a second.** 0.94 to 0.96 s on three tries off screen on a
-  copy of the real library, every cover already in memory: 0.56 to 0.84 s to build the thumbnails (`_TagBookThumb`, a widget and a label each) and
-  0.12 to 0.39 s for the first layout and drawing. So it isn't the covers. Not looked into further. Ideas: build only the rows on
-  screen first, or draw the grid with a model and a delegate as Stats does. Kept out of the cover limit's branch (Pryme, 2027-01-01).
+- **[2027-01-01] The Tags panel opens slower than the others, because of the number of tags.** Next, on its own branch (Pryme). With 50 tags it
+  waits about 0.1 s before the slide and then stands still for about 0.2 s as it starts; with 5 tags both are nearly gone, and the number of books in
+  a tag hardly matters (measured off screen). All the rows are deleted and built again at every opening (`TagManagerWidget.refresh`). Idea: keep them
+  and change only what changed.
 
 - **[2026-12-31] A varying-bitrate MP3 without a length header reads as much too short.** Such a file (VBR, no
   Xing header) states no length, so mpv works it out from the first frames. A healthy made-up one of 130 s reads as

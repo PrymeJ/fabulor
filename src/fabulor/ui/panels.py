@@ -89,10 +89,10 @@ def _book_detail_probe_context(panel_manager: "PanelManager") -> str:
     if underlay == "tags":
         tags_panel = getattr(panel_manager, "tags_panel", None)
         book_grid = getattr(tags_panel, "_book_grid", None) if tags_panel is not None else None
-        thumbs = getattr(book_grid, "_thumbs", None) if book_grid is not None else None
+        books = getattr(book_grid, "books", None) if book_grid is not None else None
         current_tag = getattr(tags_panel, "_current_tag", None) if tags_panel is not None else None
-        if thumbs is not None:
-            detail = f", tag={current_tag!r}, books={len(thumbs)}"
+        if books is not None:
+            detail = f", tag={current_tag!r}, books={len(books)}"
     return f"{underlay}({direction}{detail})"
 
 

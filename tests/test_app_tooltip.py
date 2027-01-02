@@ -1,6 +1,10 @@
 """In-window tooltip (ui/app_tooltip.py): placement arithmetic and the
 ToolTip-event path, offscreen. Says nothing about how it LOOKS — that is a
 live check."""
+import os
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")    # else it reads the real mouse pointer
+
 import pytest
 from PySide6.QtCore import QEvent, QPoint
 from PySide6.QtGui import QHelpEvent

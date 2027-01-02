@@ -1,3 +1,31 @@
+## Session Summary — 2027-01-01 Session 10 — a tag's covers drawn by one widget
+
+Branch `feat/drawn-tag-grid`, not merged. Live checks: TESTING.md.
+
+Opening a tag of 200 books froze the window for about a second, because each book got a widget, two labels, a placeholder picture and a cover query of its own. Now one widget
+(`_CoverCanvas`) draws the rows on screen, and `get_books_by_tag` brings the active covers in the same query.
+
+Measured in the real window, off screen, with made-up books and every cover in memory, in ms:
+
+| Books | open | remove a book | a page of scrolling, first time | freeze after a theme change, panel closed |
+|---|---|---|---|---|
+| 200, before | 1003 to 1139 | 848 to 876 | 7 | 831 to 1207 |
+| 5 | 16 to 27 | 6 to 13 | 3 | 303 to 335 |
+| 200 | 31 to 34 | 10 to 13 | 10 (most 19) | 296 to 318 |
+| 1,000 | 35 to 44 | 22 to 45 | 17 (most 33) | 329 to 424 |
+| 5,000 | 66 to 72 | 40 to 51 | 13 (most 24) | 282 to 319 |
+
+- **The theme freeze had the same cause:** the hidden thumbnails of the last tag seen were restyled with everything else. What is left is the same for every tag.
+- **Same picture:** 24 pictures at 8 sizes, every scroll range and some 30 key presses each are identical to the old grid's.
+- **Tooltips:** `app_tooltip.py` asks a widget with `tooltip_at(pos)` which item is there. Nothing changes for other widgets.
+- **Different on purpose:** a cover that isn't in memory is read when it comes into view, so it can show the placeholder for a moment while scrolling. Before, opening the tag read all of them.
+- **Also new:** the first arrow press after scrolling with a still mouse starts from the cover now under it (`GridHoverTracker` follows the scroll bar).
+- **Found live by Pryme, 2027-01-02, fixed:** after a scrolled big tag, a small one opened blank and could be scrolled away. Qt measures a scroll area's contents again only while they are
+  on screen, and the covers are set before the tag's page shows. `_fit_contents` now asks for it. The earlier comparison with the old grid never opened a small tag after a big one.
+- **Also changed then:** another tag opens at its top (two big tags in a row used to share the scrolled place); the same tag opens where it was left.
+- **Tests:** `tests/test_tag_grid.py`; 13 ways of breaking the code each made at least one fail.
+- **Next, on its own branch:** the Tags panel opens slower than the others because all tag rows are built again each time (TODO.md).
+
 ## Session Summary — 2027-01-01 Session 9 — old branches and stashes cleared out
 
 No code changed.

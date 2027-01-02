@@ -2,11 +2,11 @@ import logging
 import os
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QScrollArea, QLineEdit, QGridLayout, QSizePolicy, QStackedLayout
+    QScrollArea, QLineEdit, QSizePolicy, QStackedLayout
 )
 from PySide6.QtWidgets import QApplication
-from PySide6.QtCore import Qt, Signal, QTimer, QThreadPool, QSize, QByteArray, QEvent
-from PySide6.QtGui import QPixmap, QColor, QIcon, QPainter
+from PySide6.QtCore import Qt, Signal, QTimer, QThreadPool, QSize, QByteArray, QEvent, QRect
+from PySide6.QtGui import QPixmap, QColor, QCursor, QIcon, QPainter
 from PySide6.QtSvg import QSvgRenderer
 from .cover_loader import CoverLoaderWorker, to_grayscale
 from .cover_memory import COVERS
@@ -79,11 +79,10 @@ _TAG_SCROLLBAR_EDGE_GAP = 5
 # that is ~8 flicks end to end.
 _TAG_SCROLL_ROWS = 6
 
-# Thumbnail row pitch for _TagBookGrid (the tag-detail panel's book grid) —
-# _TagBookThumb is a fixed 47x47 (see its setFixedSize call) and the grid's
-# own QGridLayout uses a uniform 3px spacing (self._grid.setSpacing(3)), so
-# every row after the first sits exactly 50px further down. Used by
-# _TagBookGrid.wheelEvent to correct scroll drift — see that method.
+# The book grid's geometry: 47px covers with 3px gaps, so every row and column
+# after the first sits 50px further on. Also the unit wheelEvent rounds to.
+_TAG_GRID_COLS = 5
+_TAG_GRID_CELL = 47
 _TAG_GRID_ROW_PITCH = 50
 
 
@@ -135,52 +134,9 @@ TAG_COLORS = {
 }
 
 
-class _ThumbFocusRing(QWidget):
-    """A border overlay marking the keyboard-selected thumbnail — see
-    _TagBookThumb.set_keyboard_focused for why this is a separate sibling widget
-    rather than a paintEvent override on the thumbnail itself. Overlaps the SAME
-    rect the no-cover placeholder's own border occupies
-    (render_logo_placeholder_bordered's `pm.rect().adjusted(0, 0, -1, -1)`, 47×47
-    here), by explicit design: a real cover has no border of its own to clash
-    with, and a placeholder's border is simply covered/replaced by this one when
-    both are showing, rather than the two competing visually. Pen width 2 (was
-    1) — a 1px border was reported live as "barely visible and clashes with
-    the placeholder [border]"; 2px reads as a clearly distinct focus indicator
-    rather than looking like the placeholder's own outline."""
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        self._color = QColor("#ffffff")
-
-    def set_color(self, color_hex: str) -> None:
-        self._color = QColor(color_hex)
-        self.update()
-
-    def paintEvent(self, event):
-        # Filled-frame technique (outer rect minus inner rect, via fillRect)
-        # rather than a stroked drawRect — a stroked rect was reported live
-        # as missing its top-left and bottom-left corner pixels (the
-        # thumbnail showing through). A non-antialiased QPainter stroke on a
-        # closed rect draws its four edges as separate segments and can drop
-        # a corner pixel where two perpendicular 2px-wide segments should
-        # overlap; filling four solid border bands has no such seam — each
-        # band is a plain opaque rect, and the four together always cover
-        # every corner completely regardless of pen/join-style quirks.
-        painter = QPainter(self)
-        thickness = 2
-        r = self.rect()
-        painter.fillRect(r.x(), r.y(), r.width(), thickness, self._color)  # top
-        painter.fillRect(r.x(), r.bottom() - thickness + 1, r.width(), thickness, self._color)  # bottom
-        painter.fillRect(r.x(), r.y(), thickness, r.height(), self._color)  # left
-        painter.fillRect(r.right() - thickness + 1, r.y(), thickness, r.height(), self._color)  # right
-        painter.end()
-
-
 class _DotFocusRing(QWidget):
-    """Same idea as _ThumbFocusRing, but a ring (not a square) for the color-
-    picker dots — sized/positioned as a sibling overlay over each QLabel "●"
-    glyph, same reason (Qt paints a parent before its children, so a ring drawn
+    """The keyboard ring for the color-picker dots — a sibling overlay over each
+    QLabel "●" glyph (Qt paints a parent before its children, so a ring drawn
     on the QLabel itself would sit BEHIND the glyph text)."""
 
     def __init__(self, parent=None):
@@ -199,8 +155,7 @@ class _DotFocusRing(QWidget):
         pen.setColor(self._color)
         pen.setWidth(2)
         painter.setPen(pen)
-        # Same symmetric-inset fix as _ThumbFocusRing above, for the same
-        # reason: adjusted(1,1,-2,-2) insets the bottom/right 1px more than
+        # A symmetric inset: adjusted(1,1,-2,-2) insets the bottom/right 1px more than
         # the top/left for a 2px pen, which reads as the ring sitting
         # slightly toward the top-left of where it should be centered —
         # reported live as "not sharp enough, and it is in the wrong place."
@@ -208,108 +163,219 @@ class _DotFocusRing(QWidget):
         painter.end()
 
 
-class _TagBookThumb(QWidget):
-    remove_requested = Signal(str)   # book_path
-    detail_requested = Signal(str)   # book_path
+def _is_archived(book: dict) -> bool:
+    return bool(book.get('is_deleted') or book.get('is_excluded') or book.get('is_missing'))
 
-    def __init__(self, book: dict, assets_dir: str, placeholder_color: str = "#888888", parent=None):
+
+class _CoverCanvas(QWidget):
+    """All the covers of a tag, drawn by one widget; only the rows on screen cost anything.
+
+    It replaced a widget per book (2027-01-01): a tag of 200 books took 0.9 s to open, and its
+    hidden widgets made every later theme change slower.
+
+    **Its own copies.** Each cover drawn is kept here at 47 px, so one dropped from COVERS at the
+    memory limit stays on screen. They last until the tag is loaded again, which is how a changed
+    cover shows; until its new copy is there the old one is drawn, not the placeholder."""
+
+    pressed = Signal(int, object)   # index of the book, mouse button
+
+    def __init__(self, placeholder_color: str, parent=None):
         super().__init__(parent)
-        self._path = book['path']
-        self._is_archived = (book.get('is_deleted', 0) or book.get('is_excluded', 0) or book.get('is_missing', 0))
-        self.setFixedSize(47, 47)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setToolTip(book.get('title', ''))
+        self.books: list[dict] = []
+        self.ring_index: int | None = None      # the keyboard cursor
+        self.ring_color = QColor("#ffffff")
+        self._locked = False
+        self._placeholder_color = placeholder_color
+        self._placeholder: QPixmap | None = None
+        self._copies: dict = {}     # {(book_id, archived): 47px QPixmap, None = has no cover}
+        self._previous: dict = {}   # the copies from before the last load of the tag
+        # {token: key}. The worker hands the token back instead of a book id, so that a picture
+        # asked for before the tag was loaded again can't be taken for the new one.
+        self._loading: dict = {}
+        self._last_token = 0
+        self.setMouseTracking(True)
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(0)
+    # ── Contents ─────────────────────────────────────────────────────────────
 
-        self._cover = QLabel()
-        self._cover.setFixedSize(47, 47)
-        self._cover.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._cover.setScaledContents(False)
+    @staticmethod
+    def _key(book: dict):
+        return book.get('book_id'), _is_archived(book)
 
-        pm = _render_svg_placeholder_bordered(placeholder_color, 35, 47, 47, offset_y=1)
-        self._cover.setPixmap(pm)
+    def set_books(self, books: list[dict]) -> None:
+        keys = {self._key(b) for b in books}
+        self._previous = {k: pm for k, pm in {**self._previous, **self._copies}.items()
+                          if pm is not None and k in keys}
+        self._copies = {}
+        self._loading = {}
+        self.books = list(books)
+        self._contents_changed()
 
-        self._assets_dir = assets_dir
-        cover_path = book.get('cover_path')
-        active_cover_path = book.get('active_cover_path')
-        load_path = active_cover_path or cover_path
-        if load_path and os.path.exists(load_path):
-            book_id = book.get('book_id')
-            cached = COVERS.any_size(book_id)
-            if cached:
-                self._apply_cover(cached)
-            else:
-                worker = CoverLoaderWorker(
-                    type('_TT', (), {'path': book['path'], 'cover_path': cover_path, 'id': book_id})(),
-                    active_cover_path=active_cover_path,
-                )
-                worker.signals.cover_loaded.connect(
-                    self._on_cover_loaded, Qt.ConnectionType.QueuedConnection
-                )
-                QThreadPool.globalInstance().start(worker)
+    def remove(self, index: int) -> None:
+        del self.books[index]
+        self._contents_changed()
 
-        layout.addWidget(self._cover)
+    def _contents_changed(self) -> None:
+        rows = -(-len(self.books) // _TAG_GRID_COLS)
+        self.setMinimumHeight(max(0, rows * _TAG_GRID_ROW_PITCH - (_TAG_GRID_ROW_PITCH - _TAG_GRID_CELL)))
+        self.sync_cursor()
+        self.update()
 
-        # Keyboard-cursor indicator (2026-09-08) — a SIBLING overlay, not a paintEvent
-        # override on this widget or on _cover: Qt paints a parent's own paintEvent
-        # BEFORE its children, never after, so a border drawn in _TagBookThumb's own
-        # paintEvent would be painted first and then covered by _cover's pixmap —
-        # invisible regardless of z-order calls. A separate, raised, mouse-transparent
-        # widget sized to match is the only way to guarantee the border paints on TOP
-        # of the cover/placeholder, real or not — same rect the placeholder's own
-        # border already occupies (_render_svg_placeholder_bordered's
-        # pm.rect().adjusted(0,0,-1,-1)), by design: "a hollow square with 1px border
-        # ... to exactly overlap and cover the placeholder's outline."
-        self._focus_ring = _ThumbFocusRing(self)
-        self._focus_ring.setGeometry(0, 0, 47, 47)
-        self._focus_ring.hide()
+    def set_placeholder_color(self, color: str) -> None:
+        if color != self._placeholder_color:
+            self._placeholder_color = color
+            self._placeholder = None
+            self.update()
 
-    def set_keyboard_focused(self, focused: bool, color: str | None = None) -> None:
-        """Show/hide the keyboard-cursor border overlay. `color` is only read when
-        `focused` is True (typically the panel's live theme accent)."""
-        if color is not None:
-            self._focus_ring.set_color(color)
-        self._focus_ring.setVisible(focused)
-        if focused:
-            self._focus_ring.raise_()
+    def set_ring(self, index: int | None) -> None:
+        if index != self.ring_index:
+            self.ring_index = index
+            self.update()
 
-    def _on_cover_loaded(self, book_id, image):
-        if image.isNull():
-            return
-        self._apply_cover(QPixmap.fromImage(image))
+    def set_ring_color(self, color: str) -> None:
+        self.ring_color = QColor(color)
+        self.update()
 
-    def _apply_cover(self, pixmap):
-        if self._is_archived:
-            pixmap = to_grayscale(pixmap)
-        scaled = pixmap.scaled(47, 47, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation)
-        x = (scaled.width() - 47) // 2
-        y = (scaled.height() - 47) // 2
-        self._cover.setPixmap(scaled.copy(x, y, 47, 47))
+    def set_locked(self, locked: bool) -> None:
+        self._locked = locked
+        self.sync_cursor()
+
+    # ── Where things are ─────────────────────────────────────────────────────
+
+    def index_at(self, pos) -> int | None:
+        """The book whose cover is at `pos`, or None in a gap or the empty space."""
+        x, y = pos.x(), pos.y()
+        if x < 0 or y < 0:
+            return None
+        row, in_row = divmod(y, _TAG_GRID_ROW_PITCH)
+        col, in_col = divmod(x, _TAG_GRID_ROW_PITCH)
+        if col >= _TAG_GRID_COLS or in_row >= _TAG_GRID_CELL or in_col >= _TAG_GRID_CELL:
+            return None
+        index = row * _TAG_GRID_COLS + col
+        return index if index < len(self.books) else None
+
+    @staticmethod
+    def rect_of(index: int) -> QRect:
+        row, col = divmod(index, _TAG_GRID_COLS)
+        return QRect(col * _TAG_GRID_ROW_PITCH, row * _TAG_GRID_ROW_PITCH, _TAG_GRID_CELL, _TAG_GRID_CELL)
+
+    def tooltip_at(self, pos):
+        """(what is there, its text) for ui/app_tooltip.py, or None."""
+        index = self.index_at(pos)
+        if index is None:
+            return None
+        book = self.books[index]
+        return (book['path'], book['title']) if book.get('title') else None
+
+    # ── Mouse ────────────────────────────────────────────────────────────────
+
+    def sync_cursor(self, pos=None) -> None:
+        """A hand over a cover that a click would act on, else the arrow. Without `pos` it looks
+        where the pointer is, for when the covers changed or moved under a still mouse."""
+        if pos is None:
+            pos = self.mapFromGlobal(QCursor.pos())
+        hand = not self._locked and self.index_at(pos) is not None
+        shape = Qt.CursorShape.PointingHandCursor if hand else Qt.CursorShape.ArrowCursor
+        if self.cursor().shape() != shape:
+            self.setCursor(shape)
+
+    def moveEvent(self, event):         # scrolled
+        super().moveEvent(event)
+        self.sync_cursor()
+
+    def enterEvent(self, event):
+        super().enterEvent(event)
+        self.sync_cursor(event.position().toPoint())
+
+    def mouseMoveEvent(self, event):
+        self.sync_cursor(event.position().toPoint())
+        super().mouseMoveEvent(event)
 
     def mousePressEvent(self, event):
-        if event.button() == Qt.MouseButton.RightButton:
-            self.detail_requested.emit(self._path)
+        index = self.index_at(event.position().toPoint())
+        if index is None:
+            event.ignore()      # on to the panel, which closes the color picker and the like
             return
-        if event.button() == Qt.MouseButton.LeftButton:
-            w = self.parent()
-            while w and not isinstance(w, _TagBookGrid):
-                w = w.parent()
-            if isinstance(w, _TagBookGrid) and w._locked:
-                w.parent_remove(self._path)
-                return
-            self.remove_requested.emit(self._path)
+        self.pressed.emit(index, event.button())
+
+    # ── Drawing ──────────────────────────────────────────────────────────────
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        area = event.rect()
+        first = max(0, area.top() // _TAG_GRID_ROW_PITCH) * _TAG_GRID_COLS
+        last = min(len(self.books), (area.bottom() // _TAG_GRID_ROW_PITCH + 1) * _TAG_GRID_COLS)
+        for index in range(first, last):
+            rect = self.rect_of(index)
+            if rect.intersects(area):
+                painter.drawPixmap(rect.topLeft(), self._picture(self.books[index]))
+                if index == self.ring_index:
+                    self._draw_ring(painter, rect)
+        painter.end()
+
+    def _draw_ring(self, painter, r: QRect) -> None:
+        # Four filled bands, not a stroked rect: a 2px stroke left out corner pixels. Over the
+        # placeholder's own 1px border on purpose; 1px read as part of it.
+        t, color = 2, self.ring_color
+        painter.fillRect(r.x(), r.y(), r.width(), t, color)
+        painter.fillRect(r.x(), r.y() + r.height() - t, r.width(), t, color)
+        painter.fillRect(r.x(), r.y(), t, r.height(), color)
+        painter.fillRect(r.x() + r.width() - t, r.y(), t, r.height(), color)
+
+    def _picture(self, book: dict) -> QPixmap:
+        key = self._key(book)
+        if key not in self._copies:
+            path = book.get('active_cover_path') or book.get('cover_path')
+            if not path or not os.path.exists(path):
+                self._copies[key] = None
+            elif cover := COVERS.any_size(key[0]):
+                self._copies[key] = self._small(cover, key[1])
+            else:
+                self._load(book, key)
+                if key in self._previous:
+                    return self._previous[key]
+        picture = self._copies.get(key)
+        if picture is not None:
+            return picture
+        if self._placeholder is None:
+            self._placeholder = _render_svg_placeholder_bordered(
+                self._placeholder_color, 35, _TAG_GRID_CELL, _TAG_GRID_CELL, offset_y=1)
+        return self._placeholder
+
+    @staticmethod
+    def _small(pixmap: QPixmap, archived: bool) -> QPixmap:
+        size = _TAG_GRID_CELL
+        if archived:
+            pixmap = to_grayscale(pixmap)
+        scaled = pixmap.scaled(size, size, Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                               Qt.TransformationMode.SmoothTransformation)
+        return scaled.copy((scaled.width() - size) // 2, (scaled.height() - size) // 2, size, size)
+
+    def _load(self, book: dict, key) -> None:
+        if key in self._loading.values():
+            return
+        self._last_token += 1
+        self._loading[self._last_token] = key
+        worker = CoverLoaderWorker(
+            type('_TT', (), {'path': book['path'], 'cover_path': book.get('cover_path'),
+                             'id': self._last_token})(),
+            active_cover_path=book.get('active_cover_path'),
+        )
+        worker.signals.cover_loaded.connect(self._on_cover_loaded, Qt.ConnectionType.QueuedConnection)
+        QThreadPool.globalInstance().start(worker)
+
+    def _on_cover_loaded(self, token, image):
+        key = self._loading.pop(token, None)
+        if key is None:
+            return
+        self._copies[key] = None if image.isNull() else self._small(QPixmap.fromImage(image), key[1])
+        self.update()
 
 
 class _TagBookGrid(QScrollArea):
     """Scrollable grid of book thumbnails for a tag."""
 
-    def __init__(self, assets_dir: str, placeholder_color: str = "#888888", parent=None):
+    def __init__(self, placeholder_color: str = "#888888", parent=None):
         super().__init__(parent)
-        self._assets_dir = assets_dir
-        self._placeholder_color = placeholder_color
         self.setWidgetResizable(True)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -323,27 +389,16 @@ class _TagBookGrid(QScrollArea):
         # grids' own convention of never assuming a Qt default silently holds.
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
-        self._container = QWidget()
-        self._container.setStyleSheet("background: transparent;")
-        self._grid = QGridLayout(self._container)
-        self._grid.setContentsMargins(0, 0, 0, 0)
-        self._grid.setSpacing(3)
+        self._container = _CoverCanvas(placeholder_color)
+        self._container.pressed.connect(self._on_pressed)
         self.setWidget(self._container)
+        self._container.setAutoFillBackground(False)    # setWidget turns it on; the panel shows through
 
-        self._books: list[dict] = []
-        self._thumbs: dict[str, _TagBookThumb] = {}
-        self._cols = 5
         self._locked: bool = False
-        self._grid.setColumnStretch(self._cols, 1)
-        # Keyboard cursor — (row, col) into the REAL thumbnail grid, i.e.
-        # `self._cols` columns, never grid.columnCount() (which is _cols + 1,
-        # counting the trailing stretch column above — a real gotcha here that
-        # doesn't apply to Speed/Sleep/Sprint's grids, which have no such
-        # column). None means no keyboard cursor active, matching the
-        # "no memory across a rebuild/exit" convention every other kbdnav
-        # region on this branch already follows.
+        # Keyboard cursor, (row, col). None means no keyboard cursor active,
+        # matching the "no memory across an exit" convention every other
+        # kbdnav region follows.
         self._kbdnav_pos: tuple[int, int] | None = None
-        self._kbdnav_color = "#ffffff"
 
         # Right-click-to-jump (ui/scrollbar_jump.py) lands on a pixel-exact
         # position by default — would clip a thumbnail row here, same reason
@@ -357,165 +412,119 @@ class _TagBookGrid(QScrollArea):
             lambda v: (v // _TAG_GRID_ROW_PITCH) * _TAG_GRID_ROW_PITCH
         )
 
+    @property
+    def books(self) -> list[dict]:
+        """The tag's books, in the order shown."""
+        return self._container.books
+
     def set_placeholder_color(self, color: str):
-        if self._placeholder_color != color:
-            self._placeholder_color = color
-            if self._books:
-                self._rebuild()
+        self._container.set_placeholder_color(color)
 
     def set_books(self, books: list[dict]):
-        self._books = list(books)
-        self._rebuild()
+        self._container.set_books(books)
+        self._fit_contents()
+        self._clamp_kbdnav_pos()
 
-    def _rebuild(self):
-        # Clear existing
-        for r in range(self._grid.rowCount()):
-            self._grid.setRowStretch(r, 0)
+    def _fit_contents(self) -> None:
+        """Measure the covers again, so that the scrolling ends where they end. Qt does this by
+        itself only while they are on screen, and a tag's covers are set before its page shows: a
+        small tag kept the height and the scrolled place of a big one, and opened blank."""
+        self.setWidgetResizable(True)   # measures at once, also when it was on already
 
-        while self._grid.count():
-            item = self._grid.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
-        self._thumbs.clear()
-
-        for i, book in enumerate(self._books):
-            thumb = _TagBookThumb(book, self._assets_dir, self._placeholder_color)
-            thumb.remove_requested.connect(self._on_remove)
-            thumb.detail_requested.connect(self.parent_detail)
-            self._grid.addWidget(thumb, i // self._cols, i % self._cols)
-            self._thumbs[book['path']] = thumb
-
-        # Push content to the top
-        self._grid.setRowStretch(self._grid.rowCount(), 1)
-
-        # Every thumbnail was just deleted and recreated — a keyboard cursor from
-        # before this rebuild points at a widget that no longer exists. Re-derive
-        # (clamped to the new, possibly-shorter book count) and reapply the visual
-        # to the corresponding NEW widget at the same (row, col), rather than
-        # dropping the cursor outright — a book removal via Enter/Space should
-        # leave the cursor sensibly positioned for the next removal, not force a
-        # fresh Down/Up before the grid is navigable again.
+    def _clamp_kbdnav_pos(self) -> None:
+        """After the books changed: the keyboard cursor stays where it is, or moves to the
+        closest cover left. A book removed with Enter must not take the cursor with it."""
         if self._kbdnav_pos is not None:
             row, col = self._kbdnav_pos
-            n = len(self._books)
-            if n == 0:
+            rows, _ = self.kbdnav_grid_shape()
+            if rows == 0:
                 self._kbdnav_pos = None
             else:
-                last_row = (n - 1) // self._cols
-                row = min(row, last_row)
-                cols_in_row = min(self._cols, n - row * self._cols)
-                col = min(col, cols_in_row - 1)
-                self._kbdnav_pos = (row, col)
-                self._apply_kbdnav_visual()
+                row = min(row, rows - 1)
+                self._kbdnav_pos = (row, min(col, self.kbdnav_row_length(row) - 1))
+        self._apply_kbdnav_visual()
 
     def _apply_kbdnav_visual(self) -> None:
-        """Show the focus ring on exactly the thumbnail at self._kbdnav_pos (or
-        none showing if that's None) — the single place that touches
-        set_keyboard_focused, so cursor state and visual state can never drift
-        apart across a rebuild/move."""
-        for r in range(self._grid.rowCount()):
-            for c in range(self._cols):
-                item = self._grid.itemAtPosition(r, c)
-                w = item.widget() if item is not None else None
-                if isinstance(w, _TagBookThumb):
-                    w.set_keyboard_focused((r, c) == self._kbdnav_pos, self._kbdnav_color)
+        self._container.set_ring(self._kbdnav_index())
+
+    def _kbdnav_index(self) -> int | None:
+        if self._kbdnav_pos is None:
+            return None
+        row, col = self._kbdnav_pos
+        index = row * _TAG_GRID_COLS + col
+        return index if index < len(self.books) else None
 
     def set_kbdnav_color(self, color_hex: str) -> None:
-        self._kbdnav_color = color_hex
-        if self._kbdnav_pos is not None:
-            self._apply_kbdnav_visual()
+        self._container.set_ring_color(color_hex)
 
     def kbdnav_pos(self):
         return self._kbdnav_pos
 
-    def pos_of(self, thumb: "_TagBookThumb") -> tuple[int, int] | None:
-        """(row, col) of `thumb` in the real grid, or None if it isn't currently placed
-        (e.g. already removed from a stale reference). Used by TagManagerWidget's mouse-
-        hover handling to convert a GridHoverTracker hit (a widget) into the same
-        (row, col) coordinate _kbdnav_pos already uses, so a keyboard press right after a
-        mouse hover continues from wherever the mouse was — one shared position, same
-        principle as the tag list's ScrollHoverTracker.hovered_row -> _kbdnav_row_index
-        pickup."""
-        idx = self._grid.indexOf(thumb)
-        if idx < 0:
+    def pos_of(self, index: int | None) -> tuple[int, int] | None:
+        """(row, col) of the book at `index`, or None if there is no such book (any more).
+        Turns what GridHoverTracker reports into a keyboard position, so that the first arrow
+        press after a hover starts from the cover under the mouse."""
+        if index is None or not 0 <= index < len(self.books):
             return None
-        row, col, _, _ = self._grid.getItemPosition(idx)
-        return (row, col)
+        return divmod(index, _TAG_GRID_COLS)
 
     def set_kbdnav_pos(self, pos: tuple[int, int] | None) -> None:
-        # notify_kbdnav_pos_changed FIRST, _apply_kbdnav_visual LAST — load-bearing order
-        # (found live 2026-09-15). notify_kbdnav_pos_changed suspends GridHoverTracker,
-        # which clears ITS OWN idea of "hovered" and fires on_hover_changed(old_hover,
-        # None) up to TagManagerWidget — a real, needed signal (the mouse-hover ring on
-        # whatever was previously hovered must come down), but it is NOT the same cell
-        # this call is about to put the KEYBOARD ring on. Applying the visual before
-        # suspending had the keyboard's own fresh set_keyboard_focused(True) immediately
-        # undone by the suspend-triggered set_keyboard_focused(False) one line later,
-        # since both target the same widget when the keyboard seeds its cursor from
-        # wherever the mouse was already hovering (_handle_thumb_grid_keys' hover-pickup)
-        # — every OTHER keyboard move (mouse hovering nothing, or a different cell) never
-        # hit this because the two calls then target different widgets. Symptom: seeding
-        # from hover was a silent no-op on the very FIRST press, and the ring only
-        # appeared on the SECOND press once the pos actually changed and _apply_kbdnav_
-        # visual's own un-then-re-apply masked the ordering bug. Now the suspend-driven
-        # clear always lands before the real visual apply, so the apply is always the
-        # last word regardless of whether the two calls happen to target the same cell.
         self._kbdnav_pos = pos
         self.notify_kbdnav_pos_changed(pos is not None)
         self._apply_kbdnav_visual()
-        if pos is not None:
-            item = self._grid.itemAtPosition(*pos)
-            w = item.widget() if item is not None else None
-            if w is not None:
-                self.ensureWidgetVisible(w, 0, 0)
+        index = self._kbdnav_index()
+        if index is not None:
+            self._scroll_into_view(self._container.rect_of(index))
+
+    def _scroll_into_view(self, rect: QRect) -> None:
+        """As far as needed and no further, like QScrollArea.ensureWidgetVisible(w, 0, 0)."""
+        bar = self.verticalScrollBar()
+        bottom = rect.y() + rect.height()
+        if bottom > bar.value() + self.viewport().height():
+            bar.setValue(bottom - self.viewport().height())
+        elif rect.y() < bar.value():
+            bar.setValue(rect.y())
 
     def notify_kbdnav_pos_changed(self, active: bool) -> None:
         pass
 
     def kbdnav_grid_shape(self) -> tuple[int, int]:
-        """(row_count, cols) for the REAL thumbnail grid — cols is always
-        self._cols, never self._grid.columnCount() (see __init__'s comment on
-        the trailing stretch column). The last row may be short."""
-        n = len(self._books)
-        if n == 0:
-            return (0, self._cols)
-        return ((n - 1) // self._cols + 1, self._cols)
+        """(row count, columns). The last row may be short."""
+        return -(-len(self.books) // _TAG_GRID_COLS), _TAG_GRID_COLS
 
     def kbdnav_row_length(self, row: int) -> int:
-        n = len(self._books)
-        return max(0, min(self._cols, n - row * self._cols))
+        return max(0, min(_TAG_GRID_COLS, len(self.books) - row * _TAG_GRID_COLS))
 
     def kbdnav_current_path(self) -> str | None:
-        if self._kbdnav_pos is None:
-            return None
-        item = self._grid.itemAtPosition(*self._kbdnav_pos)
-        w = item.widget() if item is not None else None
-        return w._path if isinstance(w, _TagBookThumb) else None
+        index = self._kbdnav_index()
+        return None if index is None else self.books[index]['path']
 
     def set_locked(self, locked: bool):
         self._locked = locked
-        cursor = Qt.CursorShape.ArrowCursor if locked else Qt.CursorShape.PointingHandCursor
-        for thumb in self._thumbs.values():
-            thumb.setCursor(cursor)
+        self._container.set_locked(locked)
+
+    def _on_pressed(self, index: int, button) -> None:
+        path = self.books[index]['path']
+        if button == Qt.MouseButton.RightButton:
+            self.parent_detail(path)
+        elif button == Qt.MouseButton.LeftButton:
+            self._on_remove(path)
 
     def _on_remove(self, path: str):
-        if self._locked:
-            self.parent_remove(path)
-            return
-        if path in self._thumbs:
-            thumb = self._thumbs.pop(path)
-            thumb.deleteLater()
-            self._books = [b for b in self._books if b['path'] != path]
-            self._rebuild()
-
-        # Signal upward — parent will handle DB removal
+        if not self._locked:
+            index = next((i for i, b in enumerate(self.books) if b['path'] == path), None)
+            if index is not None:
+                self._container.remove(index)
+                self._fit_contents()
+                self._clamp_kbdnav_pos()
+        # Signal upward — the parent removes it from the DB, or cancels what locked the grid
         self.parent_remove(path)
 
     def parent_remove(self, path: str):
         pass
 
     def wheelEvent(self, event):
-        # Every thumbnail row sits on a fixed, uniform _TAG_GRID_ROW_PITCH
+        # Every row of covers sits on a fixed, uniform _TAG_GRID_ROW_PITCH
         # stride, so the scrollbar should always rest on a multiple of it —
         # but Qt's native wheel handling (this method does NOT override the
         # per-notch amount/direction — super() runs it unchanged) only ever
@@ -575,6 +584,7 @@ class TagManagerWidget(QWidget):
         self.setObjectName("tags_panel")
         self.setAttribute(Qt.WA_StyledBackground, True)
         self._current_tag: str | None = None
+        self._last_opened_tag: str | None = None
         self._tag_name_original: str = ""
         self._confirming_delete: bool = False
         # Keyboard cursor for the tag LIST (added 2026-09-08) — an index into
@@ -609,13 +619,6 @@ class TagManagerWidget(QWidget):
         self._tag_name_edit.customContextMenuRequested.connect(
             lambda pos: self._ctx_menu.show_for(self._tag_name_edit, self._tag_name_edit.mapToGlobal(pos))
         )
-
-    def _inject_active_covers(self, books: list[dict]) -> list[dict]:
-        for book in books:
-            bp = book.get('path')
-            if bp:
-                book['active_cover_path'] = self.db.get_active_cover_path(bp)
-        return books
 
     def _build_ui(self):
         self._stack_layout = QVBoxLayout(self)
@@ -887,22 +890,21 @@ class TagManagerWidget(QWidget):
         panel_layout.addWidget(self._book_count_label)
         panel_layout.addSpacing(6)
 
-        self._book_grid = _TagBookGrid(self._assets_dir, self._placeholder_color_tags)
+        self._book_grid = _TagBookGrid(self._placeholder_color_tags)
         self._book_grid.parent_remove = self._on_grid_remove
         self._book_grid.parent_detail = lambda path: self.detail_requested.emit(path)
         self._book_grid.notify_kbdnav_pos_changed = self._on_thumb_kbdnav_pos_changed
         panel_layout.addWidget(self._book_grid)
         # Mouse-position tracking for the keyboard cursor's hover-pickup (2026-09-15) —
         # NOT a visual: explicit design call, no separate mouse-hover highlight on
-        # thumbnails at all (only the keyboard cursor's own ring, via
-        # set_keyboard_focused, ever shows). GridHoverTracker.hovered_cell is read
+        # thumbnails at all (only the keyboard cursor's own ring ever shows). GridHoverTracker.hovered_cell is read
         # silently by _handle_thumb_grid_keys when seeding a fresh keyboard cursor — see
         # that method's own hover-pickup comment — so this exists purely to answer
         # "which thumbnail is the mouse over right now" for that one purpose, with no
         # on_hover_changed callback and therefore nothing painted from hover alone.
         self._thumb_hover = GridHoverTracker(
             self._book_grid, self._book_grid._container,
-            is_cell=lambda w: isinstance(w, _TagBookThumb),
+            cell_at=self._book_grid._container.index_at,
             parent=self,
             on_mouse_reclaim=self._on_mouse_reclaimed_thumb_grid,
         )
@@ -1496,8 +1498,7 @@ class TagManagerWidget(QWidget):
                 # shape as _handle_tag_list_keys' own ScrollHoverTracker.hovered_row
                 # pickup. Falls back to (0, 0) exactly as before when nothing is
                 # hovered (mouse elsewhere, or the panel just opened).
-                hovered = self._thumb_hover.hovered_cell
-                seed = self._book_grid.pos_of(hovered) if hovered is not None else None
+                seed = self._book_grid.pos_of(self._thumb_hover.hovered_cell)
                 self._book_grid.set_kbdnav_pos(seed if seed is not None else (0, 0))
                 return True
             return False
@@ -1526,9 +1527,9 @@ class TagManagerWidget(QWidget):
                 else:
                     # left-click equivalent — routed through _TagBookGrid's own
                     # _on_remove (NOT _on_grid_remove directly), same path a real
-                    # mouse click takes via _TagBookThumb.mousePressEvent's
-                    # remove_requested signal. _on_remove is what keeps the
-                    # grid's own self._books/_rebuild() in sync with the removal
+                    # mouse click takes via _CoverCanvas.pressed.
+                    # _on_remove is what keeps the
+                    # grid's own books in sync with the removal
                     # — calling _on_grid_remove (parent_remove) alone, as an
                     # earlier version of this did, updated the DB and the book-
                     # count label but left the grid showing the stale (pre-
@@ -1704,7 +1705,9 @@ class TagManagerWidget(QWidget):
         self._detail_dot.style().polish(self._detail_dot)
 
     def _open_tag(self, tag: str):
-        self._current_tag = tag
+        # Loading the open tag again, or going back to the last one, keeps the scrolled place.
+        another = tag not in (self._current_tag, self._last_opened_tag)
+        self._current_tag = self._last_opened_tag = tag
         self._tag_name_original = tag
         self._confirming_delete = False
         self._show_reserved("none")
@@ -1718,11 +1721,13 @@ class TagManagerWidget(QWidget):
         color_key = self.db.get_tag_color(tag)
         self._update_detail_dot(color_key)
 
-        books = self._inject_active_covers(self.db.get_books_by_tag(tag))
+        books = self.db.get_books_by_tag(tag)
         self._book_count_label.setText(
             f"{len(books)} book{'s' if len(books) != 1 else ''}"
         )
         self._book_grid.set_books(books)
+        if another:
+            self._book_grid.verticalScrollBar().setValue(0)
         # Force an immediate re-check against the BRAND-NEW thumbnails just built above
         # — same reasoning as ScrollHoverTracker.resync's own docstring (and the tag
         # list's identical fix, above): a cursor already resting inside a freshly-built
@@ -1753,7 +1758,7 @@ class TagManagerWidget(QWidget):
         # showing from a PRIOR session still visible, since only
         # _clear_color_kbdnav actually calls ring.hide() on it. The dot ring
         # widgets are built once in _build_ui and never recreated (unlike the
-        # thumbnail grid's rings, which are fresh every _rebuild()), so a ring
+        # thumbnail grid's ring, which is drawn from its position), so a ring
         # left shown here survives indefinitely — reported live as "closed the
         # panel, changed the theme, came back and the ring from earlier is
         # still lingering... did it again, a third one appeared" (each
@@ -1899,7 +1904,6 @@ class TagManagerWidget(QWidget):
                 return True
 
         if event.type() == QEvent.Type.MouseButtonPress:
-            from PySide6.QtCore import QRect
             gpos = event.globalPosition().toPoint()
 
             def hits(w):

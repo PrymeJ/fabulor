@@ -143,8 +143,8 @@ All mode detection happens in `_resolve_playlist()` (run async on a `QThreadPool
 - **Rename** — typing flips the single `_action_btn` to save mode; Enter/click → `db.rename_tag`; success shows a check for 2000 ms; name-taken shows a red save icon (`save_error`); Escape/click-outside reverts.
 - **Delete** — trash → reserved row shows a "Confirm to delete the tag" confirm (7s), grid locked; confirm → `db.delete_tag`.
 - **Color** — clicking the dot shows a 9-swatch + neutral picker (`db.set_tag_color`); mutually exclusive with delete-confirm.
-- **Remove book from tag** — left-click a `_TagBookThumb` → `db.remove_book_tag` (deletes the tag if it was the last book); right-click → `detail_requested`.
-- `TAG_COLORS`: 9 named (coral/peach/lemon/lime/mint/sky/lavender/rose/white) + neutral. `MAX_TAG_LENGTH = 20`. Per-book limit 5, global 50 unique (enforced in `db.add_book_tag`). `_TagBookGrid` 5 columns; `set_locked` routes clicks through the parent. Completer popup styled by `_style_completer_popup` on each keystroke + theme change.
+- **Remove book from tag** — left-click a cover → `db.remove_book_tag` (deletes the tag if it was the last book); right-click → `detail_requested`.
+- `TAG_COLORS`: 9 named (coral/peach/lemon/lime/mint/sky/lavender/rose/white) + neutral. `MAX_TAG_LENGTH = 20`. Per-book limit 5, global 50 unique (enforced in `db.add_book_tag`). **Book grid** (2027-01-01): `_TagBookGrid`, a scroll area around one `_CoverCanvas` that draws the covers of the rows on screen, 5 columns at a 50 px pitch; it keeps its own 47 px copies until the tag is loaded again, and works out clicks, pointer and tooltips from the position. One widget whatever the count: never go back to a widget per book. `set_locked` routes clicks through the parent. Completer popup styled by `_style_completer_popup` on each keystroke + theme change.
 
 ### Theme System (`theme_manager.py`)
 

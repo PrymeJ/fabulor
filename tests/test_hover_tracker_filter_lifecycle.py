@@ -47,7 +47,7 @@ def _make_grid_tracker(qapp):
     scroll = QScrollArea()
     container = QWidget()
     scroll.setWidget(container)
-    tracker = GridHoverTracker(scroll, container, is_cell=lambda w: False)
+    tracker = GridHoverTracker(scroll, container, cell_at=lambda pos: None)
     return tracker
 
 

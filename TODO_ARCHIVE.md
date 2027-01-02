@@ -5,6 +5,14 @@ list scannable. Kept, not deleted, per the project's normal practice of not thro
 that isn't fully duplicated in NOTES.md/SESSION.md/a commit message. Order is the same relative
 order these entries had in TODO.md before the split (2026-07-30).
 
+- [2027-01-01, DONE 2027-01-01] **Opening a tag with 200 books freezes the window.** Built on `feat/drawn-tag-grid`: one widget draws the covers
+  (SESSION.md, 2027-01-01 Session 10). The entry as it stood:
+
+  - **[2027-01-01] Opening a tag with 200 books freezes the window for about a second.** 0.94 to 0.96 s on three tries off screen on a
+    copy of the real library, every cover already in memory: 0.56 to 0.84 s to build the thumbnails (`_TagBookThumb`, a widget and a label each) and
+    0.12 to 0.39 s for the first layout and drawing. So it isn't the covers. Not looked into further. Ideas: build only the rows on
+    screen first, or draw the grid with a model and a delegate as Stats does. Kept out of the cover limit's branch (Pryme, 2027-01-01).
+
 - [2027-01-01, DONE 2027-01-01] **Covers are never dropped from memory.** Built on `feat/cover-memory-limit`: an eighth of the computer's memory, nothing dropped below it
   (`review/Report_270101_cover_memory.md`). The entry as it stood:
 
