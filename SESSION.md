@@ -27,7 +27,7 @@ Real window, off screen, made-up library, in ms:
 - **Then compared with the panel from before both tag branches** (`acfb04c`): the same random keys, letters, clicks, hovers, wheel turns, reopenings and outside changes on both, everything shown
   compared after each step. It found one more loss: after opening a tag by key and moving the mouse there, the row under the mouse wasn't lit on the way back (`ScrollHoverTracker.resync`
   now looks whether the mouse moved). After that 15 new walks, 3,765 steps, were the same. It also finds the lost letter jump. Different and kept (confirmed in review): the list keeps its scroll position after a
-  theme change, where `main` went to the top, another tag opens at its top, and the arrows start from the cover really under the mouse. Not covered: drags, double clicks, looks.
+  theme change or a new tag, where `main` went to the top, another tag opens at its top, and the arrows start from the cover really under the mouse. Not covered: drags, double clicks, looks.
 - **Found in review, fixed:** hover a row, close with Escape, remove that tag from all its books, open Tags: `_TagRow already deleted`, and the panel stayed off screen, counted as open.
   `prepare_to_show` destroyed the row while `_row_hover` still remembered it. `_sync_rows`, the only place that destroys rows, now takes the highlight off first. Pinned through the real opening.
 - **The hover color of a tag's name is back, for 14 themes** (passed live). `_TagRow` passes its `hovered` on to the
@@ -36,6 +36,8 @@ Real window, off screen, made-up library, in ms:
 - **No more blink between rows** (passed live). The highlight went off in the 5px gaps as the mouse moved down the list. Each gap is now split between its two rows for hovering
   (`ScrollHoverTracker._row_at`), so the highlight goes straight from one to the next. A click in a gap opens the lit tag, and the pointer stays a hand (`_TagListContainer`). Pryme finds a click
   in a gap odd; passed live ("much better"). A row left slowly over the top or bottom of the list stayed lit: `_check_left`, a 100 ms timer that runs only while the mouse has a row lit, as for the theme swatches. Not chosen: a fading trail (more movement), and keeping the highlight on for a while (it has to guess where the mouse goes).
+- **Reviewed:** 46 behaviors compared with `main`, nothing lost. One differs because of the split gaps: after a tag's last book is removed, the mouse can stand in a gap of the list, and the
+  row below it lights.
 - **An older bug, found live by Pryme:** in a tag with exactly 8 rows of covers the wheel went to the end and never back up. The snap to the very end took any place within a row of it, and
   there that is every place. It now snaps to the end only on the way down; tags of 9 to 30 rows scroll exactly as before.
 - **Tests:** `tests/test_tag_list_rows.py`. Each change is compared, picture by picture, with a panel built new on the same database. 11 ways of breaking the code were all caught.
