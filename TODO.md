@@ -110,7 +110,7 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
   low panel opacity. Unconfirmed guess: `TransportBarBlurOverlay.force_refresh_now` replaces the
   blurred picture and repaints the chapter hint on it, but not hovered buttons.
 
-### Move the other six panels' backdrop grab to move-aside too (deferred by Pryme — regression risk)
+### The pointer flickers at row edges under the blur
 - **[2027-01-02] The pointer flickers between arrow and hand at the edge of a row when the mouse moves very slowly (blur on).** Found live by Pryme in Tags and in Stats
   Day/Week/Month; any panel with the blur can do it. Cosmetic: clicks use the exact position.
   - **Cause, reproduced in a small test window, not in the app:** on Wayland the mouse can sit between two pixels. A real move uses the exact position (0.4px above the row: arrow).
@@ -120,6 +120,7 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
     row, and would not show the hand when it really gets there.
   - **On its own branch,** checked live in every panel with the blur on.
 
+### Move the other six panels' backdrop grab to move-aside too (deferred by Pryme — regression risk)
 - [2026-10-20] `TransportBarBlurOverlay._grab_and_blur` now excludes Book Detail from its grab by
   moving it aside (`exclude_by_move`, `06407e3`) instead of hiding it — a hide runs the panel's real
   `hideEvent`. The other six panels (Settings/Speed/Sleep/Sprint/Stats/Tags via the transport-bar
