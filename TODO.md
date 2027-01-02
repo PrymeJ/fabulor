@@ -815,7 +815,6 @@ correctly — the contrast is what made these visible, so they are not regressio
 - Acceptable target per Pryme: does not have to be fully live, just not visibly stuck.
 
 ### Theme color/data
-- [2027-01-02] `tag_list_text_hover` for Gormenghast and Hear Me Roar
 - [2026-06-19] Remove theme inheritance from "The Color Purple"
 
 ### Diagnostics
@@ -1160,10 +1159,6 @@ isolation.
   measure it at some point to determine if it is responsive enough" — this needs a live-profiling
   pass to actually quantify current responsiveness before deciding whether it's a real regression
   worth chasing or was never as bad as the original report suggested; not scheduled yet.
-
-- **[2027-01-02] `tag_list_text_hover` for Gormenghast and Hear Me Roar.** The only two without a decision; until then the name keeps its color. Proposed: Gormenghast
-  `#E7B08D`; Hear Me Roar `#FEB0A9`, or `#FFBB00` from its own library titles.
-  17 more keep theirs on purpose (SESSION.md, 2027-01-02 Session 2).
 
 - **[2026-06-19] Remove theme inheritance from "The Color Purple."** Every theme currently resolves
   via `_resolve_theme()` as `THEMES["The Color Purple"].copy()` overlaid with the requested theme's

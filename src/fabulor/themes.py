@@ -1487,6 +1487,7 @@ THEMES = {
         "library_input_bg":              "#3A1818",
         "library_input_text":            "#F6B95E",
         "search_error_text":             "#FF56F1",
+        "tag_list_text_hover":           "#E7B08D",
         "session_history_row_one":       "#47342E",
         "session_history_row_two":       "#402D27",
         "longest_streak_cell":           "#52400B",

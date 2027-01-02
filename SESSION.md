@@ -13,10 +13,10 @@ Branches `fix/blur-pointer-flicker` and, on top of it, `feat/tag-hover-colors`; 
 - **Tests:** `tests/test_realapp_edge_pointer.py` finds the edges itself. Without the fix it reports all four panels.
 
 **The color of a tag's name in a lit row**
-- **29 more themes have one**, 43 in all, picked by Pryme from pictures. 13 of the first 14 were the theme's own `accent_light`, where it had real color, about 3:1 on the lit row and a clear
+- **30 more themes have one**, 44 in all, picked by Pryme from pictures. 13 of the first 14 were the theme's own `accent_light`, where it had real color, about 3:1 on the lit row and a clear
   difference from the name. So option A was that hue, moved only until it met the same numbers; B was another color of the theme.
-- **17 keep the name's color on purpose:** Darlington Hall, The Road, Rivendell, Blindsight, Highgarden, Melnibonéan, Miss Havisham, Plum Island, Pyke, Shai-Hulud, The Color Purple, The Eyrie,
-  Tigana, Turquoise Days, Urras, Waknuk, Winterfell. Gormenghast and Hear Me Roar are undecided (TODO.md).
+- **18 keep the name's color on purpose:** Darlington Hall, The Road, Rivendell, Blindsight, Hear Me Roar, Highgarden, Melnibonéan, Miss Havisham, Plum Island, Pyke, Shai-Hulud, The Color Purple, The Eyrie,
+  Tigana, Turquoise Days, Urras, Waknuk, Winterfell.
 - **If The Color Purple ever gets one**, add the key to `_NO_BASE_INHERIT_KEYS`, or every theme without it takes Purple's.
 - **The cover-based theme** works it out by the same rule (`cover_theme._lit_name_color`), in 0.7 ms. About 2% of 350 made-up covers have no fitting color, mostly turquoise ones; there the name
   keeps its color. Pinned by `tests/test_cover_theme_lit_name.py`.

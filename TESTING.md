@@ -19,7 +19,7 @@ For `perf/tags-panel-opening`. No commands needed. The very first opening after 
 
 ## Hover colors for tags (2027-01-02)
 
-For `feat/tag-hover-colors`. No commands needed.
+For `feat/tag-hover-colors`. No commands needed. Pryme checks these during the theme pass.
 
 - [ ] In a few of the themes you picked, sweep the mouse down the tag list. The lit name has the color from the pictures and is easy to read.
 - [ ] Cover art based theme, with two or three different covers: the same.

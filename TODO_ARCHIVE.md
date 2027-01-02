@@ -8,8 +8,8 @@ order these entries had in TODO.md before the split (2026-07-30).
 - **[2027-01-02] The pointer flickers at row edges under the blur.** Arrow and hand in turn when the mouse moved very slowly over the edge of a row (Tags, Stats
   Day/Week/Month, the text fields in Sleep and Sprint). **Done 2027-01-02** (`fix/blur-pointer-flicker`), passed live. SESSION.md, 2027-01-02 Session 2.
 
-- **[2027-01-02] `tag_list_text_hover` for the remaining 48 themes and the cover-based theme.** **Done 2027-01-02** (`feat/tag-hover-colors`) but for two themes, which are in
-  TODO.md. SESSION.md, 2027-01-02 Session 2.
+- **[2027-01-02] `tag_list_text_hover` for the remaining 48 themes and the cover-based theme.** **Done 2027-01-02** (`feat/tag-hover-colors`).
+  SESSION.md, 2027-01-02 Session 2.
 
 - **[2027-01-01] The Tags panel opens slower than the others, because of the number of tags.** Next, on its own branch (Pryme). With 50 tags it
   waits about 0.1 s before the slide and then stands still for about 0.2 s as it starts; with 5 tags both are nearly gone, and the number of books in
