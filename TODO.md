@@ -85,6 +85,11 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
   `skip_1_30_play_bar50_prev_next_undo` and `skip_4_397_pause_play_list2`: no slide-in of the banner was counted
   ("one slide-in"). In a full run on `feat/drawn-tag-grid`; then, with one other test run beside it, in 2 of 3 runs there
   and 1 of 3 on `main` (`ba6831c`). Both pass alone.
+- [2027-01-02] Full run in three parts on `ace78c5`, seven failures; all pass alone, the real-window ones on `main` too:
+  - `test_realapp_blank_clicks.py`, all four cases: the driver's 75 s limit ran out. Its setup takes about 160 s even alone.
+  - `test_realapp_carousel_blur.py::test_the_blur_stays_up_while_book_detail_closes`: 5 samples during the slide, more than 5 needed.
+  - `test_freshness.py::test_check_folder_kinds` and `::test_a_changed_folder_being_written_goes_to_the_recheck`: `LATER` is set to
+    10 minutes ahead when the file loads, so they fail when they run later than that. Likely cause, not proven. Fix: work it out inside each test.
 
 ### The test run can segfault with the test files in a certain order
 - [2026-12-29] Running these in this order crashes in `test_book_watch.py`'s `pump()`, on `main`

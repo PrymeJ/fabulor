@@ -1,6 +1,6 @@
 ## Session Summary — 2027-01-02 Session 1 — the Tags panel opens without a stall
 
-Branch `perf/tags-panel-opening`, not merged. Live checks: TESTING.md.
+Branch `perf/tags-panel-opening`, merged 2027-01-02 (`0a62d72`). Pryme passed all live checks (TESTING.md).
 
 With 50 tags the panel waited before its slide and then stood still as it started. All rows were deleted and built again at every opening, four widgets each, in a panel that was already
 shown, so Qt showed, styled and laid out 200 widgets in the slide's first frame. Now `_sync_rows` keeps the rows and changes only what differs from the database, and
