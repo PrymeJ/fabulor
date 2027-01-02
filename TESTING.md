@@ -1,20 +1,20 @@
-## A tag's covers drawn by one widget — 2027-01-01 Session 10
+## A tag's covers drawn by one widget — 2027-01-01 Session 10 — passed, Pryme, 2027-01-02
 
 For `feat/drawn-tag-grid`. No commands needed. Best with your biggest tag.
 
-- [ ] Open the tag. It opens at once, with every cover where it was before.
-- [ ] Move slowly from one cover to the next with a title showing. The title changes each time, and there is none between two covers.
-- [ ] The same with a book playing and the blur on.
-- [ ] The pointer is a hand over a cover, an arrow between and below them.
-- [ ] Click the tag's dot (colors showing), then click between two covers. The colors close and no book is removed. The same with the trash button's question.
-- [ ] With the colors showing, the pointer is an arrow over the covers too.
-- [ ] Left click removes a book, right click opens its details. A book removed from the library is gray.
-- [ ] Arrow keys start from the cover under the mouse, also right after scrolling with the wheel. Enter without a ring does nothing.
-- [ ] The wheel never leaves a row cut in half, except at the very end.
-- [ ] Change a book's cover in its details and go back. The new one shows.
-- [ ] Scroll a big tag to its end, go back, open one with few books. They show, and up to 35 books don't scroll.
-- [ ] Scroll a big tag, go back, open another big one. It starts at the top. Go back and open the same one again: it is where you left it.
-- [ ] Open a big tag, close the Tags panel, then change the theme in Settings. No longer wait than after a small tag.
+- [x] Open the tag. It opens at once, with every cover where it was before.
+- [x] Move slowly from one cover to the next with a title showing. The title changes each time, and there is none between two covers.
+- [x] The same with a book playing and the blur on.
+- [x] The pointer is a hand over a cover, an arrow between and below them.
+- [x] Click the tag's dot (colors showing), then click between two covers. The colors close and no book is removed. The same with the trash button's question.
+- [x] With the colors showing, the pointer is an arrow over the covers too.
+- [x] Left click removes a book, right click opens its details. A book removed from the library is gray.
+- [x] Arrow keys start from the cover under the mouse, also right after scrolling with the wheel. Enter without a ring does nothing.
+- [x] The wheel never leaves a row cut in half, except at the very end.
+- [x] Change a book's cover in its details and go back. The new one shows.
+- [x] Scroll a big tag to its end, go back, open one with few books. They show, and up to 35 books don't scroll.
+- [x] Scroll a big tag, go back, open another big one. It starts at the top. Go back and open the same one again: it is where you left it.
+- [x] Open a big tag, close the Tags panel, then change the theme in Settings. No longer wait than after a small tag.
 
 ## A limit on covers in memory, and the scrollbar click — 2027-01-01 Session 8 — passed, Pryme, 2027-01-01
 
