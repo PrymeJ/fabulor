@@ -1,21 +1,21 @@
-## The Tags panel opens without a stall — 2027-01-02 Session 1
+## The Tags panel opens without a stall — 2027-01-02 Session 1 — passed, Pryme, 2027-01-02
 
 For `perf/tags-panel-opening`. No commands needed. The very first opening after a start waits longer; judge from the second on.
 
-- [ ] Open Tags from the sidebar several times. It starts sooner than before and slides evenly.
-- [ ] Open a tag and go back with "<". The list is there at once.
-- [ ] In a tag, rename it so that it sorts elsewhere and give it another color, then go back. It is in its new place, with the new name and color. Click it: it opens.
-- [ ] Add a new tag to a book in Book Detail, then open Tags. The tag, its count and the n/50 are right. Delete it in Tags: the row goes.
-- [ ] Move to a tag with the arrow keys, close the panel, open it again. Nothing is highlighted, and Down starts at the top.
-- [ ] Hover a tag, open it, go back. Only the tag under the mouse is highlighted.
-- [ ] Scroll down, close, open. It is where you left it.
-- [ ] In #nyrb (8 rows), scroll down and up again. The first row comes back whole.
-- [ ] Hover a tag, close Tags, change the theme, open Tags. All names have the same color and size, in the new theme's colors.
-- [ ] Use a tag that is on one book only. Hover it in the list, close Tags with Escape, take the tag off the book in Book Detail, open Tags. The panel slides in, without that tag.
-- [ ] On trial: in Fire and Blood, Gravity's Rainbow and Jade City, sweep the mouse down the tag list, then hold Down. The name of the lit row changes color. Is it too much?
+- [x] Open Tags from the sidebar several times. It starts sooner than before and slides evenly.
+- [x] Open a tag and go back with "<". The list is there at once.
+- [x] In a tag, rename it so that it sorts elsewhere and give it another color, then go back. It is in its new place, with the new name and color. Click it: it opens.
+- [x] Add a new tag to a book in Book Detail, then open Tags. The tag, its count and the n/50 are right. Delete it in Tags: the row goes.
+- [x] Move to a tag with the arrow keys, close the panel, open it again. Nothing is highlighted, and Down starts at the top.
+- [x] Hover a tag, open it, go back. Only the tag under the mouse is highlighted.
+- [x] Scroll down, close, open. It is where you left it.
+- [x] In #nyrb (8 rows), scroll down and up again. The first row comes back whole.
+- [x] Hover a tag, close Tags, change the theme, open Tags. All names have the same color and size, in the new theme's colors.
+- [x] Use a tag that is on one book only. Hover it in the list, close Tags with Escape, take the tag off the book in Book Detail, open Tags. The panel slides in, without that tag.
+- [x] On trial: in Fire and Blood, Gravity's Rainbow and Jade City, sweep the mouse down the tag list, then hold Down. The name of the lit row changes color. Is it too much?
 - [x] On trial: move the mouse slowly and quickly down the tag list. The highlight never goes off between two rows. Click in a gap: the lit tag opens. Does that feel strange?
-- [ ] Leave the tag list very slowly over the top of the first row, and over the bottom of the last. The highlight goes off.
-- [ ] Press the same letter several times. It goes through the tags that start with it, and round again.
+- [x] Leave the tag list very slowly over the top of the first row, and over the bottom of the last. The highlight goes off.
+- [x] Press the same letter several times. It goes through the tags that start with it, and round again.
 
 ## A tag's covers drawn by one widget — 2027-01-01 Session 10 — passed, Pryme, 2027-01-02
 

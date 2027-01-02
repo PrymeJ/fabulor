@@ -110,6 +110,11 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
   low panel opacity. Unconfirmed guess: `TransportBarBlurOverlay.force_refresh_now` replaces the
   blurred picture and repaints the chapter hint on it, but not hovered buttons.
 
+### Very small wheel steps get stuck at the end of a tag's covers
+- **[2027-01-02] In a tag with 9 or more rows, very small wheel steps (a quarter of a notch, as some touchpads send) can't get away from the end.** Each one is snapped back to it. Older than the
+  drawn grid (`acfb04c` does the same); a normal wheel is fine. Seen in a comparison with made-up wheel events, not on a real touchpad. `_TagBookGrid.wheelEvent` (`ui/tag_manager.py`): small steps
+  would have to be added up until they make a row. The 8-row case was fixed on 2027-01-02.
+
 ### The pointer flickers at row edges under the blur
 - **[2027-01-02] The pointer flickers between arrow and hand at the edge of a row when the mouse moves very slowly (blur on).** Found live by Pryme in Tags and in Stats
   Day/Week/Month; any panel with the blur can do it. Cosmetic: clicks use the exact position.

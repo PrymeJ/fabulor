@@ -30,10 +30,10 @@ Real window, off screen, made-up library, in ms:
   theme change, where `main` went to the top, another tag opens at its top, and the arrows start from the cover really under the mouse. Not covered: drags, double clicks, looks.
 - **Found in review, fixed:** hover a row, close with Escape, remove that tag from all its books, open Tags: `_TagRow already deleted`, and the panel stayed off screen, counted as open.
   `prepare_to_show` destroyed the row while `_row_hover` still remembered it. `_sync_rows`, the only place that destroys rows, now takes the highlight off first. Pinned through the real opening.
-- **The hover color of a tag's name is back, for 14 themes, on trial** (Pryme judges live whether it is too much next to the row's own highlight). `_TagRow` passes its `hovered` on to the
+- **The hover color of a tag's name is back, for 14 themes** (passed live). `_TagRow` passes its `hovered` on to the
   name as `lit`, so mouse and keyboard both reach it. Only color, no longer 13px. Without `tag_list_text_hover` a theme keeps its look: `accent_light`, the old fallback, lowers the
   contrast in 58 of 62 themes, to almost nothing in Rivendell. Alzabo had the key; the 13 others were picked by Pryme from before and after pictures.
-- **No more blink between rows, on trial.** The highlight went off in the 5px gaps as the mouse moved down the list. Each gap is now split between its two rows for hovering
+- **No more blink between rows** (passed live). The highlight went off in the 5px gaps as the mouse moved down the list. Each gap is now split between its two rows for hovering
   (`ScrollHoverTracker._row_at`), so the highlight goes straight from one to the next. A click in a gap opens the lit tag, and the pointer stays a hand (`_TagListContainer`). Pryme finds a click
   in a gap odd; passed live ("much better"). A row left slowly over the top or bottom of the list stayed lit: `_check_left`, a 100 ms timer that runs only while the mouse has a row lit, as for the theme swatches. Not chosen: a fading trail (more movement), and keeping the highlight on for a while (it has to guess where the mouse goes).
 - **An older bug, found live by Pryme:** in a tag with exactly 8 rows of covers the wheel went to the end and never back up. The snap to the very end took any place within a row of it, and
