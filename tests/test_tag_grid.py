@@ -33,7 +33,7 @@ def app():
 class Panel:
     """The Tags panel in a window the size of the app's, with a tag of `count` books open."""
 
-    def __init__(self, tmp_path, count, colour="red"):
+    def __init__(self, tmp_path, count, colour="red", others=None):
         self.dir = tmp_path
         self.db = LibraryDB(str(tmp_path / "library.db"))
         with sqlite3.connect(self.db.db_path) as conn:
@@ -43,6 +43,10 @@ class Panel:
                     (f"/b{i:04}", f"Book {i:04}", self.cover(colour))).lastrowid
                 conn.execute("INSERT INTO book_tags (book_path, tag, book_id) VALUES (?, 't', ?)",
                              (f"/b{i:04}", book_id))
+            # More tags, on the same books: {name: how many}
+            for tag, n in (others or {}).items():
+                conn.execute("INSERT INTO book_tags (book_path, tag, book_id) "
+                             "SELECT path, ?, id FROM books ORDER BY id LIMIT ?", (tag, n))
         self.window = QWidget()
         self.window.resize(300, 564)
         self.tip = app_tooltip.install(QApplication.instance(), self.window)
@@ -63,9 +67,14 @@ class Panel:
             pixmap.save(path)
         return path
 
-    def open(self):
-        self.tags._open_tag("t")
+    def open(self, tag="t"):
+        self.tags._open_tag(tag)
         settle()
+
+    def back_and_open(self, tag):
+        self.tags._show_list()
+        settle()
+        self.open(tag)
 
     @property
     def grid(self):
@@ -398,6 +407,37 @@ def test_wheel_rests_on_a_row_or_at_the_very_end(panel):
         seen.append(bar.value())
     assert seen[-1] == bar.maximum() == 41 * 50 - 3 - p.grid.viewport().height()
     assert all(v % 50 == 0 for v in seen if v != bar.maximum()) and len(set(seen)) > 5
+
+
+@pytest.mark.parametrize("count", [1, 35])
+def test_a_small_tag_opened_after_a_scrolled_big_one_shows_its_books_and_cannot_scroll(panel, count):
+    p = panel(200, others={"small": count})
+    bar = p.grid.verticalScrollBar()
+    bar.setValue(bar.maximum())
+    p.back_and_open("small")
+    assert (bar.value(), bar.maximum(), p.canvas.y()) == (0, 0, 0)
+    assert p.canvas.height() == p.grid.viewport().height()
+    assert p.grid.viewport().grab().toImage().pixelColor(23, 23).name() == "#ff0000"
+
+
+def test_another_tag_opens_at_its_top_and_the_same_one_where_it_was_left(panel):
+    p = panel(200, others={"other": 150})
+    bar = p.grid.verticalScrollBar()
+    bar.setValue(500)
+    p.open()                    # a refresh while it is open
+    assert bar.value() == 500
+    p.back_and_open("t")
+    assert bar.value() == 500
+    p.back_and_open("other")
+    assert (bar.value(), bar.maximum()) == (0, 30 * 50 - 3 - p.grid.viewport().height())
+
+
+def test_scrolling_ends_with_the_last_row_left_after_removing_books(panel):
+    p = panel(41)               # the last one is alone in its row
+    bar = p.grid.verticalScrollBar()
+    bar.setValue(bar.maximum())
+    p.click(p.at(40))
+    assert bar.value() == bar.maximum() == 8 * 50 - 3 - p.grid.viewport().height()
 
 
 def test_a_jump_on_the_scrollbar_lands_on_a_row(panel):

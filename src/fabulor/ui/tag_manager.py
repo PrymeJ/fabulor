@@ -422,7 +422,14 @@ class _TagBookGrid(QScrollArea):
 
     def set_books(self, books: list[dict]):
         self._container.set_books(books)
+        self._fit_contents()
         self._clamp_kbdnav_pos()
+
+    def _fit_contents(self) -> None:
+        """Measure the covers again, so that the scrolling ends where they end. Qt does this by
+        itself only while they are on screen, and a tag's covers are set before its page shows: a
+        small tag kept the height and the scrolled place of a big one, and opened blank."""
+        self.setWidgetResizable(True)   # measures at once, also when it was on already
 
     def _clamp_kbdnav_pos(self) -> None:
         """After the books changed: the keyboard cursor stays where it is, or moves to the
@@ -508,6 +515,7 @@ class _TagBookGrid(QScrollArea):
             index = next((i for i, b in enumerate(self.books) if b['path'] == path), None)
             if index is not None:
                 self._container.remove(index)
+                self._fit_contents()
                 self._clamp_kbdnav_pos()
         # Signal upward — the parent removes it from the DB, or cancels what locked the grid
         self.parent_remove(path)
@@ -576,6 +584,7 @@ class TagManagerWidget(QWidget):
         self.setObjectName("tags_panel")
         self.setAttribute(Qt.WA_StyledBackground, True)
         self._current_tag: str | None = None
+        self._last_opened_tag: str | None = None
         self._tag_name_original: str = ""
         self._confirming_delete: bool = False
         # Keyboard cursor for the tag LIST (added 2026-09-08) — an index into
@@ -1696,7 +1705,9 @@ class TagManagerWidget(QWidget):
         self._detail_dot.style().polish(self._detail_dot)
 
     def _open_tag(self, tag: str):
-        self._current_tag = tag
+        # Loading the open tag again, or going back to the last one, keeps the scrolled place.
+        another = tag not in (self._current_tag, self._last_opened_tag)
+        self._current_tag = self._last_opened_tag = tag
         self._tag_name_original = tag
         self._confirming_delete = False
         self._show_reserved("none")
@@ -1715,6 +1726,8 @@ class TagManagerWidget(QWidget):
             f"{len(books)} book{'s' if len(books) != 1 else ''}"
         )
         self._book_grid.set_books(books)
+        if another:
+            self._book_grid.verticalScrollBar().setValue(0)
         # Force an immediate re-check against the BRAND-NEW thumbnails just built above
         # — same reasoning as ScrollHoverTracker.resync's own docstring (and the tag
         # list's identical fix, above): a cursor already resting inside a freshly-built

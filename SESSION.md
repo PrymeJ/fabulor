@@ -20,6 +20,9 @@ Measured in the real window, off screen, with made-up books and every cover in m
 - **Tooltips:** `app_tooltip.py` asks a widget with `tooltip_at(pos)` which item is there. Nothing changes for other widgets.
 - **Different on purpose:** a cover that isn't in memory is read when it comes into view, so it can show the placeholder for a moment while scrolling. Before, opening the tag read all of them.
 - **Also new:** the first arrow press after scrolling with a still mouse starts from the cover now under it (`GridHoverTracker` follows the scroll bar).
+- **Found live by Pryme, 2027-01-02, fixed:** after a scrolled big tag, a small one opened blank and could be scrolled away. Qt measures a scroll area's contents again only while they are
+  on screen, and the covers are set before the tag's page shows. `_fit_contents` now asks for it. The earlier comparison with the old grid never opened a small tag after a big one.
+- **Also changed then:** another tag opens at its top (two big tags in a row used to share the scrolled place); the same tag opens where it was left.
 - **Tests:** `tests/test_tag_grid.py`; 13 ways of breaking the code each made at least one fail.
 - **Next, on its own branch:** the Tags panel opens slower than the others because all tag rows are built again each time (TODO.md).
 

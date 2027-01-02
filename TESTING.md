@@ -12,7 +12,9 @@ For `feat/drawn-tag-grid`. No commands needed. Best with your biggest tag.
 - [ ] Arrow keys start from the cover under the mouse, also right after scrolling with the wheel. Enter without a ring does nothing.
 - [ ] The wheel never leaves a row cut in half, except at the very end.
 - [ ] Change a book's cover in its details and go back. The new one shows.
-- [ ] Change the theme after looking at a big tag. No longer wait than with a small one.
+- [ ] Scroll a big tag to its end, go back, open one with few books. They show, and up to 35 books don't scroll.
+- [ ] Scroll a big tag, go back, open another big one. It starts at the top. Go back and open the same one again: it is where you left it.
+- [ ] Open a big tag, close the Tags panel, then change the theme in Settings. No longer wait than after a small tag.
 
 ## A limit on covers in memory, and the scrollbar click — 2027-01-01 Session 8 — passed, Pryme, 2027-01-01
 
