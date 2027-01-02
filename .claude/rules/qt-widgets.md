@@ -17,6 +17,9 @@ Found live 2026-09-16 (Session 2), as a chain of six instances of the same under
 
 Before trusting either half of this fix (the narrowed rect, or the resync), each was verified against a live Qt harness driving real `QMouseEvent`s/`setText` calls and checking press-inside-fires vs. press-outside-doesn't and cursor-shape-after — not just read from the source and assumed correct, per this file's "never substitute a plausible explanation for a checked one" rule. One case (`sleep_timer_label`) was initially suspected of a real click-routing bug reaching past its own widget bounds entirely; confirmed via direct questioning of the live symptom (not assumed) that this was actually correct `QPushButton` behavior — a transparent background just made the real, legitimately-clickable bounds invisible — before deciding whether to narrow it anyway (narrowed per user preference, not because it was broken). Commits `f2526d7`, `0370816`.
 
+**One exception, on purpose (Pryme, 2027-01-02): the 5px gaps of the Tags list.** Each gap is split between its two rows for hovering, clicks and the pointer, or the highlight blinks as the mouse moves
+down the list. Highlight, click and pointer all ask `ScrollHoverTracker._row_at`; keep it that way. Pinned by `tests/test_tag_list_rows.py`.
+
 ### DO NOT use `load_themed_icon` for `currentColor` SVGs — use `load_currentcolor_icon`
 clock.svg / calendar.svg use `fill="currentColor"`. `load_themed_icon` only swaps `fill="#000000"`; it happens to tint these anyway via its `<style>`-injection fallback, but that is incidental, not contractual. `load_currentcolor_icon` recolors `currentColor` explicitly via regex (mirrors `render_logo_placeholder`). Use it for these icons; do not "simplify" back to `load_themed_icon` on the theory they're equivalent.
 

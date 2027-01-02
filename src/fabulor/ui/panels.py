@@ -3034,6 +3034,7 @@ class PanelManager:
         panel_w = self.tags_panel.width()
         sidebar_y = 56
         self.tags_panel.move(-panel_w, sidebar_y)
+        self.tags_panel.prepare_to_show()
         self.tags_panel.show()
         self.tags_panel.refresh()
         self.tags_panel.raise_()

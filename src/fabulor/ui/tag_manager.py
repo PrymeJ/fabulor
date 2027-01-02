@@ -542,7 +542,7 @@ class _TagBookGrid(QScrollArea):
         # eventFilter/override callbacks run BEFORE QAbstractItemView/
         # QScrollArea applies its own scroll).
         super().wheelEvent(event)
-        bar = self.verticalScrollBar()
+        bar, up = self.verticalScrollBar(), event.angleDelta().y() > 0
 
         def _snap_after_native_scroll():
             v = bar.value()
@@ -555,8 +555,9 @@ class _TagBookGrid(QScrollArea):
             # of further scrolling reaches it, since the snap re-applies on
             # every wheel tick) — reported live once the "dummy" tag held
             # 100+ books. If we're within one pitch of the true max, snap
-            # straight to it instead of the nearest multiple.
-            if bar.maximum() - v < _TAG_GRID_ROW_PITCH:
+            # straight to it instead of the nearest multiple. Only on the way down: with 8
+            # rows the whole range is less than a pitch, and going up snapped back to the end.
+            if not up and bar.maximum() - v < _TAG_GRID_ROW_PITCH:
                 snapped = bar.maximum()
             snapped = max(bar.minimum(), min(bar.maximum(), snapped))
             if snapped != v:
@@ -566,6 +567,119 @@ class _TagBookGrid(QScrollArea):
 
     def parent_detail(self, path: str):
         pass
+
+
+class _TagRow(QWidget):
+    """A row of the tag list: dot, name, number of books. Rows are kept and given new data
+    (TagManagerWidget._sync_rows), so a click must read `tag`, never a name from before."""
+
+    clicked = Signal(str)   # left click: the tag shown now
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.tag: str | None = None
+        self._color_key: str | None = None
+        self.setObjectName("tag_list_row")
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        # Puts the row into Qt's hover tracking (underMouse/style machinery) —
+        # same reasoning as BookDayRow in stats_panel.py; see the note there,
+        # including why this is correctness rather than the arrow-cursor fix.
+        self.setAttribute(Qt.WA_Hover, True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        # 32, not 31, for two reasons that happen to want the same pixel.
+        #
+        # Centring: the badge and dot are both 20px tall in a row with zero
+        # top/bottom margins. At 31 the leftover is 11px — odd, so it cannot
+        # split evenly and the badge sits a pixel off centre. At 32 it is 12,
+        # which splits 6/6 exactly.
+        #
+        # Quantization: 32 + 5px spacing gives a 37px pitch, and 37 * 12 = 444
+        # against the 450px viewport — a 6px remainder instead of 35's 30px.
+        # See _quantize_tag_viewport.
+        self.setFixedHeight(_TAG_ROW_HEIGHT)
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(4, 0, 8, 0)
+        layout.setSpacing(1)
+
+        self._dot = QLabel("●")
+        self._dot.setObjectName("tag_dot_neutral")
+        self._dot.setFixedSize(14, 20)
+        self._dot.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(self._dot)
+
+        self._name = QLabel()
+        self._name.setObjectName("tag_list_name")
+        layout.addWidget(self._name, stretch=1)
+
+        self._badge = QLabel()
+        self._badge.setObjectName("tag_count_badge")
+        self._badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._badge.setFixedHeight(20)
+        self._badge.setMinimumWidth(24)
+        layout.addWidget(self._badge)
+
+    def set_data(self, tag_data: dict) -> None:
+        self.tag = tag_data['tag']
+        self._name.setText(self.tag[:20])       # setText does nothing for the same text
+        self._badge.setText(str(tag_data['count']))
+        self.set_color(tag_data.get('color'))
+
+    def set_color(self, color_key: str | None) -> None:
+        if color_key == self._color_key:
+            return
+        self._color_key = color_key
+        color_hex = TAG_COLORS.get(color_key) if color_key else None
+        self._dot.setObjectName("tag_dot_colored" if color_hex else "tag_dot_neutral")
+        self._dot.setStyleSheet(f"color: {color_hex};" if color_hex else "")
+        self._dot.style().unpolish(self._dot)
+        self._dot.style().polish(self._dot)
+
+    def event(self, event):
+        # Whoever lights the row sets its `hovered` and polishes the row, which doesn't reach
+        # the name (a child must be polished itself). So the name gets its own property here,
+        # where every way of lighting a row ends up.
+        if event.type() == QEvent.Type.DynamicPropertyChange and event.propertyName() == b"hovered":
+            lit = "true" if self.property("hovered") == "true" else "false"
+            if self._name.property("lit") != lit:
+                self._name.setProperty("lit", lit)
+                self._name.style().unpolish(self._name)
+                self._name.style().polish(self._name)
+        return super().event(event)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit(self.tag)
+
+
+class _TagListContainer(QWidget):
+    """Holds the rows. What Qt delivers to it and not to a row is the gaps and the space around
+    the rows. A gap acts as the row that lights there (ScrollHoverTracker.row_at_global)."""
+
+    def __init__(self, row_at_global, parent=None):
+        super().__init__(parent)
+        self._row_at_global = row_at_global
+
+    def sync_cursor(self, *_):
+        """Also called when the rows move under a still mouse, which sends no event."""
+        shape = Qt.CursorShape.PointingHandCursor if self._row_at_global(QCursor.pos()) else Qt.CursorShape.ArrowCursor
+        if self.cursor().shape() != shape:
+            self.setCursor(shape)
+
+    def enterEvent(self, event):
+        self.sync_cursor()
+        super().enterEvent(event)
+
+    def mouseMoveEvent(self, event):    # the tracker turns mouse tracking on
+        self.sync_cursor()
+        super().mouseMoveEvent(event)
+
+    def mousePressEvent(self, event):
+        row = self._row_at_global(event.globalPosition().toPoint())
+        if row is not None and event.button() == Qt.MouseButton.LeftButton:
+            row.clicked.emit(row.tag)
+        else:
+            super().mousePressEvent(event)
 
 
 class TagManagerWidget(QWidget):
@@ -656,7 +770,7 @@ class TagManagerWidget(QWidget):
         self._tag_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._tag_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
 
-        self._tag_list_container = QWidget()
+        self._tag_list_container = _TagListContainer(lambda pos: self._row_hover.row_at_global(pos))
         self._tag_list_container.setObjectName("tag_list_container")
         self._tag_list_layout = QVBoxLayout(self._tag_list_container)
         # Right margin only: the rows are as wide as the viewport, so without it
@@ -677,6 +791,7 @@ class TagManagerWidget(QWidget):
             self._tag_scroll, self._tag_list_rows, self,
             on_mouse_reclaim=self._on_mouse_reclaimed_tag_list,
         )
+        self._tag_scroll.verticalScrollBar().valueChanged.connect(self._tag_list_container.sync_cursor)
         # Horizontal Ignored, not Preferred: with Preferred the container claims
         # its own sizeHint and came out 245px wide inside a 242px viewport
         # (measured), overhanging by 3px — so a right margin measured from the
@@ -1011,28 +1126,66 @@ class TagManagerWidget(QWidget):
         if self.isVisible():
             self._thumb_hover.remove_filter()
             self._row_hover.install_filter()
-        # Any keyboard cursor belongs to the OLD rows, about to be deleted —
-        # clearing here (not re-deriving after rebuild) matches every other
-        # region's "no memory across a rebuild/exit" convention this branch
-        # established (see ThemeManager._kbdnav_swatch_pos's docstring); the
-        # panel's own claim-focus path re-establishes row 0 on next entry.
-        self._kbdnav_row_index = None
+        self._sync_rows()
+        if self.isVisible():
+            self._finish_queued_work()
+        # Look again at what is under the mouse: a row that came under a still mouse sends no
+        # event (ScrollHoverTracker.resync). Found live 2026-09-13 with the "<" button, which
+        # leaves the mouse where the first row then appears. After the layout, or a deleted
+        # tag's neighbour is taken for the row that moved up.
+        self._row_hover.resync()
+        self._tag_list_container.sync_cursor()
 
-        while self._tag_list_layout.count() > 1:
-            item = self._tag_list_layout.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
+    def prepare_to_show(self) -> None:
+        """Bring the rows up to date while the panel is still closed: building them costs much
+        less then. The opening calls it before show(), and refresh() after."""
+        self._sync_rows()
 
+    def _sync_rows(self) -> None:
+        """Make the rows match the database, touching only what differs.
+
+        They used to be deleted and built again at every opening and every way back from a tag:
+        four widgets each, so 50 tags froze the start of the slide for 0.3 s (2027-01-02). Every
+        row is compared here each time, so it doesn't matter who changed a tag, or when.
+
+        The only place that destroys rows, so the highlight goes first: _row_hover remembers the
+        lit row, a closed panel's too, and a destroyed one raises at the next look (2027-01-02:
+        the panel then stayed off screen, counted as open). It also must not stay on kept rows."""
+        self._clear_row_highlight()
         # SQL's ORDER BY (db.get_all_tags) sorts by raw byte/codepoint order, which puts an
         # accented tag after every plain-ASCII one — re-sorted here in Python the same way
         # the library sorts author/title (see library.py's sort_key), since tags are always
         # lowercase already (db.add_book_tag lowercases on write).
         tags = sorted(self.db.get_all_tags(), key=lambda t: _fold_diacritics(t['tag']))
-        for tag_data in tags:
-            row = self._build_tag_row(tag_data)
-            self._tag_list_layout.insertWidget(
-                self._tag_list_layout.count() - 1, row
-            )
+        names = {t['tag'] for t in tags}
+        rows, spare = {}, []
+        for row in self._tag_list_rows():
+            if row.tag in names:
+                rows[row.tag] = row
+            else:
+                spare.append(row)       # its tag is gone: renamed or deleted
+        layout, shown = self._tag_list_layout, self._tag_list_container.isVisible()
+        for i, tag_data in enumerate(tags):
+            row = rows.get(tag_data['tag']) or (spare.pop() if spare else None)
+            new = row is None
+            if new:
+                row = _TagRow()
+                row.clicked.connect(self._open_tag)
+            row.set_data(tag_data)
+            if layout.itemAt(i).widget() is not row:    # the last item is the stretch
+                if not new:
+                    layout.removeWidget(row)
+                layout.insertWidget(i, row)
+            if new and shown:
+                row.show()      # else Qt queues it, and it lands in the slide
+            if new:
+                for w in (self, row, *row.findChildren(QWidget)):
+                    w.ensurePolished()      # its stylesheet, now and not when it is first shown
+        for row in spare:
+            layout.removeWidget(row)
+            row.hide()
+            row.deleteLater()
+            QApplication.sendPostedEvents(row, QEvent.Type.DeferredDelete)     # now, not in the slide
 
         # len(tags) IS the global unique-tag count — db.add_book_tag enforces the same
         # 50 cap this displays against, so no separate get_unique_tag_count() query is
@@ -1042,21 +1195,42 @@ class TagManagerWidget(QWidget):
         self._tag_count_label.style().unpolish(self._tag_count_label)
         self._tag_count_label.style().polish(self._tag_count_label)
 
-        # Force an immediate re-check of what's under the cursor against the
-        # BRAND-NEW row widgets just built above — see ScrollHoverTracker.resync's
-        # own docstring for why this can't be left to Qt's usual event-driven
-        # recomputation. Without this, returning to the list via the "<" back
-        # button (which leaves the cursor resting exactly where row[0] just
-        # reappeared, with no boundary crossing to trigger a resync) left
-        # row[0] unhighlightable on hover until some other row was hovered
-        # first — found live 2026-09-13.
-        self._row_hover.resync()
+    def _finish_queued_work(self) -> None:
+        """Do now what showing the list left for the next round of the event loop, or it lands
+        in the first frame of the slide (about 200 widgets with 50 tags).
+
+        Only these event types, and only for this panel's own widgets:
+        - PolishRequest: a widget that was shown checks its stylesheet;
+        - LayoutRequest: a layout whose contents changed places them again;
+        - UpdateLater: a widget asks for a repaint. Last, because the other two cause some.
+        (_sync_rows also sends DeferredDelete, to the rows it removes and to nothing else.)
+        None of them can run a click, a key, a timer or a signal. **Never MetaCall:** it is also
+        how signals from other threads arrive, the player's included. Never processEvents()."""
+        widgets = [self, *self.findChildren(QWidget)]
+        send = QApplication.sendPostedEvents
+        for w in widgets:
+            send(w, QEvent.Type.PolishRequest)
+        for w in reversed(widgets):     # a layout tells its parent's, so children first
+            send(w, QEvent.Type.LayoutRequest)
+        for w in widgets:
+            send(w, QEvent.Type.UpdateLater)
+
+    def _clear_row_highlight(self) -> None:
+        """Takes the mouse's and the keyboard's highlight off the rows. Whether the keyboard has
+        suspended the mouse's stays as it is."""
+        self._kbdnav_row_index = None
+        self._row_hover.clear()
+        for row in self._tag_list_rows():
+            if row.property("hovered") == "true":
+                row.setProperty("hovered", "false")
+                row.style().unpolish(row)
+                row.style().polish(row)
 
     def _tag_list_rows(self) -> list:
         """Tag-list row widgets in visual order, live off the layout — shared by
         ScrollHoverTracker (mouse) and the keyboard cursor below, so the two
-        mechanisms can never disagree about what a "row" is. Rows are looked up
-        fresh each call (never cached) since refresh() rebuilds them wholesale."""
+        mechanisms can never disagree about what a "row" is. Looked up fresh each
+        call (never cached), since _sync_rows adds, moves and removes them."""
         return [w for i in range(self._tag_list_layout.count())
                 if (w := self._tag_list_layout.itemAt(i).widget()) is not None]
 
@@ -1167,9 +1341,7 @@ class TagManagerWidget(QWidget):
                 hovered = self._row_hover.hovered_row
                 index = rows.index(hovered) if hovered in rows else None
             if index is not None and 0 <= index < len(rows):
-                tag = rows[index].property("tag_name")
-                if tag:
-                    self._open_tag(tag)
+                self._open_tag(rows[index].tag)
             return True
         # Pick up from wherever the MOUSE is currently hovering, when no keyboard
         # cursor is active yet — live design call, 2026-09-08: "can down arrow be
@@ -1233,7 +1405,7 @@ class TagManagerWidget(QWidget):
         self._typeahead_timer.start()  # restart — fires 800ms after the last keystroke
 
         buf = self._typeahead_buffer
-        tags = [(i, row.property("tag_name") or "") for i, row in enumerate(rows)]
+        tags = [(i, row.tag) for i, row in enumerate(rows)]
         matches = [i for i, tag in tags if tag.startswith(buf)]
         if not matches:
             # No tag starts with the full buffer — fall back to just the
@@ -1589,59 +1761,6 @@ class TagManagerWidget(QWidget):
                 self._show_reserved("picker")
         self._set_color_kbdnav(0)
 
-    def _build_tag_row(self, tag_data: dict) -> QWidget:
-        row = QWidget()
-        row.setObjectName("tag_list_row")
-        row.setAttribute(Qt.WA_StyledBackground, True)
-        # Puts the row into Qt's hover tracking (underMouse/style machinery) —
-        # same reasoning as BookDayRow in stats_panel.py; see the note there,
-        # including why this is correctness rather than the arrow-cursor fix.
-        row.setAttribute(Qt.WA_Hover, True)
-        row.setCursor(Qt.CursorShape.PointingHandCursor)
-        # 32, not 31, for two reasons that happen to want the same pixel.
-        #
-        # Centring: the badge and dot are both 20px tall in a row with zero
-        # top/bottom margins. At 31 the leftover is 11px — odd, so it cannot
-        # split evenly and the badge sits a pixel off centre. At 32 it is 12,
-        # which splits 6/6 exactly.
-        #
-        # Quantization: 32 + 5px spacing gives a 37px pitch, and 37 * 12 = 444
-        # against the 450px viewport — a 6px remainder instead of 35's 30px.
-        # See _quantize_tag_viewport.
-        row.setFixedHeight(_TAG_ROW_HEIGHT)
-
-        layout = QHBoxLayout(row)
-        layout.setContentsMargins(4, 0, 8, 0)
-        layout.setSpacing(1)
-
-        dot = QLabel("●")
-        dot.setFixedSize(14, 20)
-        dot.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        color_key = tag_data.get('color')
-        color_hex = TAG_COLORS.get(color_key) if color_key else None
-        if color_hex:
-            dot.setObjectName("tag_dot_colored")
-            dot.setStyleSheet(f"color: {color_hex};")
-        else:
-            dot.setObjectName("tag_dot_neutral")
-        layout.addWidget(dot)
-
-        name = QLabel(tag_data['tag'][:20])
-        name.setObjectName("tag_list_name")
-        layout.addWidget(name, stretch=1)
-
-        badge = QLabel(str(tag_data['count']))
-        badge.setObjectName("tag_count_badge")
-        badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        badge.setFixedHeight(20)
-        badge.setMinimumWidth(24)
-        layout.addWidget(badge)
-
-        tag = tag_data['tag']
-        row.setProperty("tag_name", tag)  # read back by _handle_tag_list_keys' Enter/Space
-        row.mousePressEvent = lambda e: self._open_tag(tag) if e.button() == Qt.MouseButton.LeftButton else None
-        return row
-
     def _show_reserved(self, mode: str):
         if mode == "picker":
             self._reserved_layout.setCurrentWidget(self._color_picker_row)
@@ -1675,23 +1794,10 @@ class TagManagerWidget(QWidget):
         self.tag_changed.emit()
 
     def _update_list_dot(self, tag: str, color_key: str | None):
-        color_hex = TAG_COLORS.get(color_key) if color_key else None
-        for i in range(self._tag_list_layout.count() - 1):
-            item = self._tag_list_layout.itemAt(i)
-            if item and item.widget():
-                row = item.widget()
-                dot = row.findChild(QLabel, "tag_dot_neutral") or row.findChild(QLabel, "tag_dot_colored")
-                name_lbl = row.findChild(QLabel, "tag_list_name")
-                if name_lbl and name_lbl.text() == tag and dot:
-                    if color_hex:
-                        dot.setObjectName("tag_dot_colored")
-                        dot.setStyleSheet(f"color: {color_hex};")
-                    else:
-                        dot.setObjectName("tag_dot_neutral")
-                        dot.setStyleSheet("")
-                    dot.style().unpolish(dot)
-                    dot.style().polish(dot)
-                    break
+        for row in self._tag_list_rows():
+            if row.tag == tag:
+                row.set_color(color_key)
+                break
 
     def _update_detail_dot(self, color_key: str | None):
         color_hex = TAG_COLORS.get(color_key) if color_key else None

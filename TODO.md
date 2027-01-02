@@ -10,7 +10,7 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
 ## Summary index
 
 ### Worth fixing
-- [2027-01-01] The Tags panel opens slower than the others with many tags (next)
+- [2027-01-02] The first panel opened after a launch or a theme change waits for four other panels' stylesheets
 - [2026-12-31] A varying-bitrate MP3 without a length header reads as much too short (one real book)
 - [2026-12-30] A half-copied plain MP3 is marked finished where the copy ends
 
@@ -109,6 +109,21 @@ open/pending work only, grouped by topic (not by date) with a summary index belo
   keys makes the left side of the button (the part under the panel) flicker. Only visible at very
   low panel opacity. Unconfirmed guess: `TransportBarBlurOverlay.force_refresh_now` replaces the
   blurred picture and repaints the chapter hint on it, but not hovered buttons.
+
+### Very small wheel steps get stuck at the end of a tag's covers
+- **[2027-01-02] In a tag with 9 or more rows, very small wheel steps (a quarter of a notch, as some touchpads send) can't get away from the end.** Each one is snapped back to it. Older than the
+  drawn grid (`acfb04c` does the same); a normal wheel is fine. Seen in a comparison with made-up wheel events, not on a real touchpad. `_TagBookGrid.wheelEvent` (`ui/tag_manager.py`): small steps
+  would have to be added up until they make a row. The 8-row case was fixed on 2027-01-02.
+
+### The pointer flickers at row edges under the blur
+- **[2027-01-02] The pointer flickers between arrow and hand at the edge of a row when the mouse moves very slowly (blur on).** Found live by Pryme in Tags and in Stats
+  Day/Week/Month; any panel with the blur can do it. Cosmetic: clicks use the exact position.
+  - **Cause, reproduced in a small test window, not in the app:** on Wayland the mouse can sit between two pixels. A real move uses the exact position (0.4px above the row: arrow).
+    `_grab_and_blur` hides and shows the panel, and Qt then looks again from `QCursor.pos()`, which is rounded (on the row: hand). The next move brings the arrow back.
+  - **Fix to try:** remember the last real mouse position in the window; if the window's pointer shape differs after `panel.show()` and no button is down, send the window a mouse move
+    with that position. In the test window this stopped it at every position tried. Setting only the shape back is not enough: Qt then believes the mouse is already on the
+    row, and would not show the hand when it really gets there.
+  - **On its own branch,** checked live in every panel with the blur on.
 
 ### Move the other six panels' backdrop grab to move-aside too (deferred by Pryme — regression risk)
 - [2026-10-20] `TransportBarBlurOverlay._grab_and_blur` now excludes Book Detail from its grab by
@@ -805,6 +820,7 @@ correctly — the contrast is what made these visible, so they are not regressio
 - Acceptable target per Pryme: does not have to be fully live, just not visibly stuck.
 
 ### Theme color/data
+- [2027-01-02] `tag_list_text_hover` for the remaining 48 themes and the cover-based theme
 - [2026-06-19] Remove theme inheritance from "The Color Purple"
 
 ### Diagnostics
@@ -946,10 +962,11 @@ isolation.
 
 ## Pending
 
-- **[2027-01-01] The Tags panel opens slower than the others, because of the number of tags.** Next, on its own branch (Pryme). With 50 tags it
-  waits about 0.1 s before the slide and then stands still for about 0.2 s as it starts; with 5 tags both are nearly gone, and the number of books in
-  a tag hardly matters (measured off screen). All the rows are deleted and built again at every opening (`TagManagerWidget.refresh`). Idea: keep them
-  and change only what changed.
+- **[2027-01-02] The first panel opened after a launch or a theme change waits for four other panels' stylesheets.** Any of them: Tags, Stats, Library and Speed
+  each waited 170 to 420 ms longer before the slide (off screen; up to 640 ms on a busy computer), and only the first time. `PanelManager._flush_pending_restyle`
+  then styles all of Settings, Speed, Sleep and Sprint (`ThemeManager.apply_pending_panel_sheet`), whichever panel is opening; Settings is about 60% of it. It is not
+  a matter of waiting: 5 s after the theme change it was still due. Idea: catch up only the panel that is opening, and leave the others for their own opening.
+  Check first that nothing else relies on the other three being styled.
 
 - **[2026-12-31] A varying-bitrate MP3 without a length header reads as much too short.** Such a file (VBR, no
   Xing header) states no length, so mpv works it out from the first frames. A healthy made-up one of 130 s reads as
@@ -1148,6 +1165,11 @@ isolation.
   measure it at some point to determine if it is responsive enough" — this needs a live-profiling
   pass to actually quantify current responsiveness before deciding whether it's a real regression
   worth chasing or was never as bad as the original report suggested; not scheduled yet.
+
+- **[2027-01-02] `tag_list_text_hover` for the remaining 48 themes and the cover-based theme.** Look at the 14 themes that set it, see what makes them work, and
+  propose a color for each of the others. The cover-based theme needs a derived one (`cover_theme.build_cover_theme`). Not `accent_light` as it is: on the lit row
+  (`accent_dark` at 0.6 over `bg_main`) it is below 3:1 in 18 themes and almost invisible in Rivendell. The 14 that work are at 3.0 or more. Part of the theme
+  pass, to be started when Pryme asks; before and after pictures of every theme, as on 2027-01-02.
 
 - **[2026-06-19] Remove theme inheritance from "The Color Purple."** Every theme currently resolves
   via `_resolve_theme()` as `THEMES["The Color Purple"].copy()` overlaid with the requested theme's

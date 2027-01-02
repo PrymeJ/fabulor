@@ -28,7 +28,7 @@ fighting a second, invisible one. `suspend()` exists for exactly that: while
 keyboard navigation owns the selection, mouse hover can be switched off without
 tearing the tracker down, so the two never render two highlights at once.
 """
-from PySide6.QtCore import QObject, QPoint, Qt
+from PySide6.QtCore import QObject, QPoint, Qt, QTimer
 from PySide6.QtGui import QCursor
 
 # Minimum real cursor displacement, in pixels, required to reclaim from a
@@ -40,14 +40,17 @@ from PySide6.QtGui import QCursor
 # mere existence is what tells a real move apart from that artifact.
 _MOUSE_RECLAIM_JITTER_PX = 3
 
+# How often a lit row is checked for a mouse that left without an event (ScrollHoverTracker).
+_LEFT_CHECK_MS = 100
+
 
 class ScrollHoverTracker(QObject):
     """Re-resolves the hovered row of a scroll area whenever its content moves.
 
     `scroll` is the QScrollArea; `rows_of` is a zero-arg callable returning the
     current row widgets in order. Rows are looked up live rather than cached
-    because both panels rebuild their rows wholesale on refresh, and a cached
-    list would go stale exactly when the panel repopulates."""
+    because a refresh adds, moves and removes rows, and a cached list would go
+    stale exactly when the panel repopulates."""
 
     def __init__(self, scroll, rows_of, parent=None, on_mouse_reclaim=None):
         super().__init__(parent)
@@ -68,6 +71,13 @@ class ScrollHoverTracker(QObject):
         # clear its own state in response, instead of this generic tracker
         # reaching into caller-specific concepts it shouldn't know about.
         self._on_mouse_reclaim = on_mouse_reclaim
+        # Runs only while the mouse has a row lit. A mouse that leaves the list slowly can send its
+        # last event from the row's edge, and nothing outside the list is listened to, so the row
+        # stayed lit (found live 2027-01-02). Same idea as ThemeManager's
+        # _swatch_leave_backstop_timer: ask where the mouse is, don't infer it from events.
+        self._left_check = QTimer(self)
+        self._left_check.setInterval(_LEFT_CHECK_MS)
+        self._left_check.timeout.connect(self._check_left)
         scroll.verticalScrollBar().valueChanged.connect(self._resync)
         # Mouse movement is the OTHER half: valueChanged alone would only track
         # while scrolling, so plain hovering would never highlight anything.
@@ -207,7 +217,17 @@ class ScrollHoverTracker(QObject):
         Backspace never showed this, because the cursor is typically resting
         somewhere else (e.g. over the detail panel's thumbnail grid) when the
         list reappears, so the next real hover is a genuine crossing."""
-        self._resync()
+        if self._suspended:
+            # The mouse may have moved while the list was away. New rows would send an Enter
+            # that says so; rows that were kept send nothing.
+            self._maybe_reclaim_from_mouse()
+        else:
+            self._resync()
+
+    def clear(self):
+        """Take the highlight off, for an owner that keeps its rows across a refresh: resync()
+        alone would think the row it remembers is still lit."""
+        self._set_hovered(None)
 
     def suspend(self, suspended: bool = True):
         """Stop (or resume) mouse-hover tracking without tearing down.
@@ -276,6 +296,20 @@ class ScrollHoverTracker(QObject):
             return
         self._set_hovered(self._row_at(pos, rows))
 
+    def _check_left(self):
+        """Only ever takes the highlight off. Lighting a row is left to the events, which know
+        whether Book Detail is covering the list."""
+        viewport = self._scroll.viewport()
+        if self._hovered is None or not viewport.isVisible():
+            self._left_check.stop()
+            return
+        pos = viewport.mapFromGlobal(QCursor.pos())
+        if viewport.rect().contains(pos):
+            top = self._hovered.mapTo(viewport, QPoint(0, 0)).y()
+            if top <= pos.y() < top + self._hovered.height() or self._row_at(pos) is not None:
+                return      # the first half answers nearly always, without going through the rows
+        self._set_hovered(None)
+
     def _current_rows(self):
         """Rows as they are right now, each guaranteed to emit Hover events.
 
@@ -294,19 +328,47 @@ class ScrollHoverTracker(QObject):
             rows.append(row)
         return rows
 
+    def row_at_global(self, pos: QPoint):
+        """The row a click at this screen position is for, or None: the one that lights there,
+        so a click in a gap and the highlight can't disagree. None beside the rows."""
+        viewport = self._scroll.viewport()
+        local = viewport.mapFromGlobal(pos)
+        row = self._row_at(local) if viewport.rect().contains(local) else None
+        return row if row is not None and 0 <= row.mapFromGlobal(pos).x() < row.width() else None
+
     def _row_at(self, viewport_pos: QPoint, rows=None):
+        """A gap between two rows is split between them, so the highlight goes straight from one
+        to the next and doesn't blink on the way (2027-01-02). Above the first row and below the
+        last there is nothing. A row scrolled out of sight gets no part of a gap."""
+        viewport, y = self._scroll.viewport(), viewport_pos.y()
+        above, above_end, scrolled_away = None, 0, False
         for row in (self._current_rows() if rows is None else rows):
             if not row.isVisible():
                 continue
-            top_left = row.mapTo(self._scroll.viewport(), QPoint(0, 0))
-            if top_left.y() <= viewport_pos.y() < top_left.y() + row.height():
+            top = row.mapTo(viewport, QPoint(0, 0)).y()
+            end = top + row.height()
+            if end <= 0:
+                scrolled_away = True
+            elif y >= end:
+                above, above_end = row, end
+            elif y >= top:
                 return row
+            elif above is None:
+                return row if scrolled_away else None
+            elif top >= viewport.height():
+                return above
+            else:
+                return above if y < above_end + (top - above_end) // 2 else row
         return None
 
     def _set_hovered(self, row):
         if row is self._hovered:
             return
         previous, self._hovered = self._hovered, row
+        if row is None:
+            self._left_check.stop()
+        elif not self._left_check.isActive():
+            self._left_check.start()
         # Drive the QSS :hover rule through a dynamic property rather than
         # relying on Qt's own hover state, which is what fails to update here.
         # The stylesheet selects on [hovered="true"], so this is the same

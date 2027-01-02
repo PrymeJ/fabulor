@@ -1,3 +1,47 @@
+## Session Summary — 2027-01-02 Session 1 — the Tags panel opens without a stall
+
+Branch `perf/tags-panel-opening`, not merged. Live checks: TESTING.md.
+
+With 50 tags the panel waited before its slide and then stood still as it started. All rows were deleted and built again at every opening, four widgets each, in a panel that was already
+shown, so Qt showed, styled and laid out 200 widgets in the slide's first frame. Now `_sync_rows` keeps the rows and changes only what differs from the database, and
+`_finish_queued_work` does what showing them left queued before the slide starts.
+
+Real window, off screen, made-up library, in ms:
+
+| | wait before the slide | first frame of the slide (16 to 20 is on time) |
+|---|---|---|
+| 50 tags, before | 137 to 307 | 223 to 285 |
+| 50 tags, now | 37 to 49 | 18 to 20 |
+| 5 tags, before | 16 to 21 | 39 to 42 |
+| 5 tags, now | 8 to 10 | 18 to 19 |
+
+- **Back from a tag to the list, 50 tags:** 196 ms and a stall of 243 before; 35 and 6 now. The same after deleting a tag or removing its last book.
+- **The first opening after a launch** has all rows to build: about 0.2 s of waiting, no stall (25 ms). On top comes a wait that has nothing to do with tags, in TODO.md.
+- **What is sent before the slide:** PolishRequest, LayoutRequest and UpdateLater, to the panel's own widgets, and DeferredDelete to removed rows. Not MetaCall, which also carries signals from the player's thread. New
+  rows are therefore shown by hand, not left for Qt to show. The driver queues a key, a timer and a signal during the opening: none may run before the slide.
+- **Rows that stay keep their highlight**, so it is taken off at every refresh (`_clear_row_highlight`).
+- **Found live by Pryme the same day, fixed:** (1) the letter jump was dead: it read a property the rows no longer have. (2) Some names were in the accent color and smaller: a row still
+  marked as highlighted while the closed panel got a new theme took the highlight's text style and kept it. Rows used to be thrown away, which hid it. CLAUDE.md's rule about
+  `unpolish`/`polish` on a parent describes the cause. The text rule is gone from `get_tags_stylesheet`, so `tag_list_text_hover` does nothing now. It had worked
+  from May 2026 until `a4e3d65` (2026-07-31) tied it to the row's property instead of the name's own `:hover`. It is back: see below.
+- **Then compared with the panel from before both tag branches** (`acfb04c`): the same random keys, letters, clicks, hovers, wheel turns, reopenings and outside changes on both, everything shown
+  compared after each step. It found one more loss: after opening a tag by key and moving the mouse there, the row under the mouse wasn't lit on the way back (`ScrollHoverTracker.resync`
+  now looks whether the mouse moved). After that 15 new walks, 3,765 steps, were the same. It also finds the lost letter jump. Different and kept (confirmed in review): the list keeps its scroll position after a
+  theme change or a new tag, where `main` went to the top, another tag opens at its top, and the arrows start from the cover really under the mouse. Not covered: drags, double clicks, looks.
+- **Found in review, fixed:** hover a row, close with Escape, remove that tag from all its books, open Tags: `_TagRow already deleted`, and the panel stayed off screen, counted as open.
+  `prepare_to_show` destroyed the row while `_row_hover` still remembered it. `_sync_rows`, the only place that destroys rows, now takes the highlight off first. Pinned through the real opening.
+- **The hover color of a tag's name is back, for 14 themes** (passed live). `_TagRow` passes its `hovered` on to the
+  name as `lit`, so mouse and keyboard both reach it. Only color, no longer 13px. Without `tag_list_text_hover` a theme keeps its look: `accent_light`, the old fallback, lowers the
+  contrast in 58 of 62 themes, to almost nothing in Rivendell. Alzabo had the key; the 13 others were picked by Pryme from before and after pictures.
+- **No more blink between rows** (passed live). The highlight went off in the 5px gaps as the mouse moved down the list. Each gap is now split between its two rows for hovering
+  (`ScrollHoverTracker._row_at`), so the highlight goes straight from one to the next. A click in a gap opens the lit tag, and the pointer stays a hand (`_TagListContainer`). Pryme finds a click
+  in a gap odd; passed live ("much better"). A row left slowly over the top or bottom of the list stayed lit: `_check_left`, a 100 ms timer that runs only while the mouse has a row lit, as for the theme swatches. Not chosen: a fading trail (more movement), and keeping the highlight on for a while (it has to guess where the mouse goes).
+- **Reviewed:** 46 behaviors compared with `main`, nothing lost. One differs because of the split gaps: after a tag's last book is removed, the mouse can stand in a gap of the list, and the
+  row below it lights.
+- **An older bug, found live by Pryme:** in a tag with exactly 8 rows of covers the wheel went to the end and never back up. The snap to the very end took any place within a row of it, and
+  there that is every place. It now snaps to the end only on the way down; tags of 9 to 30 rows scroll exactly as before.
+- **Tests:** `tests/test_tag_list_rows.py`. Each change is compared, picture by picture, with a panel built new on the same database. 11 ways of breaking the code were all caught.
+
 ## Session Summary — 2027-01-01 Session 10 — a tag's covers drawn by one widget
 
 Branch `feat/drawn-tag-grid`, merged 2027-01-02 (`dcbe180`). Pryme passed all live checks (TESTING.md).
