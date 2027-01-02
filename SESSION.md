@@ -27,6 +27,8 @@ Real window, off screen, made-up library, in ms:
   compared after each step. It found one more loss: after opening a tag by key and moving the mouse there, the row under the mouse wasn't lit on the way back (`ScrollHoverTracker.resync`
   now looks whether the mouse moved). After that 15 new walks, 3,765 steps, were the same. It also finds the lost letter jump. Different and kept: the list stays where it was after a
   theme change (it used to jump to the top), another tag opens at its top, and the arrows start from the cover really under the mouse. Not covered: drags, double clicks, looks.
+- **An older bug, found live by Pryme:** in a tag with exactly 8 rows of covers the wheel went to the end and never back up. The snap to the very end took any place within a row of it, and
+  there that is every place. It now snaps to the end only on the way down; tags of 9 to 30 rows scroll exactly as before.
 - **Tests:** `tests/test_tag_list_rows.py`. Each change is compared, picture by picture, with a panel built new on the same database. 11 ways of breaking the code were all caught.
 
 ## Session Summary — 2027-01-01 Session 10 — a tag's covers drawn by one widget

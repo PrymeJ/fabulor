@@ -409,6 +409,22 @@ def test_wheel_rests_on_a_row_or_at_the_very_end(panel):
     assert all(v % 50 == 0 for v in seen if v != bar.maximum()) and len(set(seen)) > 5
 
 
+@pytest.mark.parametrize("rows", [8, 9, 10, 41])
+def test_the_wheel_gets_to_the_end_and_back_to_the_top(panel, rows):
+    """Eight rows can scroll by less than a row: going up snapped back to the end."""
+    p = panel(rows * 5)
+    bar = p.grid.verticalScrollBar()
+
+    def wheel(delta):
+        QApplication.sendEvent(p.grid.viewport(), QWheelEvent(
+            QPointF(50, 50), QPointF(p.grid.viewport().mapToGlobal(QPoint(50, 50))), QPoint(), QPoint(0, delta),
+            Qt.MouseButton.NoButton, NO_KEY, Qt.ScrollPhase.NoScrollPhase, False))
+        QApplication.processEvents()
+        return bar.value()
+    assert [wheel(-120) for _ in range(rows)][-1] == bar.maximum() > 0
+    assert [wheel(120) for _ in range(rows)][-1] == 0
+
+
 @pytest.mark.parametrize("count", [1, 35])
 def test_a_small_tag_opened_after_a_scrolled_big_one_shows_its_books_and_cannot_scroll(panel, count):
     p = panel(200, others={"small": count})

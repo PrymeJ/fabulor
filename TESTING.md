@@ -9,6 +9,7 @@ For `perf/tags-panel-opening`. No commands needed. The very first opening after 
 - [ ] Move to a tag with the arrow keys, close the panel, open it again. Nothing is highlighted, and Down starts at the top.
 - [ ] Hover a tag, open it, go back. Only the tag under the mouse is highlighted.
 - [ ] Scroll down, close, open. It is where you left it.
+- [ ] In #nyrb (8 rows), scroll down and up again. The first row comes back whole.
 - [ ] Hover a tag, close Tags, change the theme, open Tags. All names have the same color and size, in the new theme's colors.
 - [ ] Press the same letter several times. It goes through the tags that start with it, and round again.
 

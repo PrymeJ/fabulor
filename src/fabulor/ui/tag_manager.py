@@ -542,7 +542,7 @@ class _TagBookGrid(QScrollArea):
         # eventFilter/override callbacks run BEFORE QAbstractItemView/
         # QScrollArea applies its own scroll).
         super().wheelEvent(event)
-        bar = self.verticalScrollBar()
+        bar, up = self.verticalScrollBar(), event.angleDelta().y() > 0
 
         def _snap_after_native_scroll():
             v = bar.value()
@@ -555,8 +555,9 @@ class _TagBookGrid(QScrollArea):
             # of further scrolling reaches it, since the snap re-applies on
             # every wheel tick) — reported live once the "dummy" tag held
             # 100+ books. If we're within one pitch of the true max, snap
-            # straight to it instead of the nearest multiple.
-            if bar.maximum() - v < _TAG_GRID_ROW_PITCH:
+            # straight to it instead of the nearest multiple. Only on the way down: with 8
+            # rows the whole range is less than a pitch, and going up snapped back to the end.
+            if not up and bar.maximum() - v < _TAG_GRID_ROW_PITCH:
                 snapped = bar.maximum()
             snapped = max(bar.minimum(), min(bar.maximum(), snapped))
             if snapped != v:
