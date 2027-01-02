@@ -1,3 +1,26 @@
+## Session Summary — 2027-01-02 Session 2 — the pointer at row edges under the blur, hover colors for tags
+
+Branches `fix/blur-pointer-flicker` and, on top of it, `feat/tag-hover-colors`; not merged. Live checks: TESTING.md.
+
+**The pointer** (passed live: "pointer steady")
+
+- **Cause, now seen in the app:** on Wayland the mouse can stand between two pixels. A move uses the exact place; after the blur's picture hides and shows the panel, Qt looks under the
+  rounded one. 0.4px above the first row that gave the hand, and the next move the arrow. Off screen it happened at the top of the list in Tags and Stats Day and at both edges of the text
+  fields in Sleep and Sprint.
+- **Fix:** if the pointer's shape differs after the picture, the window is sent one mouse move with the exact place it last got (`_LastMouseMove` in `transport_bar_blur.py`). Not while a button
+  is down. Setting only the shape back would leave Qt thinking the mouse is on the row.
+- **A keyboard highlight stays** with the mouse resting on such an edge: the hand-over compares places, and the place is the same.
+- **Tests:** `tests/test_realapp_edge_pointer.py` finds the edges itself. Without the fix it reports all four panels.
+
+**The color of a tag's name in a lit row**
+- **30 more themes have one**, 44 in all, picked by Pryme from pictures. 13 of the first 14 were the theme's own `accent_light`, where it had real color, about 3:1 on the lit row and a clear
+  difference from the name. So option A was that hue, moved only until it met the same numbers; B was another color of the theme.
+- **18 keep the name's color on purpose:** Darlington Hall, The Road, Rivendell, Blindsight, Hear Me Roar, Highgarden, Melnibonéan, Miss Havisham, Plum Island, Pyke, Shai-Hulud, The Color Purple, The Eyrie,
+  Tigana, Turquoise Days, Urras, Waknuk, Winterfell.
+- **If The Color Purple ever gets one**, add the key to `_NO_BASE_INHERIT_KEYS`, or every theme without it takes Purple's.
+- **The cover-based theme** works it out by the same rule (`cover_theme._lit_name_color`), in 0.7 ms. About 2% of 350 made-up covers have no fitting color, mostly turquoise ones; there the name
+  keeps its color. Pinned by `tests/test_cover_theme_lit_name.py`.
+
 ## Session Summary — 2027-01-02 Session 1 — the Tags panel opens without a stall
 
 Branch `perf/tags-panel-opening`, merged 2027-01-02 (`0a62d72`). Pryme passed all live checks (TESTING.md).

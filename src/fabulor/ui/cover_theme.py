@@ -11,9 +11,12 @@ Strategy:
      exact same palette.
 """
 
+import math
 import random
 import colorsys
 from PySide6.QtGui import QPixmap, QImage
+
+from ..themes import _mix, contrast_ratio
 
 
 def _qpixmap_to_rgb_pixels(pixmap: QPixmap, size: int = 64) -> list[tuple[int, int, int]]:
@@ -92,6 +95,65 @@ def _shift_sv(r: int, g: int, b: int, new_s: float, new_v: float) -> tuple[int, 
     return (int(nr * 255), int(ng * 255), int(nb * 255))
 
 
+# What the hover colors Pryme picked for the named themes have in common (2027-01-02): readable on
+# the lit row, clearly another color than the name's usual one, and not grey.
+_LIT_NAME_CONTRAST = 3.3
+_LIT_NAME_DIFFERENCE = 0.11     # distance in OKLab
+_LIT_NAME_CHROMA = 0.07
+
+
+def _to_oklab(rgb) -> tuple[float, float, float]:
+    r, g, b = (c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in (v / 255 for v in rgb))
+    l = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b) ** (1 / 3)
+    m = (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b) ** (1 / 3)
+    s = (0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b) ** (1 / 3)
+    return (0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+            1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+            0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s)
+
+
+def _from_oklab(lightness: float, a: float, b: float) -> tuple[int, int, int] | None:
+    """None when no screen color has these values."""
+    l = (lightness + 0.3963377774 * a + 0.2158037573 * b) ** 3
+    m = (lightness - 0.1055613458 * a - 0.0638541728 * b) ** 3
+    s = (lightness - 0.0894841775 * a - 1.2914855480 * b) ** 3
+    linear = (4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+              -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+              -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s)
+    if not all(-0.0005 <= c <= 1.0005 for c in linear):
+        return None
+    return tuple(round(255 * min(1.0, 12.92 * c if c <= 0.0031308 else 1.055 * c ** (1 / 2.4) - 0.055))
+                 for c in (max(0.0, c) for c in linear))
+
+
+def _lit_name_color(accent_light, accent_dark, bg_main, text) -> tuple[int, int, int] | None:
+    """The color of a tag's name while its row is lit: accent_light, or the nearest color of its
+    hue that meets the three numbers above. None when there is none (a grey cover): the name then
+    keeps its color."""
+    lit_row = tuple(round(c) for c in _mix(bg_main, accent_dark, 0.6))      # as in get_tags_stylesheet
+    name = _to_oklab(text)
+
+    def good(rgb):
+        lab = _to_oklab(rgb)
+        return (math.hypot(lab[1], lab[2]) >= _LIT_NAME_CHROMA and math.dist(lab, name) >= _LIT_NAME_DIFFERENCE
+                and contrast_ratio(rgb, lit_row) >= _LIT_NAME_CONTRAST)
+
+    if good(accent_light):
+        return accent_light
+    start, a, b = _to_oklab(accent_light)
+    if math.hypot(a, b) < 0.04:
+        return None
+    for step in range(1, 40):
+        for lightness in (start + step / 50, start - step / 50):
+            if not 0.2 <= lightness <= 0.98:
+                continue
+            for strength in (1.0, 1.15, 1.3, 1.45, 1.6, 0.8):
+                rgb = _from_oklab(lightness, a * strength, b * strength)
+                if rgb is not None and good(rgb):
+                    return rgb
+    return None
+
+
 def _jitter(val: float, amount: float) -> float:
     """Add a small random offset, clamped to [0, 1]."""
     return max(0.0, min(1.0, val + random.uniform(-amount, amount)))
@@ -164,6 +226,8 @@ def build_cover_theme(pixmap: QPixmap) -> dict:
     session_history_row_one = tuple(round(c * 255) for c in hist_row1_rgb)
     session_history_row_two = tuple(round(c * 255) for c in hist_row2_rgb)
 
+    lit_name = _lit_name_color(accent_light, accent_dark, bg_main, text)
+
     return {
         # Backgrounds
         "bg_deep":                  _hex(*bg_deep),
@@ -209,6 +273,8 @@ def build_cover_theme(pixmap: QPixmap) -> dict:
         "tab_hover_opacity":        0.85,
         "tab_hover_text":           _hex(*bg_deep),
         "settings_theme_names_dimmed": _hex(*text_dim),
+        # The name in a lit row of the tag list
+        **({"tag_list_text_hover": _hex(*lit_name)} if lit_name else {}),
         # Book Detail History tab row backgrounds
         "session_history_row_one":  _hex(*session_history_row_one),
         "session_history_row_two":  _hex(*session_history_row_two),
